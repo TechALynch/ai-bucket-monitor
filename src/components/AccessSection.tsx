@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { encode } from 'uqr';
-import { Check, Copy, ExternalLink, Laptop, Smartphone } from 'lucide-react';
+import { Check, Copy, ExternalLink, Laptop, Smartphone, Wifi } from 'lucide-react';
 import type { AccessInfo } from '../../shared/types.ts';
 import { api, ApiError, setCsrfToken } from '../lib/api.ts';
 import { Button, Field, Input, Notice, cx } from './ui.tsx';
@@ -78,7 +78,7 @@ function ConfirmPassword({
 
 export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolean; onSessionChanged: () => void }) {
   const [access, setAccessState] = useState<AccessInfo | null>(null);
-  const [confirm, setConfirm] = useState<'phone' | 'passwordless' | null>(null);
+  const [confirm, setConfirm] = useState<'phone' | 'wifi' | 'passwordless' | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ text: string; enableUrl?: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -246,6 +246,65 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
         )}
       </div>
 
+      {/* Home Wi-Fi */}
+      <div className="rounded-xl border border-line bg-surface-2 p-4" data-testid="wifi-access">
+        <div className="flex items-center gap-2.5">
+          <Wifi className="size-4 text-ink-3" aria-hidden />
+          <div className="text-[14px] font-semibold text-ink">Home Wi-Fi</div>
+          <span className={cx('ml-auto rounded-full border border-line px-2 py-px text-[12px] font-medium', access.wifi.enabled ? 'text-ink' : 'text-ink-3')}>
+            {access.wifi.enabled ? 'On' : 'Off'}
+          </span>
+        </div>
+        <p className="mt-2 text-[13px] leading-relaxed text-ink-2">
+          Opens the dashboard on phones and tablets connected to the same Wi-Fi as this laptop, with no extra app. The connection is
+          encrypted (HTTPS) and a password is always required. It works only on that network; for anywhere else, use phone access above.
+        </p>
+        {access.wifi.enabled && access.wifi.url ? (
+          <div className="mt-4 grid gap-4 sm:grid-cols-[auto_1fr] sm:items-start">
+            <QrCode value={access.wifi.url} />
+            <div className="min-w-0 space-y-3 text-[13px] text-ink-2">
+              <div>
+                <div className="text-[12px] text-ink-3">Address on your Wi-Fi</div>
+                <code className="mt-1 inline-block rounded bg-surface-3 px-2 py-1 text-[12.5px] text-ink">{access.wifi.url}</code>
+              </div>
+              <ol className="list-decimal space-y-1 pl-5 leading-relaxed">
+                <li>Connect the phone to the same Wi-Fi, then scan the code or type the address.</li>
+                <li>
+                  The phone warns that the certificate isn't trusted, because this laptop made it itself. Check that the certificate's
+                  SHA-256 fingerprint starts with <span className="font-medium text-ink">{(access.wifi.fingerprint ?? '').slice(0, 23)}</span>, then
+                  choose to continue (on Android: Advanced, then Proceed).
+                </li>
+                <li>Sign in with your dashboard password.</li>
+              </ol>
+              <p className="text-ink-3">
+                If Windows asked whether to allow Node.js on networks, choose Private networks. If the phone can't connect, make sure this
+                Wi-Fi is set as a private network in Windows settings.
+              </p>
+              {onThisPc ? (
+                <Button size="sm" variant="danger" busy={busy === 'wifi-off'} onClick={() => void run('wifi-off', () => api.setWifiAccess(false), 'Home Wi-Fi access is off.')}>
+                  Turn off Wi-Fi access
+                </Button>
+              ) : (
+                <p className="text-ink-3">Wi-Fi access can be turned on or off only on the laptop itself.</p>
+              )}
+            </div>
+          </div>
+        ) : !onThisPc ? (
+          <p className="mt-3 text-[13px] text-ink-3">Wi-Fi access can be turned on or off only on the laptop itself.</p>
+        ) : confirm === 'wifi' ? (
+          <ConfirmPassword
+            label="Turn on Wi-Fi access"
+            busy={busy === 'wifi-on'}
+            onCancel={() => setConfirm(null)}
+            onSubmit={(pw) => void run('wifi-on', () => api.setWifiAccess(true, pw), 'Home Wi-Fi access is on.')}
+          />
+        ) : (
+          <Button className="mt-3" size="sm" onClick={() => setConfirm('wifi')}>
+            Turn on Wi-Fi access
+          </Button>
+        )}
+      </div>
+
       {/* No password on this PC */}
       <div className="rounded-xl border border-line bg-surface-2 p-4" data-testid="passwordless">
         <div className="flex items-center gap-2.5">
@@ -260,8 +319,8 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
           password. Other devices, and other Windows accounts on this laptop, always need the password. Only turn this on if
           you're the only person who uses your Windows account.
         </p>
-        {phone.enabled ? (
-          <p className="mt-3 text-[13px] text-ink-3">Not available while phone access is on. A password is required whenever other devices can reach the dashboard.</p>
+        {phone.enabled || access.wifi.enabled ? (
+          <p className="mt-3 text-[13px] text-ink-3">Not available while phone or Wi-Fi access is on. A password is required whenever other devices can reach the dashboard.</p>
         ) : access.passwordless ? (
           <Button
             className="mt-3"

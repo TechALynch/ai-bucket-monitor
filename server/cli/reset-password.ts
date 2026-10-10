@@ -150,9 +150,9 @@ async function main() {
       db.close();
       process.exit(1);
     }
-    if (access.phone.enabled || access.phone.cleanupPending) {
-      console.log('Phone access is on, and a password is always required while other devices can reach the dashboard.');
-      console.log('Set a new password instead (option 1), or turn off phone access in Settings first.');
+    if (access.phone.enabled || access.phone.cleanupPending || access.wifi.enabled) {
+      console.log('Phone or Wi-Fi access is on, and a password is always required while other devices can reach the dashboard.');
+      console.log('Set a new password instead (option 1), or turn off phone and Wi-Fi access in Settings first.');
       db.close();
       process.exit(1);
     }

@@ -32,6 +32,7 @@ Report security problems privately with GitHub's **Report a vulnerability** butt
   - `codex login`
   - Google's installer, `irm https://antigravity.google/cli/install.ps1 | iex`, followed by `agy`
 - **Phone access on / off:** runs `tailscale serve --bg --https=443 http://127.0.0.1:<port>`, with an `--http=<port>` fallback, and the matching `off` command.
+- **Home Wi-Fi on / off:** makes (once, and again only if the laptop's address changes) a self-signed server certificate with `New-SelfSignedCertificate` for this PC's private network addresses. It exports it with its key to a passphrase-protected PFX in the data folder and removes it from the Windows certificate store. Then it opens an HTTPS listener on port 4843 (`ABM_WIFI_PORT`) while the setting is on.
 
 **The `/aiusage` Claude Code skill** (only if you run `npm run install-skill`): writes `~/.claude/skills/aiusage/SKILL.md`, and never overwrites a skill with that name that it didn't write. The skill runs `server/cli/aiusage.ts`, which:
 
@@ -57,6 +58,7 @@ Nothing reads credential files or browser data, or calls private provider endpoi
 - **Other devices:**
   - The server binds to loopback only. A non-loopback `ABM_HOST` is refused, and `ABM_EXTRA_HOSTS` accepts only loopback names.
   - Phone access goes through your own Tailscale, which forwards to loopback. Phones always need the password.
+  - Home Wi-Fi access, only while it's on, adds an HTTPS listener on the local network. It accepts only this PC's own private addresses as Host. Requests through it are never "on this PC": they need the password, can't run programs or change providers, and their sessions are revoked when it's turned off. Its certificate is self-signed, so phones warn once; Settings shows the SHA-256 fingerprint to compare. We deliberately don't ask you to install it as a trusted authority on the phone, because that would let the laptop's key vouch for any website.
   - Phones can't run programs on the laptop, connect or disconnect providers, turn phone access on or off, or stop the server. All phone sessions are revoked when phone access is turned off, including a sign-in that was still being checked at that moment.
 - **Password guessing:**
   - Passwords are hashed with Argon2id (64 MiB, 3 passes).
@@ -81,9 +83,9 @@ Nothing reads credential files or browser data, or calls private provider endpoi
 - **No-password mode:**
   - It needs a launcher link (or the token itself) and a direct loopback request: no proxy or Tailscale headers, and a loopback Host.
   - A browser signed in this way keeps a 30-day cookie, so it stays signed in (bookmarks included) while the mode is on.
-  - It can't be turned on from another device, and it is refused while phone access is on (or while a Tailscale cleanup is pending). Turning on phone access switches it off.
+  - It can't be turned on from another device, and it is refused while phone or Wi-Fi access is on (or while a Tailscale cleanup is pending). Turning either one on switches it off.
   - Turning it off signs out every browser that was signed in that way.
-- **Plain Wi-Fi access:** not supported. It would send passwords unencrypted over the local network.
+- **Wi-Fi access is HTTPS only:** there is no plain-HTTP option, so passwords never cross the local network unencrypted. Avoid turning it on while connected to public or shared Wi-Fi.
 - **Fixture (demo) mode:** uses a separate database in a `demo` subfolder (also with a custom `ABM_DATA_DIR`), and the UI shows a persistent banner.
 - **Logs and diagnostics:** stay in the data folder. Emails are removed from the saved Antigravity output.
 

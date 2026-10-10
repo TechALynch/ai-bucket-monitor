@@ -1,4 +1,5 @@
-// Builds assets/ai-bucket-monitor.ico (16–256 px) from the app's bucket mark.
+// Builds assets/ai-bucket-monitor.ico (16–256 px) from the app's bucket mark, plus the home-screen
+// app icons in public/ (192, 512, maskable 512, and the 180 px Apple touch icon).
 // Renders with the installed Microsoft Edge through Playwright, then packs PNG frames into an ICO.
 //   node scripts/make-icon.mjs
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -30,6 +31,24 @@ for (const size of SIZES) {
   );
   frames.push({ size, png: await page.screenshot({ omitBackground: true, clip: { x: 0, y: 0, width: size, height: size } }) });
 }
+
+// Home-screen icons. "Maskable" fills the whole square and keeps the mark inside Android's safe zone.
+const appIcons = [
+  { file: 'icon-192.png', size: 192, maskable: false },
+  { file: 'icon-512.png', size: 512, maskable: false },
+  { file: 'icon-maskable-512.png', size: 512, maskable: true },
+  { file: 'apple-touch-icon.png', size: 180, maskable: true },
+];
+for (const icon of appIcons) {
+  await page.setViewportSize({ width: icon.size, height: icon.size });
+  const inner = Math.round(icon.size * (icon.maskable ? 0.72 : 1));
+  const mark = svg(1.6).replace('<svg ', `<svg width="${inner}" height="${inner}" `);
+  await page.setContent(
+    `<html><body style="margin:0;width:${icon.size}px;height:${icon.size}px;display:grid;place-items:center;background:${icon.maskable ? '#161d28' : 'transparent'}">${mark}</body></html>`,
+  );
+  const png = await page.screenshot({ omitBackground: !icon.maskable, clip: { x: 0, y: 0, width: icon.size, height: icon.size } });
+  writeFileSync(path.join(root, 'public', icon.file), png);
+}
 await browser.close();
 
 // ICO container: 6-byte header, 16-byte directory entries, then PNG-compressed frames.
@@ -55,4 +74,4 @@ const out = path.join(root, 'assets', 'ai-bucket-monitor.ico');
 mkdirSync(path.dirname(out), { recursive: true });
 writeFileSync(out, Buffer.concat([header, ...entries, ...frames.map((f) => f.png)]));
 writeFileSync(path.join(root, 'assets', 'ai-bucket-monitor-256.png'), frames.at(-1).png);
-console.log(`wrote ${out} (${SIZES.join(', ')} px)`);
+console.log(`wrote ${out} (${SIZES.join(', ')} px) and ${appIcons.map((i) => i.file).join(', ')} in public/`);

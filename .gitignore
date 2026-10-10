@@ -19,3 +19,6 @@ AIBucketMonitor/
 runtime/
 *.token
 setup-code.txt
+*.pfx
+*.pass
+*.cer

@@ -386,7 +386,7 @@ export function SettingsSheet({
                   </Field>
                 </Section>
 
-                <Section title="Access" description="Phone access through Tailscale, and whether this laptop asks for a password.">
+                <Section title="Access" description="Open the dashboard on your phone (anywhere through Tailscale, or on your home Wi-Fi), and whether this laptop asks for a password.">
                   <AccessSection onThisPc={onThisPc} onSessionChanged={onSessionChanged} />
                 </Section>
 

@@ -174,9 +174,19 @@ export interface PhoneAccessInfo {
   cleanupPending?: 'https' | 'http' | null;
 }
 
+export interface WifiAccessInfo {
+  enabled: boolean;
+  port: number | null;
+  hosts: string[];
+  url: string | null;
+  enabledAt: string | null;
+  fingerprint: string | null;
+}
+
 export interface AccessInfo {
   passwordless: boolean;
   phone: PhoneAccessInfo;
+  wifi: WifiAccessInfo;
   onThisPc: boolean;
   tailscale: {
     installed: boolean;

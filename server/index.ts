@@ -13,6 +13,8 @@ import { repairSkill } from './providers/claudeSkill.ts';
 import { fixtureAdapters } from './providers/fixtures.ts';
 import { geminiAdapter } from './providers/gemini.ts';
 import { openaiAdapter } from './providers/openai.ts';
+import { getAccess, NO_WIFI, setAccess } from './access.ts';
+import { createWifiController } from './wifi.ts';
 
 const config = loadConfig();
 const paths = dataPaths(config.dataDir);
@@ -75,6 +77,7 @@ function shutdown(reason: string) {
   shuttingDown = true;
   log.info(`stopping (${reason})`);
   monitor.stop();
+  void wifi.stop();
   const finish = () => {
     try {
       db.close();
@@ -92,6 +95,9 @@ function shutdown(reason: string) {
   }
 }
 
+// Home Wi-Fi listener (only runs while the owner has turned it on); serves the same app.
+const wifi = createWifiController(config, () => app.fetch);
+
 const app = createApp({
   db,
   config,
@@ -104,6 +110,7 @@ const app = createApp({
   shutdownToken,
   localToken,
   dataDirPrivate: !privacyProblem,
+  wifi,
   onShutdown: () => shutdown('stop script'),
 });
 
@@ -116,6 +123,18 @@ server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (
   log.info(`AI Bucket Monitor running at ${url}${config.fixtureScenario ? ` (DEMO DATA: ${config.fixtureScenario})` : ''}`);
   log.info(`data folder: ${config.dataDir}`);
   monitor.start();
+  // Wi-Fi access stays on across restarts; the laptop's address may have changed meanwhile.
+  if (getAccess(db).wifi.enabled && !config.fixtureScenario) {
+    void wifi.start().then((r) => {
+      const access = getAccess(db);
+      if (r.ok) {
+        setAccess(db, { ...access, wifi: { ...access.wifi, port: r.port, hosts: r.hosts, url: `https://${r.hosts[0]}/`, fingerprint: r.fingerprint } });
+      } else {
+        setAccess(db, { ...access, wifi: NO_WIFI });
+        log.warn(`home Wi-Fi access could not start and was turned off: ${r.error}`);
+      }
+    });
+  }
   // If the app folder was moved, point this app's own Claude Code integration at it again.
   if (!config.fixtureScenario && !config.disableProviderProcesses && !config.isDev) {
     repairClaudeIntegration(config)

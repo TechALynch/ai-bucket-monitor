@@ -34,7 +34,10 @@ import {
   getAccess,
   hasForwardingHeaders,
   isDirectLocalRequest,
+  isWifiRequest,
   NO_PHONE,
+  NO_WIFI,
+  remoteAccessOn,
   setAccess,
   tailscaleStatus,
   type TailscaleStatus,
@@ -44,6 +47,7 @@ import { kvSet, type Db } from './db.ts';
 import { log } from './lib/log.ts';
 import { clearResolveCache, openLoginTerminal } from './lib/exec.ts';
 import type { Monitor } from './monitor.ts';
+import type { WifiController } from './wifi.ts';
 import { getBridgeState, installBridge, setPluginInstalled, uninstallBridge } from './providers/claudeBridge.ts';
 import { clearClaudeAuthCache } from './providers/claude.ts';
 import { NO_ANSWER_KEY, TURN_LATCH_KEY } from './providers/gemini.ts';
@@ -81,6 +85,8 @@ export interface AppDeps {
    * No-password sign-in is refused when this could not be ensured.
    */
   dataDirPrivate: boolean;
+  /** The home Wi-Fi HTTPS listener (absent in tests that don't need it). */
+  wifi?: WifiController;
   onShutdown?: () => void;
 }
 
@@ -195,10 +201,11 @@ export function createApp(deps: AppDeps) {
     const remote = !isDirectLocalRequest(c, config.port);
     const phone = getAccess(db).phone;
     const viaPhoneHost = phone.enabled && (c.req.header('host') ?? '').toLowerCase() === phone.host;
-    // Re-checked here, after the password check: phone access may have been turned off meanwhile.
-    if (remote && !viaPhoneHost) return null;
+    const viaWifi = isWifiRequest(c, db);
+    // Re-checked here, after the password check: remote access may have been turned off meanwhile.
+    if (remote && !viaPhoneHost && !viaWifi) return null;
     const { token, csrfToken, expiresAt } = createSession(db, Date.now(), { ...opts, remote });
-    const viaHttpsPhone = viaPhoneHost && phone.scheme === 'https';
+    const viaHttpsPhone = (viaPhoneHost && phone.scheme === 'https') || viaWifi;
     const persistent = opts.remember || opts.kind === 'local';
     setCookie(c, SESSION_COOKIE, token, {
       httpOnly: true,
@@ -469,8 +476,8 @@ export function createApp(deps: AppDeps) {
         if (bad) return bad;
         // Re-read after the password check: phone access may have changed meanwhile.
         const current = getAccess(db);
-        if (current.phone.enabled || current.phone.cleanupPending) {
-          return c.json({ error: 'Turn off phone access first. A password is always required while other devices can reach the dashboard.' }, 409);
+        if (remoteAccessOn(current) || current.phone.cleanupPending) {
+          return c.json({ error: 'Turn off phone and Wi-Fi access first. A password is always required while other devices can reach the dashboard.' }, 409);
         }
         if (!deps.dataDirPrivate) {
           return c.json({ error: "No-password mode needs the data folder to be private to your Windows account, and that couldn't be set up. The server log has details." }, 409);
@@ -506,7 +513,7 @@ export function createApp(deps: AppDeps) {
         if (!result.ok) return c.json({ error: result.error, enableUrl: result.enableUrl ?? null }, 400);
         // Phone access and no-password mode are never on together (state re-read after the awaits).
         const wasPasswordless = getAccess(db).passwordless;
-        setAccess(db, { passwordless: false, phone: { ...result.phone, cleanupPending: null } });
+        setAccess(db, { ...getAccess(db), passwordless: false, phone: { ...result.phone, cleanupPending: null } });
         deleteLocalSessions(db);
         deleteRemoteSessions(db); // a fresh start for phones, whatever happened before
         // The password was just confirmed, so a browser on a no-password session keeps a normal one.
@@ -526,6 +533,43 @@ export function createApp(deps: AppDeps) {
     setAccess(db, { ...after, phone: { ...after.phone, cleanupPending: warning ? scheme : null } });
     log.info(warning ? `phone access turned off; Tailscale cleanup pending: ${warning}` : 'phone access turned off');
     return c.json({ ok: true, access: getAccess(db), warning });
+  });
+
+  // Home Wi-Fi access: an HTTPS listener on the local network (server/wifi.ts).
+  const DEMO_WIFI = { port: 4843, hosts: ['192.168.1.20:4843'], fingerprint: 'DE:MO:00:00' };
+
+  app.post('/api/access/wifi', async (c) => {
+    // Opens a listener on the laptop: only from the laptop itself.
+    if (!isDirectLocalRequest(c, config.port)) return c.json({ error: 'Do this on the laptop itself, at http://127.0.0.1.' }, 403);
+    const body = await readBody(c);
+    if (body.enabled === true) {
+      return withAuthLock(c, async () => {
+        const bad = await checkPassword(c, body.currentPassword);
+        if (bad) return bad;
+        const result = config.fixtureScenario
+          ? ({ ok: true, ...DEMO_WIFI } as const)
+          : deps.wifi
+            ? await deps.wifi.start()
+            : ({ ok: false, error: 'Home Wi-Fi access is not available in this build.' } as const);
+        if (!result.ok) return c.json({ error: result.error }, 400);
+        const wasPasswordless = getAccess(db).passwordless;
+        setAccess(db, {
+          ...getAccess(db),
+          passwordless: false,
+          wifi: { enabled: true, port: result.port, hosts: result.hosts, url: `https://${result.hosts[0]}/`, enabledAt: new Date().toISOString(), fingerprint: result.fingerprint },
+        });
+        deleteLocalSessions(db);
+        const csrfToken = c.get('session').kind === 'local' ? startSession(c)?.csrfToken : undefined;
+        log.info(`home Wi-Fi access turned on (${result.hosts.join(', ')})`);
+        return c.json({ ok: true, access: getAccess(db), passwordlessTurnedOff: wasPasswordless, csrfToken });
+      });
+    }
+    // Stop accepting Wi-Fi requests and sign out every other device first, then close the listener.
+    setAccess(db, { ...getAccess(db), wifi: NO_WIFI });
+    deleteRemoteSessions(db);
+    await deps.wifi?.stop();
+    log.info('home Wi-Fi access turned off');
+    return c.json({ ok: true, access: getAccess(db) });
   });
 
   app.get('/api/dashboard', (c) => c.json(monitor.dashboard()));

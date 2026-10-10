@@ -81,6 +81,8 @@ export const api = {
   access: () => request<AccessInfo>('GET', '/api/access'),
   setPasswordless: (enabled: boolean, currentPassword?: string) =>
     request<{ ok: true; csrfToken?: string; signedOut?: boolean }>('POST', '/api/access/passwordless', { enabled, currentPassword }),
+  setWifiAccess: (enabled: boolean, currentPassword?: string) =>
+    request<{ ok: true; csrfToken?: string; passwordlessTurnedOff?: boolean }>('POST', '/api/access/wifi', { enabled, currentPassword }),
   setPhoneAccess: (enabled: boolean, currentPassword?: string) =>
     request<{ ok: true; csrfToken?: string; passwordlessTurnedOff?: boolean; warning?: string | null }>('POST', '/api/access/phone', {
       enabled,

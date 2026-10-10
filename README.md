@@ -31,7 +31,7 @@ Later launches take a few seconds. If the server is already running, the launche
 - **Change the port:** run `.\scripts\Start-AIBucketMonitor.ps1 -Port 4900`.
 - **Run in a terminal instead:** `npm start`, then press Ctrl+C to stop. Build the UI first with `npm run build`.
 
-The server listens on `127.0.0.1` only, so other devices on your network can't reach it. To use it from your phone, see [Open it on your phone](#open-it-on-your-phone-tailscale).
+The server listens on `127.0.0.1` only, so other devices can't reach it unless you turn on phone or Wi-Fi access. See [Open it on your phone](#open-it-on-your-phone).
 
 **Moved the app folder?** Start it once with **`AI Bucket Monitor.cmd`** from the new location. That re-points the desktop icon, and the server re-points its Claude Code plugin, status line and `/aiusage` skill on its own.
 
@@ -63,9 +63,21 @@ You can also just ask Claude something like "how much Claude usage do I have lef
 2. **Use no password on this laptop.** Refused while phone access is on.
 3. **Only clear a sign-in lockout.** Five failed sign-ins within 15 minutes lock sign-in for 1 minute, and each further lockout doubles that, up to 15 minutes.
 
-## Open it on your phone (Tailscale)
+## Open it on your phone
 
-The dashboard never listens on your Wi-Fi or the internet. Instead, phone access goes through **[Tailscale](https://tailscale.com)**, a free private network that only your own signed-in devices can join.
+There are two ways, both off until you turn them on in **Settings → Access**. Both always ask for your password, and neither lets a phone run programs on the laptop or change providers.
+
+| | Tailscale | Home Wi-Fi |
+|---|---|---|
+| Works | Anywhere your phone has internet | Only on the same Wi-Fi as the laptop |
+| Setup | Tailscale app on the laptop and phone | None; accept a certificate warning once |
+| Encryption | Tailscale HTTPS certificate | HTTPS with a certificate the laptop makes itself |
+
+**Add it to your home screen.** Once the dashboard is open on the phone, choose **Add to Home Screen** (Safari's Share menu on iPhone, or Chrome's menu on Android). It opens full screen with its own icon, like an app. No app store and no APK needed.
+
+### Tailscale (anywhere)
+
+The dashboard itself never listens beyond the laptop for this. Phone access goes through **[Tailscale](https://tailscale.com)**, a free private network that only your own signed-in devices can join.
 
 When you turn phone access on, your Tailscale forwards requests from your devices to the dashboard on `127.0.0.1`. The traffic is encrypted end to end, and the phone still has to sign in with your password.
 
@@ -78,7 +90,16 @@ When you turn phone access on, your Tailscale forwards requests from your device
 **Turn off phone access** removes only the forwarding this app added; your other Tailscale settings are left alone.
 
 - **HTTPS certificates off for your tailnet:** the dashboard falls back to `http://<laptop>.<tailnet>.ts.net:4829`, which is still encrypted by Tailscale.
-- **Plain Wi-Fi access (without Tailscale):** deliberately not offered. It would send your password unencrypted over the local network.
+
+### Home Wi-Fi (no extra app)
+
+1. In the dashboard on the laptop, open **Settings → Access → Turn on Wi-Fi access** and confirm with your password.
+2. If Windows asks whether to allow Node.js on networks, choose **Private networks**. Your Wi-Fi must be set as a private network in Windows.
+3. On a phone on the same Wi-Fi, scan the QR code or open the address it shows (like `https://192.168.1.20:4843/`).
+4. The phone warns that the certificate isn't trusted, because the laptop made it itself. Compare the fingerprint shown in Settings, then continue (Android: **Advanced → Proceed**; iPhone: **Show Details → visit this website**).
+5. Sign in with your password.
+
+It uses its own HTTPS port (4843; set `ABM_WIFI_PORT` to change it), only while it's on. Turning it off closes that port and signs out every other device. Don't use it on public or shared Wi-Fi: anyone on that network can reach the sign-in page, though they still need your password.
 
 ## Connecting providers
 
@@ -175,10 +196,10 @@ It is deliberately outside this app folder. Your Documents folder is synced by O
 
 See [SECURITY.md](SECURITY.md) for the full threat model and how to report a problem. In short:
 
-- **Network:** binds to `127.0.0.1` only. A Host-header allow-list blocks DNS-rebinding attacks. Your tailnet name is accepted only while phone access is on.
+- **Network:** binds to `127.0.0.1` only. A Host-header allow-list blocks DNS-rebinding attacks. Your tailnet name is accepted only while phone access is on. Home Wi-Fi access, when you turn it on, adds a separate HTTPS listener on the local network that accepts only this laptop's own addresses.
 - **Account:** a single `admin` account with an Argon2id password hash (64 MiB, 3 passes), and a one-time setup code on first run.
 - **Sessions:** cookies are `HttpOnly` and `SameSite=Strict`, plus `Secure` over Tailscale HTTPS. They last 24 hours idle and 7 days at most, or 30 days with "Keep me signed in". Sessions are stored hashed and signed out when the password changes.
-- **No-password mode:** signs in only with a single-use link the launcher gets in exchange for the per-start token in your own data folder, and only for direct loopback requests with no proxy headers. The token itself never reaches the browser or its history. Turning the mode off signs out every browser signed in that way, and it can never be on together with phone access.
+- **No-password mode:** never available while phone or Wi-Fi access is on. It signs in only with a single-use link the launcher gets in exchange for the per-start token in your own data folder, and only for direct loopback requests with no proxy headers. The token itself never reaches the browser or its history. Turning the mode off signs out every browser signed in that way, and it can never be on together with phone access.
 - **Launcher:** before it opens a setup code or a sign-in link, it checks that the server on the port is the one your account started, with a challenge only that server can answer.
 - **Request protection:** CSRF token, Origin and `Sec-Fetch-Site` checks, JSON-only writes, and sign-in throttling with escalating lockouts.
 - **Browser hardening:** strict Content-Security-Policy, `frame-ancestors 'none'`, `no-referrer`, `nosniff`.

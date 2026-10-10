@@ -299,6 +299,49 @@ describe('phone access through Tailscale', () => {
   });
 });
 
+describe('home Wi-Fi access (demo mode simulates the listener)', () => {
+  const WIFI_HOST = '192.168.1.20:4843';
+  const wifiHeaders = { host: WIFI_HOST, origin: `https://${WIFI_HOST}` };
+
+  it('is laptop-only and needs the password; Wi-Fi devices then sign in with the password and get Secure cookies', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    expect((await rawRequest(s.url, 'GET', '/api/health', { headers: wifiHeaders })).status).toBe(403);
+    expect((await c.post('/api/access/wifi', { enabled: true, currentPassword: 'wrong' })).status).toBe(400);
+    const on = await c.post('/api/access/wifi', { enabled: true, currentPassword: PASSWORD });
+    expect(on.status).toBe(200);
+    expect(on.json().access.wifi).toMatchObject({ enabled: true, hosts: [WIFI_HOST], url: `https://${WIFI_HOST}/` });
+
+    expect((await rawRequest(s.url, 'GET', '/api/session', { headers: wifiHeaders })).json()).toMatchObject({ authenticated: false, onThisPc: false, passwordlessAvailable: false });
+    const login = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD }, headers: wifiHeaders });
+    expect(login.status).toBe(200);
+    expect(login.headers['set-cookie']!.join(';')).toMatch(/Secure/i);
+    expect(newestSession().remote).toBe(1);
+    const h = { ...wifiHeaders, cookie: cookieFrom(login), 'x-csrf-token': login.json().csrfToken };
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: h })).status).toBe(200);
+    for (const p of ['/api/access/wifi', '/api/access/phone', '/api/providers/gemini/connect', '/api/providers/claude/sign-in']) {
+      expect((await rawRequest(s.url, 'POST', p, { body: { enabled: false }, headers: h })).status).toBe(403);
+    }
+
+    // No-password mode stays unavailable while Wi-Fi access is on.
+    expect((await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD })).status).toBe(409);
+
+    // Turning it off signs Wi-Fi devices out and stops accepting the address.
+    expect((await c.post('/api/access/wifi', { enabled: false })).status).toBe(200);
+    expect((await rawRequest(s.url, 'GET', '/api/health', { headers: wifiHeaders })).status).toBe(403);
+    expect(s.db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE remote = 1').get()).toEqual({ n: 0 });
+  });
+
+  it('turns no-password mode off when it is turned on', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD });
+    const local = cookieFrom(await signInLocal());
+    const on = await c.post('/api/access/wifi', { enabled: true, currentPassword: PASSWORD });
+    expect(on.json()).toMatchObject({ ok: true, passwordlessTurnedOff: true });
+    expect(getAccess(s.db).passwordless).toBe(false);
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: { cookie: local } })).status).toBe(401);
+  });
+});
+
 describe('launcher sign-in links and checks', () => {
   const launchLink = (headers: Record<string, string> = {}) =>
     rawRequest(s.url, 'POST', '/api/internal/launch-link', { body: {}, headers: { 'x-local-token': TEST_LOCAL_TOKEN, ...headers } });

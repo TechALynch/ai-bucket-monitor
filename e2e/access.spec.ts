@@ -102,7 +102,7 @@ test('phone access shows the address and a QR code, and blocks no-password mode'
   await phone.getByRole('button', { name: 'Turn on phone access' }).click();
   await expect(phone.getByText('https://demo-laptop.example.ts.net/')).toBeVisible();
   await expect(phone.getByRole('img', { name: /QR code/ })).toBeVisible();
-  await expect(page.getByTestId('passwordless')).toContainText('Not available while phone access is on');
+  await expect(page.getByTestId('passwordless')).toContainText('Not available while phone or Wi-Fi access is on');
   await phone.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(SHOTS, 'settings-access-phone.png') });
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
@@ -110,4 +110,29 @@ test('phone access shows the address and a QR code, and blocks no-password mode'
   await phone.getByRole('button', { name: 'Turn off phone access' }).click();
   await expect(page.getByText('Phone access is off.')).toBeVisible();
   await expect(phone.getByRole('button', { name: 'Turn on phone access' })).toBeVisible();
+});
+
+test('home Wi-Fi access shows the address, QR code and certificate check, and blocks no-password mode', async ({ page }) => {
+  await login(page, s);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const wifi = page.getByTestId('wifi-access');
+  await wifi.getByRole('button', { name: 'Turn on Wi-Fi access' }).click();
+  await wifi.getByLabel('Confirm with your password').fill(TEST_ADMIN_PASSWORD);
+  await wifi.getByRole('button', { name: 'Turn on Wi-Fi access' }).click();
+  await expect(wifi.getByText('https://192.168.1.20:4843/')).toBeVisible();
+  await expect(wifi.getByRole('img', { name: /QR code/ })).toBeVisible();
+  await expect(wifi.getByText('SHA-256 fingerprint')).toBeVisible();
+  await expect(page.getByTestId('passwordless')).toContainText('Not available while phone or Wi-Fi access is on');
+  await wifi.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(SHOTS, 'settings-access-wifi.png') });
+  await wifi.getByRole('button', { name: 'Turn off Wi-Fi access' }).click();
+  await expect(page.getByText('Home Wi-Fi access is off.')).toBeVisible();
+});
+
+test('the dashboard can be installed as a home-screen app', async ({ page }) => {
+  await page.goto(s.url);
+  const manifest = await page.evaluate(async () => (await fetch(document.querySelector<HTMLLinkElement>('link[rel=manifest]')!.href)).json());
+  expect(manifest).toMatchObject({ name: 'AI Bucket Monitor', display: 'standalone', start_url: '/' });
+  for (const icon of manifest.icons as { src: string }[]) expect((await page.request.get(`${s.url}${icon.src}`)).status()).toBe(200);
+  expect((await page.request.get(`${s.url}/apple-touch-icon.png`)).status()).toBe(200);
 });

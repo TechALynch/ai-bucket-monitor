@@ -11,8 +11,10 @@ import { resolveCli, runCommand, type ResolvedCommand } from './lib/exec.ts';
 // - Optionally: the owner's own devices over Tailscale. `tailscale serve` (the owner's
 //   Tailscale) receives the phone's request over the encrypted tailnet and forwards it to
 //   127.0.0.1, so the server itself never listens beyond this PC.
+// - Optionally: devices on the home Wi-Fi, over HTTPS on a separate port with a certificate
+//   made on this PC (server/wifi.ts). Off by default.
 // - Optionally: no password, but only for requests made directly on this PC, and never while
-//   phone access is on.
+//   phone or Wi-Fi access is on.
 
 export interface PhoneAccess {
   enabled: boolean;
@@ -25,23 +27,51 @@ export interface PhoneAccess {
   cleanupPending?: 'https' | 'http' | null;
 }
 
+export interface WifiAccess {
+  enabled: boolean;
+  /** HTTPS port the Wi-Fi listener uses. */
+  port: number | null;
+  /** Exact Host values accepted, e.g. `192.168.1.20:4843` (one per local network address). */
+  hosts: string[];
+  /** Address to open on the phone (the first host). */
+  url: string | null;
+  enabledAt: string | null;
+  /** SHA-256 fingerprint of the certificate, to compare on the phone. */
+  fingerprint: string | null;
+}
+
 export interface AccessSettings {
   passwordless: boolean;
   phone: PhoneAccess;
+  wifi: WifiAccess;
 }
 
 const KEY = 'access';
 export const NO_PHONE: PhoneAccess = { enabled: false, host: null, scheme: null, url: null, enabledAt: null, cleanupPending: null };
+export const NO_WIFI: WifiAccess = { enabled: false, port: null, hosts: [], url: null, enabledAt: null, fingerprint: null };
 
 export function getAccess(db: Db): AccessSettings {
   const stored = kvGet<Partial<AccessSettings>>(db, KEY) ?? {};
-  return { passwordless: stored.passwordless === true, phone: { ...NO_PHONE, ...(stored.phone ?? {}) } };
+  return {
+    passwordless: stored.passwordless === true,
+    phone: { ...NO_PHONE, ...(stored.phone ?? {}) },
+    wifi: { ...NO_WIFI, ...(stored.wifi ?? {}) },
+  };
 }
 
+/** Other devices can reach the dashboard (Tailscale or home Wi-Fi). */
+export const remoteAccessOn = (a: AccessSettings) => a.phone.enabled || a.wifi.enabled;
+
 export function setAccess(db: Db, next: AccessSettings): void {
-  // Invariant: no-password mode and phone access are never on together.
-  if (next.passwordless && next.phone.enabled) throw new Error('No-password mode cannot be on while phone access is on.');
+  // Invariant: no-password mode is never on while other devices can reach the dashboard.
+  if (next.passwordless && remoteAccessOn(next)) throw new Error('No-password mode cannot be on while phone or Wi-Fi access is on.');
   kvSet(db, KEY, next);
+}
+
+/** The request came in through the Wi-Fi listener, on one of its addresses. */
+export function isWifiRequest(c: Context, db: Db): boolean {
+  const wifi = getAccess(db).wifi;
+  return wifi.enabled && wifi.hosts.includes((c.req.header('host') ?? '').toLowerCase());
 }
 
 export function loopbackHosts(port: number): string[] {
@@ -88,15 +118,17 @@ export function isDirectLocalRequest(c: Context, port: number): boolean {
 /** Every Host header the server accepts right now (loopback, dev extras, and the phone host when on). */
 export function allowedHosts(config: AppConfig, db: Db): Set<string> {
   const hosts = [...loopbackHosts(config.port), ...config.extraAllowedHosts];
-  const phone = getAccess(db).phone;
+  const { phone, wifi } = getAccess(db);
   if (phone.enabled && phone.host) hosts.push(phone.host);
+  if (wifi.enabled) hosts.push(...wifi.hosts);
   return new Set(hosts.map((h) => h.toLowerCase()));
 }
 
 export function allowedOrigins(config: AppConfig, db: Db): Set<string> {
   const origins = [...loopbackHosts(config.port), ...config.extraAllowedHosts].map((h) => `http://${h.toLowerCase()}`);
-  const phone = getAccess(db).phone;
+  const { phone, wifi } = getAccess(db);
   if (phone.enabled && phone.host && phone.scheme) origins.push(`${phone.scheme}://${phone.host.toLowerCase()}`);
+  if (wifi.enabled) origins.push(...wifi.hosts.map((h) => `https://${h.toLowerCase()}`));
   return new Set(origins);
 }
 

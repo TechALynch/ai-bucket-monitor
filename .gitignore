@@ -1,0 +1,21 @@
+node_modules/
+dist/
+data/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+.claude/settings.local.json
+coverage/
+*.tsbuildinfo
+
+# App data folders must never be committed (tokens, setup code, settings backups).
+AIBucketMonitor/
+runtime/
+*.token
+setup-code.txt

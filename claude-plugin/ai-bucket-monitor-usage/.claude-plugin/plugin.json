@@ -1,0 +1,8 @@
+{
+  "name": "ai-bucket-monitor-usage",
+  "version": "0.1.0",
+  "description": "Records Claude plan usage (5-hour and weekly %) for the local AI Bucket Monitor dashboard. Works in the terminal and the desktop app.",
+  "author": {
+    "name": "AI Bucket Monitor"
+  }
+}

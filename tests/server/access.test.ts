@@ -1,0 +1,377 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createHmac } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { clearResolveCache } from '../../server/lib/exec.ts';
+import { getAccess } from '../../server/access.ts';
+import { healthProof } from '../../server/app.ts';
+import { loadConfig } from '../../server/config.ts';
+import {
+  FIXTURES_DIR,
+  TEST_LOCAL_TOKEN,
+  clientFrom,
+  cookieFrom,
+  rawRequest,
+  setupAndLogin,
+  startTestServer,
+  tempDir,
+  type TestServer,
+} from '../helpers.ts';
+
+const PASSWORD = 'correct horse battery';
+const PHONE_HOST = 'laptop.tail1234.ts.net';
+
+let s: TestServer;
+let tsLog: string;
+
+beforeEach(async () => {
+  tsLog = path.join(tempDir(), 'ts.log');
+  process.env.ABM_TAILSCALE_PATH = path.join(FIXTURES_DIR, 'fake-tailscale.mjs');
+  process.env.FAKE_TS_LOG = tsLog;
+  clearResolveCache();
+  s = await startTestServer();
+});
+afterEach(async () => {
+  delete process.env.ABM_TAILSCALE_PATH;
+  delete process.env.FAKE_TS_LOG;
+  delete process.env.FAKE_TS_MODE;
+  clearResolveCache();
+  await s.close();
+});
+
+const newestSession = () =>
+  s.db.prepare('SELECT idle_ms, kind, remote, expires_at, created_at FROM sessions ORDER BY rowid DESC LIMIT 1').get() as {
+    idle_ms: number;
+    kind: string;
+    remote: number;
+    expires_at: number;
+    created_at: number;
+  };
+
+const signInLocal = (token = TEST_LOCAL_TOKEN, headers: Record<string, string> = {}) =>
+  rawRequest(s.url, 'POST', '/api/session/local', { body: { token }, headers });
+
+const enablePhone = async (c: ReturnType<typeof clientFrom>) => {
+  const on = await c.post('/api/access/phone', { enabled: true, currentPassword: PASSWORD });
+  expect(on.status).toBe(200);
+  return on;
+};
+
+describe('keep me signed in', () => {
+  it('gives a persistent 30-day cookie only when asked', async () => {
+    await setupAndLogin(s, PASSWORD);
+    const short = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD } });
+    expect(newestSession().idle_ms).toBe(24 * 60 * 60 * 1000);
+    expect(short.headers['set-cookie']!.join(';')).not.toMatch(/Max-Age/i); // browser-session cookie
+    const long = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD, remember: true } });
+    const row = newestSession();
+    expect(row.idle_ms).toBe(30 * 24 * 60 * 60 * 1000);
+    expect(row.expires_at - row.created_at).toBe(30 * 24 * 60 * 60 * 1000);
+    expect(long.headers['set-cookie']!.join(';')).toMatch(/Max-Age=259\d{4}/);
+  });
+});
+
+describe('no password on this PC', () => {
+  it('requires the password and a request made on this PC to turn on', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    expect((await c.post('/api/access/passwordless', { enabled: true, currentPassword: 'wrong' })).status).toBe(400);
+    expect((await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD })).status).toBe(200);
+    expect(getAccess(s.db).passwordless).toBe(true);
+  });
+
+  it('signs in only with the launcher token, never automatically', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD });
+
+    const plain = (await rawRequest(s.url, 'GET', '/api/session')).json();
+    expect(plain).toMatchObject({ authenticated: false, passwordlessAvailable: true, onThisPc: true });
+
+    expect((await signInLocal('not-the-token')).status).toBe(403);
+    const ok = await signInLocal();
+    expect(ok.status).toBe(200);
+    const localCookie = cookieFrom(ok);
+    expect(newestSession()).toMatchObject({ kind: 'local', remote: 0 });
+    const session = (await rawRequest(s.url, 'GET', '/api/session', { headers: { cookie: localCookie } })).json();
+    expect(session).toMatchObject({ authenticated: true, passwordless: true });
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: { cookie: localCookie } })).status).toBe(200);
+  });
+
+  it('a relayed request (proxy or Tailscale headers) with a loopback Host is refused outright', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD });
+    const local = cookieFrom(await signInLocal());
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: { cookie: local, 'tailscale-user-login': 'me@example.com' } })).status).toBe(403);
+    expect((await rawRequest(s.url, 'GET', '/api/session', { headers: { 'x-forwarded-for': '100.64.0.7' } })).status).toBe(403);
+    expect((await signInLocal(TEST_LOCAL_TOKEN, { 'x-forwarded-for': '100.64.0.7' })).status).toBe(403);
+  });
+
+  it('turning it off from a no-password session signs that browser out instead of upgrading it', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD });
+    const ok = await signInLocal();
+    const local = clientFrom(s, cookieFrom(ok), ok.json().csrfToken);
+    const off = await local.post('/api/access/passwordless', { enabled: false });
+    expect(off.status).toBe(200);
+    expect(off.json()).toMatchObject({ signedOut: true });
+    expect(off.json().csrfToken).toBeUndefined();
+    expect(off.headers['set-cookie']!.join(';')).toMatch(/abm_session=;/);
+    expect((await local.get('/api/dashboard')).status).toBe(401);
+    expect(s.db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE kind = 'local'").get()).toEqual({ n: 0 });
+    // The password session that turned it on is unaffected.
+    expect((await c.get('/api/dashboard')).status).toBe(200);
+  });
+
+  it('keeps at most five no-password sessions', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD });
+    for (let i = 0; i < 8; i++) expect((await signInLocal()).status).toBe(200);
+    expect(s.db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE kind = 'local'").get()).toEqual({ n: 5 });
+  });
+});
+
+describe('sign-in throttling', () => {
+  it('a burst of parallel wrong passwords cannot get past the attempt limit', async () => {
+    await setupAndLogin(s, PASSWORD);
+    const burst = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: `wrong-${i}-guess` } })),
+    );
+    // Only a few are ever checked (one at a time); the rest are refused at the door.
+    const checked = burst.filter((r) => r.status === 401).length;
+    expect(checked).toBeLessThanOrEqual(3);
+    expect(burst.filter((r) => r.status === 429).length).toBeGreaterThanOrEqual(17);
+    expect(burst.every((r) => r.status === 401 || r.status === 429)).toBe(true);
+    // Repeated bursts still accumulate failures and trigger the normal lockout.
+    for (let round = 0; round < 3; round++) {
+      await Promise.all(
+        Array.from({ length: 5 }, (_, i) => rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: `r${round}-${i}-guess` } })),
+      );
+    }
+    expect((await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD } })).status).toBe(429);
+  });
+
+  it('lockouts from tailnet devices do not lock out the laptop', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await enablePhone(c);
+    const phone = { host: PHONE_HOST, origin: `https://${PHONE_HOST}`, 'x-forwarded-for': '100.64.0.9' };
+    for (let i = 0; i < 5; i++) {
+      await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: `bad-${i}-pass` }, headers: phone });
+    }
+    expect((await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD }, headers: phone })).status).toBe(429);
+    expect((await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD } })).status).toBe(200);
+  });
+});
+
+describe('phone access through Tailscale', () => {
+  it('rejects the tailnet host until phone access is on, and again after it is off', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    expect((await rawRequest(s.url, 'GET', '/api/health', { headers: { host: PHONE_HOST } })).status).toBe(403);
+
+    expect((await c.post('/api/access/phone', { enabled: true, currentPassword: 'nope' })).status).toBe(400);
+    const on = await enablePhone(c);
+    expect(on.json().access.phone).toMatchObject({ enabled: true, host: PHONE_HOST, scheme: 'https', url: `https://${PHONE_HOST}/` });
+    expect((await rawRequest(s.url, 'GET', '/api/health', { headers: { host: PHONE_HOST } })).status).toBe(200);
+
+    // The phone must still sign in with the password; its session is marked as remote.
+    const phone = { host: PHONE_HOST, origin: `https://${PHONE_HOST}`, 'x-forwarded-for': '100.64.0.9' };
+    expect((await rawRequest(s.url, 'GET', '/api/session', { headers: phone })).json()).toMatchObject({ authenticated: false, passwordlessAvailable: false });
+    const phoneLogin = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD }, headers: phone });
+    expect(phoneLogin.status).toBe(200);
+    expect(phoneLogin.headers['set-cookie']!.join(';')).toMatch(/Secure/i);
+    expect(newestSession().remote).toBe(1);
+    const phoneCookie = cookieFrom(phoneLogin);
+
+    const off = await c.post('/api/access/phone', { enabled: false });
+    expect(off.status).toBe(200);
+    expect(off.json().access.phone.cleanupPending).toBeNull();
+    expect((await rawRequest(s.url, 'GET', '/api/health', { headers: { host: PHONE_HOST } })).status).toBe(403);
+    // Phone sessions are revoked, so turning phone access back on doesn't revive them.
+    await enablePhone(c);
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: { ...phone, cookie: phoneCookie } })).status).toBe(401);
+
+    const calls = readFileSync(tsLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[]);
+    expect(calls).toContainEqual(['serve', '--bg', '--https=443', `http://127.0.0.1:${s.port}`]);
+    expect(calls).toContainEqual(['serve', '--https=443', 'off']);
+  });
+
+  it('phones cannot run programs on the laptop or stop the server', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await enablePhone(c);
+    const phone = { host: PHONE_HOST, origin: `https://${PHONE_HOST}`, 'x-forwarded-for': '100.64.0.9' };
+    const login = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD }, headers: phone });
+    const h = { ...phone, cookie: cookieFrom(login), 'x-csrf-token': login.json().csrfToken };
+    for (const p of ['/api/providers/gemini/sign-in', '/api/providers/claude/sign-in', '/api/providers/claude/connect', '/api/providers/claude/disconnect']) {
+      expect((await rawRequest(s.url, 'POST', p, { body: {}, headers: h })).status).toBe(403);
+    }
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: h })).status).toBe(200);
+    const shutdown = await rawRequest(s.url, 'POST', '/api/internal/shutdown', { body: {}, headers: { ...phone, 'x-shutdown-token': s.shutdownToken } });
+    expect(shutdown.status).toBe(403);
+  });
+
+  it('phones cannot turn phone access on or off, or connect and disconnect providers', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await enablePhone(c);
+    const phone = { host: PHONE_HOST, origin: `https://${PHONE_HOST}`, 'x-forwarded-for': '100.64.0.9' };
+    const login = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD }, headers: phone });
+    const h = { ...phone, cookie: cookieFrom(login), 'x-csrf-token': login.json().csrfToken };
+    expect((await rawRequest(s.url, 'POST', '/api/access/phone', { body: { enabled: false }, headers: h })).status).toBe(403);
+    expect((await rawRequest(s.url, 'POST', '/api/access/phone', { body: { enabled: true, currentPassword: PASSWORD }, headers: h })).status).toBe(403);
+    for (const id of ['openai', 'gemini']) {
+      for (const action of ['connect', 'disconnect']) {
+        expect((await rawRequest(s.url, 'POST', `/api/providers/${id}/${action}`, { body: {}, headers: h })).status).toBe(403);
+      }
+    }
+    expect((await rawRequest(s.url, 'PUT', '/api/settings', { body: { providers: { openai: { enabled: false } } }, headers: h })).status).toBe(403);
+    expect((await rawRequest(s.url, 'PUT', '/api/settings', { body: { monitoringEnabled: true }, headers: h })).status).toBe(200);
+    expect(getAccess(s.db).phone.enabled).toBe(true);
+    const calls = readFileSync(tsLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[]);
+    expect(calls.filter((a) => a.includes('off'))).toEqual([]);
+  });
+
+  it('a phone sign-in still being checked when phone access is turned off gets no session', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await enablePhone(c);
+    const phone = { host: PHONE_HOST, origin: `https://${PHONE_HOST}`, 'x-forwarded-for': '100.64.0.9' };
+    const pending = rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD, remember: true }, headers: phone });
+    await new Promise((r) => setTimeout(r, 10));
+    expect((await c.post('/api/access/phone', { enabled: false })).status).toBe(200);
+    const res = await pending;
+    expect(res.status).toBe(403);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(s.db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE remote = 1').get()).toEqual({ n: 0 });
+  });
+
+  it('treats any proxy or Tailscale header as a relayed request', async () => {
+    const relayed: Record<string, string>[] = [{ via: '1.1 someproxy' }, { 'x-real-ip': '10.0.0.5' }, { 'tailscale-user-profile-pic': 'x' }, { 'x-forwarded-port': '443' }];
+    for (const h of relayed) {
+      expect((await rawRequest(s.url, 'GET', '/api/session', { headers: h })).status).toBe(403);
+    }
+  });
+
+  it('never runs together with no-password mode', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD });
+    const local = cookieFrom(await signInLocal());
+    const on = await enablePhone(c);
+    expect(on.json()).toMatchObject({ ok: true, passwordlessTurnedOff: true });
+    expect(getAccess(s.db).passwordless).toBe(false);
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: { cookie: local } })).status).toBe(401);
+    expect((await signInLocal()).status).toBe(403);
+    expect((await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD })).status).toBe(409);
+  });
+
+  it('falls back to http inside the tailnet when HTTPS certificates are off', async () => {
+    process.env.FAKE_TS_MODE = 'no-https';
+    const c = await setupAndLogin(s, PASSWORD);
+    const on = await enablePhone(c);
+    expect(on.json().access.phone).toMatchObject({ scheme: 'http', host: `${PHONE_HOST}:${s.port}` });
+  });
+
+  it("explains how to turn on Serve, with Tailscale's own link, when it is off for the tailnet", async () => {
+    process.env.FAKE_TS_MODE = 'serve-disabled';
+    const c = await setupAndLogin(s, PASSWORD);
+    const on = await c.post('/api/access/phone', { enabled: true, currentPassword: PASSWORD });
+    expect(on.status).toBe(400);
+    expect(on.json().enableUrl).toBe('https://login.tailscale.com/f/serve?node=TESTNODE');
+    expect(getAccess(s.db).phone.enabled).toBe(false);
+    expect(existsSync(tsLog)).toBe(true);
+  }, 40000);
+
+  it('keeps a cleanup pending when Tailscale cannot confirm removing its forward', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await enablePhone(c);
+    process.env.ABM_TAILSCALE_PATH = path.join(FIXTURES_DIR, 'missing-tailscale.mjs');
+    clearResolveCache();
+    const off = await c.post('/api/access/phone', { enabled: false });
+    expect(off.json().warning).toMatch(/could not be removed/);
+    expect(getAccess(s.db).phone).toMatchObject({ enabled: false, cleanupPending: 'https' });
+    expect((await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD })).status).toBe(409);
+    process.env.ABM_TAILSCALE_PATH = path.join(FIXTURES_DIR, 'fake-tailscale.mjs');
+    clearResolveCache();
+    await c.post('/api/access/phone', { enabled: false });
+    expect(getAccess(s.db).phone.cleanupPending).toBeNull();
+  });
+
+  it('reports Tailscale status', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    const a = (await c.get('/api/access')).json();
+    expect(a.tailscale).toMatchObject({ installed: true, running: true, dnsName: PHONE_HOST, peerOses: ['iOS'] });
+    expect(a.onThisPc).toBe(true);
+  });
+});
+
+describe('launcher sign-in links and checks', () => {
+  const launchLink = (headers: Record<string, string> = {}) =>
+    rawRequest(s.url, 'POST', '/api/internal/launch-link', { body: {}, headers: { 'x-local-token': TEST_LOCAL_TOKEN, ...headers } });
+
+  it('trades the launcher token for a single-use link, only while no-password mode is on', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    expect((await launchLink()).status).toBe(409);
+    await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD });
+    expect((await launchLink({ 'x-local-token': 'wrong-token-value-1234' })).status).toBe(403);
+    expect((await launchLink({ 'x-forwarded-for': '100.64.0.7' })).status).toBe(403);
+    const link = await launchLink();
+    expect(link.status).toBe(200);
+    const nonce = link.json().nonce as string;
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{16,128}$/);
+    expect(nonce).not.toBe(TEST_LOCAL_TOKEN);
+    expect((await signInLocal(nonce)).status).toBe(200);
+    expect((await signInLocal(nonce)).status).toBe(403); // used up
+  });
+
+  it('a stale sign-in link never counts against the password lockout', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD });
+    for (let i = 0; i < 12; i++) expect((await signInLocal(`stale-link-${i}-from-an-old-tab`)).status).toBe(403);
+    expect((await signInLocal()).status).toBe(200);
+    expect((await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD } })).status).toBe(200);
+  });
+
+  it('answers the launcher health challenge with proof of the shutdown token', async () => {
+    const challenge = 'ab'.repeat(32);
+    const r = (await rawRequest(s.url, 'GET', `/api/health?challenge=${challenge}`)).json();
+    expect(r.proof).toBe(createHmac('sha256', s.shutdownToken).update(`abm-health:${s.port}:${challenge}`).digest('hex'));
+    expect(r.proof).toBe(healthProof(s.shutdownToken, s.port, challenge));
+    expect((await rawRequest(s.url, 'GET', '/api/health?challenge=not-hex')).json().proof).toBeUndefined();
+    expect((await rawRequest(s.url, 'GET', '/api/health')).json().proof).toBeUndefined();
+  });
+
+  it('is unavailable when the data folder could not be made private', async () => {
+    const p = await startTestServer({ dataDirPrivate: false });
+    try {
+      const c = await setupAndLogin(p, PASSWORD);
+      const on = await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD });
+      expect(on.status).toBe(409);
+      expect(on.json().error).toMatch(/private/);
+      expect((await rawRequest(p.url, 'POST', '/api/session/local', { body: { token: TEST_LOCAL_TOKEN } })).status).toBe(403);
+    } finally {
+      await p.close();
+    }
+  });
+});
+
+describe('configuration guards', () => {
+  it('ignores non-loopback extra hosts', () => {
+    process.env.ABM_EXTRA_HOSTS = 'localhost:5173,evil.example.com,0.0.0.0:80,127.0.0.1:5173';
+    try {
+      expect(loadConfig().extraAllowedHosts).toEqual(['localhost:5173', '127.0.0.1:5173']);
+    } finally {
+      delete process.env.ABM_EXTRA_HOSTS;
+    }
+  });
+
+  it('keeps demo data in its own folder, even with a custom data folder', () => {
+    const custom = tempDir();
+    process.env.ABM_DATA_DIR = custom;
+    process.env.ABM_FIXTURES = 'mixed';
+    try {
+      expect(loadConfig().dataDir).toBe(path.join(custom, 'demo'));
+    } finally {
+      delete process.env.ABM_DATA_DIR;
+      delete process.env.ABM_FIXTURES;
+    }
+  });
+
+  it('answers a malformed path with 400, not a crash', async () => {
+    expect((await rawRequest(s.url, 'GET', '/%E0%A4%A')).status).toBe(400);
+  });
+});

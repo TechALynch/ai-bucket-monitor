@@ -1,0 +1,70 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "abm-demo",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--disable-warning=ExperimentalWarning",
+        "server/index.ts",
+        "--fixtures=mixed"
+      ],
+      "env": {
+        "ABM_PORT": "4830"
+      },
+      "port": 4830
+    },
+    {
+      "name": "abm-demo-states",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--disable-warning=ExperimentalWarning",
+        "server/index.ts",
+        "--fixtures=states"
+      ],
+      "env": {
+        "ABM_PORT": "4832"
+      },
+      "port": 4832
+    },
+    {
+      "name": "abm-demo-empty",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--disable-warning=ExperimentalWarning",
+        "server/index.ts",
+        "--fixtures=empty"
+      ],
+      "env": {
+        "ABM_PORT": "4833"
+      },
+      "port": 4833
+    },
+    {
+      "name": "abm-demo-exhausted",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--disable-warning=ExperimentalWarning",
+        "server/index.ts",
+        "--fixtures=exhausted"
+      ],
+      "env": {
+        "ABM_PORT": "4834"
+      },
+      "port": 4834
+    },
+    {
+      "name": "abm-demo-flaky",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--disable-warning=ExperimentalWarning",
+        "server/index.ts",
+        "--fixtures=flaky"
+      ],
+      "env": {
+        "ABM_PORT": "4835"
+      },
+      "port": 4835
+    }
+  ]
+}

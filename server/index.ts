@@ -1,0 +1,144 @@
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { serve } from '@hono/node-server';
+import { createApp, removeSetupCodeFile } from './app.ts';
+import { getAdmin, pruneSessions, randomToken } from './auth/store.ts';
+import { dataPaths, ensureDir, loadConfig } from './config.ts';
+import { openDb } from './db.ts';
+import { restrictToOwner } from './lib/exec.ts';
+import { log } from './lib/log.ts';
+import { Monitor } from './monitor.ts';
+import { claudeAdapter } from './providers/claude.ts';
+import { repairClaudeIntegration } from './providers/claudeBridge.ts';
+import { repairSkill } from './providers/claudeSkill.ts';
+import { fixtureAdapters } from './providers/fixtures.ts';
+import { geminiAdapter } from './providers/gemini.ts';
+import { openaiAdapter } from './providers/openai.ts';
+
+const config = loadConfig();
+const paths = dataPaths(config.dataDir);
+ensureDir(config.dataDir);
+ensureDir(paths.runtimeDir);
+ensureDir(paths.logsDir);
+
+// Loopback only. Phone access goes through the owner's Tailscale, never a wider bind.
+if (!['127.0.0.1', 'localhost', '::1'].includes(config.host)) {
+  log.error(`Refusing to listen on ${config.host}: AI Bucket Monitor only listens on this PC (127.0.0.1). Use phone access in Settings instead.`);
+  process.exit(1);
+}
+
+// The data folder holds the setup code and the sign-in tokens: make it readable only by this
+// Windows account before anything secret is written. No-password mode depends on it.
+const privacyProblem = restrictToOwner(config.dataDir);
+if (privacyProblem) log.warn(`Could not make the data folder private to this Windows account (no-password mode stays unavailable): ${privacyProblem}`);
+
+const db = openDb(paths.db);
+pruneSessions(db);
+setInterval(() => pruneSessions(db), 60 * 60 * 1000).unref();
+
+const adapters = config.fixtureScenario ? fixtureAdapters(config.fixtureScenario) : [claudeAdapter, openaiAdapter, geminiAdapter];
+const monitor = new Monitor(db, config, adapters);
+
+// First-run setup code: required to create the admin password, so only someone who can see the
+// launcher window (or this PC's data folder) can complete setup. Reused across restarts.
+let setupCode: string | null = null;
+if (!getAdmin(db)) {
+  setupCode = existsSync(paths.setupCode) ? readFileSync(paths.setupCode, 'utf8').trim() : '';
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(setupCode)) {
+    setupCode = randomToken(12);
+    writeFileSync(paths.setupCode, setupCode + '\n', { mode: 0o600 });
+  }
+  log.info(`First-time setup: open the dashboard and use setup code ${setupCode}`);
+} else {
+  removeSetupCodeFile(config);
+}
+
+// Written once the port is bound (see the listen callback).
+const shutdownToken = randomToken(24);
+// No-password sign-in proof, rotated on every start; readable only by the owner's account.
+const localToken = randomToken(24);
+
+let server: ReturnType<typeof serve> | null = null;
+let shuttingDown = false;
+
+function cleanupRuntimeFiles() {
+  for (const f of [paths.pidFile, paths.shutdownToken, paths.urlFile, paths.localToken]) {
+    try {
+      if (existsSync(f)) unlinkSync(f);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function shutdown(reason: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log.info(`stopping (${reason})`);
+  monitor.stop();
+  const finish = () => {
+    try {
+      db.close();
+    } catch {
+      /* ignore */
+    }
+    cleanupRuntimeFiles();
+    process.exit(0);
+  };
+  if (server) {
+    server.close(() => finish());
+    setTimeout(finish, 3000).unref();
+  } else {
+    finish();
+  }
+}
+
+const app = createApp({
+  db,
+  config,
+  monitor,
+  getSetupCode: () => setupCode,
+  clearSetupCode: () => {
+    setupCode = null;
+    removeSetupCodeFile(config);
+  },
+  shutdownToken,
+  localToken,
+  dataDirPrivate: !privacyProblem,
+  onShutdown: () => shutdown('stop script'),
+});
+
+server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
+  const url = `http://${config.host === '::1' ? '[::1]' : config.host}:${info.port}`;
+  writeFileSync(paths.shutdownToken, shutdownToken, { mode: 0o600 });
+  writeFileSync(paths.localToken, localToken, { mode: 0o600 });
+  writeFileSync(paths.pidFile, String(process.pid));
+  writeFileSync(paths.urlFile, url);
+  log.info(`AI Bucket Monitor running at ${url}${config.fixtureScenario ? ` (DEMO DATA: ${config.fixtureScenario})` : ''}`);
+  log.info(`data folder: ${config.dataDir}`);
+  monitor.start();
+  // If the app folder was moved, point this app's own Claude Code integration at it again.
+  if (!config.fixtureScenario && !config.disableProviderProcesses && !config.isDev) {
+    repairClaudeIntegration(config)
+      .then((repairs) => repairs.forEach((r) => log.info(r)))
+      .catch((err) => log.warn(`Claude integration check failed: ${(err as Error).message}`));
+    try {
+      const skillRepair = repairSkill(config);
+      if (skillRepair) log.info(skillRepair);
+    } catch (err) {
+      log.warn(`/aiusage skill check failed: ${(err as Error).message}`);
+    }
+  }
+});
+
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') {
+    log.error(`Port ${config.port} is already in use. Another copy may be running, or set ABM_PORT to a different port.`);
+    process.exit(2);
+  }
+  log.error(`server error: ${err.message}`);
+});
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('uncaughtException', (err) => log.error(`uncaught: ${err.stack ?? err.message}`));
+process.on('unhandledRejection', (err) => log.error(`unhandled rejection: ${String(err)}`));

@@ -1,0 +1,14 @@
+{
+  "name": "ai-bucket-monitor",
+  "owner": {
+    "name": "AI Bucket Monitor (local)"
+  },
+  "plugins": [
+    {
+      "name": "ai-bucket-monitor-usage",
+      "source": "./ai-bucket-monitor-usage",
+      "description": "Records Claude plan usage (5-hour and weekly) for the local AI Bucket Monitor dashboard."
+    }
+  ],
+  "description": "Local plugins for the AI Bucket Monitor dashboard."
+}

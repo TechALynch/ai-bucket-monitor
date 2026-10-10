@@ -1,0 +1,272 @@
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { chmodSync, existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+
+const isWindows = process.platform === 'win32';
+
+// Windows looks in the current folder before PATH, so system tools are named by absolute path
+// and child processes start in the home folder, never in the (possibly synced) app folder.
+const SYSTEM32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+const sys = (exe: string) => (isWindows ? path.join(SYSTEM32, exe) : exe);
+export const POWERSHELL = path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+
+export interface ResolvedCommand {
+  /** Executable to spawn. */
+  file: string;
+  /** Arguments that must precede the caller's arguments (e.g. a JS entry point). */
+  prefixArgs: string[];
+  /** Human-readable location, for the data-source details panel. */
+  display: string;
+}
+
+const cache = new Map<string, { at: number; value: ResolvedCommand | null }>();
+const CACHE_MS = 5 * 60 * 1000;
+
+function which(name: string): Promise<string[]> {
+  return new Promise((resolve) => {
+    const cmd = isWindows ? sys('where.exe') : 'which';
+    const args = isWindows ? [name] : ['-a', name];
+    execFile(cmd, args, { windowsHide: true, timeout: 5000, cwd: homedir() }, (err, stdout) => {
+      if (err) return resolve([]);
+      resolve(
+        stdout
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      );
+    });
+  });
+}
+
+/**
+ * Finds a CLI on PATH without using a shell. npm-installed CLIs on Windows are `.cmd`
+ * shims; for those we run the package's JS entry point with this Node binary instead.
+ */
+export async function resolveCli(
+  name: string,
+  opts: { envOverride?: string; npmEntry?: string; fallbacks?: string[] } = {},
+): Promise<ResolvedCommand | null> {
+  const key = `${name}|${opts.envOverride ? process.env[opts.envOverride] ?? '' : ''}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+
+  let value: ResolvedCommand | null = null;
+  const override = opts.envOverride ? process.env[opts.envOverride] : undefined;
+  if (override) {
+    // An explicit override is used as given, or not at all (no silent fallback to PATH).
+    value = !existsSync(override)
+      ? null
+      : override.endsWith('.js') || override.endsWith('.mjs')
+        ? { file: process.execPath, prefixArgs: [override], display: override }
+        : { file: override, prefixArgs: [], display: override };
+  } else {
+    const candidates = await which(name);
+    for (const c of candidates) {
+      const lower = c.toLowerCase();
+      if (!isWindows || lower.endsWith('.exe')) {
+        value = { file: c, prefixArgs: [], display: c };
+        break;
+      }
+      if (lower.endsWith('.cmd') && opts.npmEntry) {
+        const entry = path.join(path.dirname(c), 'node_modules', ...opts.npmEntry.split('/'));
+        if (existsSync(entry)) {
+          value = { file: process.execPath, prefixArgs: [entry], display: c };
+          break;
+        }
+      }
+    }
+    // Installers that put the CLI on PATH only for new processes: look where they install it.
+    if (!value) {
+      const found = (opts.fallbacks ?? []).find((p) => existsSync(p));
+      if (found) value = { file: found, prefixArgs: [], display: found };
+    }
+  }
+  cache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+export function clearResolveCache(): void {
+  cache.clear();
+}
+
+export interface RunResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+
+/** Runs a command (no shell) and collects output, with a hard timeout. */
+export function runCommand(cmd: ResolvedCommand, args: string[], timeoutMs = 15000, opts: { cwd?: string } = {}): Promise<RunResult> {
+  return new Promise((resolve) => {
+    const child = spawn(cmd.file, [...cmd.prefixArgs, ...args], {
+      windowsHide: true,
+      cwd: opts.cwd ?? homedir(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, NO_COLOR: '1' },
+    });
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    const limit = 2 * 1024 * 1024;
+    child.stdout!.on('data', (d) => {
+      if (stdout.length < limit) stdout += d.toString();
+    });
+    child.stderr!.on('data', (d) => {
+      if (stderr.length < limit) stderr += d.toString();
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child);
+    }, timeoutMs);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ code: null, stdout, stderr: stderr + String(err), timedOut });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr, timedOut });
+    });
+  });
+}
+
+/** Kills a process and its children (npm shims spawn the real binary as a child). */
+export function killTree(child: ChildProcess): void {
+  if (child.exitCode !== null || child.pid === undefined) return;
+  if (isWindows) {
+    execFile(sys('taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, cwd: homedir() }, () => {});
+  } else {
+    child.kill('SIGTERM');
+  }
+}
+
+export type SignInFlow = 'claude' | 'openai' | 'gemini';
+
+// Fixed PowerShell scripts, one per provider. Nothing from a request is ever interpolated.
+const SIGN_IN_SCRIPTS: Record<SignInFlow, string> = {
+  claude: `Write-Host 'Running: claude auth login' -ForegroundColor Cyan; claude auth login`,
+  openai: `Write-Host 'Running: codex login' -ForegroundColor Cyan; codex login`,
+  // Google's official Antigravity CLI installer, then the CLI itself for its first-run Google sign-in.
+  gemini: [
+    `$agy = Join-Path $env:LOCALAPPDATA 'agy\\bin\\agy.exe'`,
+    `$onPath = Get-Command agy -ErrorAction SilentlyContinue`,
+    `if ($onPath) { $agy = $onPath.Source }`,
+    `if (-not (Test-Path $agy)) {`,
+    `  Write-Host "Installing the Antigravity CLI with Google's official installer:" -ForegroundColor Cyan`,
+    `  Write-Host '  irm https://antigravity.google/cli/install.ps1 | iex'`,
+    `  irm https://antigravity.google/cli/install.ps1 | iex`,
+    `}`,
+    `if (Test-Path $agy) {`,
+    `  Write-Host ''`,
+    `  Write-Host 'Starting agy. Sign in with your Google account when asked, then type /exit.' -ForegroundColor Cyan`,
+    `  & $agy`,
+    `} else {`,
+    `  Write-Host 'The install did not finish. Instructions: https://antigravity.google/docs/getting-started?tab=cli' -ForegroundColor Yellow`,
+    `}`,
+  ].join('\n'),
+};
+
+/**
+ * Opens a new, visible terminal window running a provider's official sign-in (or setup)
+ * command so the user completes the provider's own flow. Only fixed scripts are run.
+ */
+export function openLoginTerminal(flow: SignInFlow): void {
+  const script = [
+    `$Host.UI.RawUI.WindowTitle = 'AI Bucket Monitor - provider sign-in'`,
+    SIGN_IN_SCRIPTS[flow],
+    `Write-Host ''`,
+    `Write-Host 'You can close this window and return to AI Bucket Monitor, then press Refresh.' -ForegroundColor Green`,
+  ].join('\n');
+  if (isWindows) {
+    // -EncodedCommand avoids any quoting issues between cmd.exe and PowerShell.
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    const child = spawn(sys('cmd.exe'), ['/d', '/c', 'start', '""', POWERSHELL, '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
+      detached: true,
+      cwd: homedir(),
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+    child.unref();
+  } else {
+    const command = flow === 'claude' ? 'claude auth login' : flow === 'openai' ? 'codex login' : 'agy';
+    const child = spawn('x-terminal-emulator', ['-e', command], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+  }
+}
+
+// Makes a folder readable only by the current Windows account (plus SYSTEM and Administrators,
+// as for a user profile): inherited entries are removed, and children that carry their own
+// entries for anyone else are reset to inherit. The folder path arrives through an environment
+// variable, so nothing is interpolated into the script.
+const RESTRICT_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+$dir = $env:ABM_PRIVATE_DIR
+$S = [System.Security.Principal.SecurityIdentifier]
+$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$allowed = @($me.Value, 'S-1-5-18', 'S-1-5-32-544')
+function Test-Private($path) {
+  $acl = Get-Acl -LiteralPath $path
+  if (-not $acl.AreAccessRulesProtected) { return $false }
+  foreach ($r in $acl.GetAccessRules($true, $true, $S)) {
+    if ($allowed -notcontains $r.IdentityReference.Value) { return $false }
+  }
+  return $true
+}
+if (-not (Test-Private $dir)) {
+  $acl = New-Object System.Security.AccessControl.DirectorySecurity
+  $acl.SetAccessRuleProtection($true, $false)
+  $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+  foreach ($sid in $allowed) {
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier($sid)), 'FullControl', $inherit, 'None', 'Allow')
+    $acl.AddAccessRule($rule)
+  }
+  (Get-Item -LiteralPath $dir).SetAccessControl($acl)
+}
+Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
+  # A file can vanish while we look (atomic renames by the status line); the folder check below is the real gate.
+  try {
+    $item = $_
+    $a = Get-Acl -LiteralPath $item.FullName
+    $extra = $a.AreAccessRulesProtected -or @($a.GetAccessRules($true, $false, $S) | Where-Object { $allowed -notcontains $_.IdentityReference.Value }).Count -gt 0
+    if ($extra) {
+      $fresh = if ($item.PSIsContainer) { New-Object System.Security.AccessControl.DirectorySecurity } else { New-Object System.Security.AccessControl.FileSecurity }
+      $fresh.SetAccessRuleProtection($false, $false)
+      $item.SetAccessControl($fresh)
+    }
+  } catch { }
+}
+if (Test-Private $dir) { 'private' } else { 'not-private' }
+} catch {
+  'error: ' + $_.Exception.Message
+}
+`;
+
+/** Restricts a folder to the current account. Returns null on success, or what went wrong. */
+export function restrictToOwner(dir: string): string | null {
+  if (!isWindows) {
+    try {
+      chmodSync(dir, 0o700);
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  }
+  const encoded = Buffer.from(RESTRICT_SCRIPT, 'utf16le').toString('base64');
+  const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
+    cwd: homedir(),
+    env: { ...process.env, ABM_PRIVATE_DIR: dir },
+    encoding: 'utf8',
+    timeout: 30000,
+    windowsHide: true,
+  });
+  if (r.error) return r.error.message;
+  const last = (r.stdout ?? '').trim().split(/\r?\n/).pop()?.trim() ?? '';
+  if (last === 'private') return null;
+  if (last === 'not-private') return 'other accounts can still read the folder';
+  if (last.startsWith('error: ')) return last.slice(7, 307);
+  return `the folder permission check failed (exit ${r.status ?? 'unknown'})`;
+}

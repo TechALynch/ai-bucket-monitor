@@ -1,0 +1,416 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import path from 'node:path';
+import { loadConfig } from '../../server/config.ts';
+import { openDb } from '../../server/db.ts';
+import { clearResolveCache } from '../../server/lib/exec.ts';
+import { mapCodexRateLimits, openaiAdapter } from '../../server/providers/openai.ts';
+import {
+  geminiAdapter,
+  parseAgyCredits,
+  parseAgyCreditsCommand,
+  parseAgyTsv,
+  parseAgyUsage,
+  parseAgyUsageCommand,
+  spentTurn,
+  NO_ANSWER_KEY, TURN_LATCH_KEY,
+} from '../../server/providers/gemini.ts';
+import { kvGet } from '../../server/db.ts';
+import { readFileSync, existsSync } from 'node:fs';
+import { applyTimeStatus, windowLabel, type ProviderAdapter } from '../../server/providers/types.ts';
+import { Monitor } from '../../server/monitor.ts';
+import type { Allowance } from '../../shared/types.ts';
+import { manualToAllowance } from '../../server/settings.ts';
+import { FIXTURES_DIR, tempDir } from '../helpers.ts';
+
+const NOW = new Date('2026-10-08T18:00:00Z');
+const sec = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+
+describe('Codex rate-limit mapping', () => {
+  // Shape captured from Codex CLI 0.159.2 `account/rateLimits/read` (identifiers removed).
+  const response = {
+    ordinaryUsageAllowed: true,
+    rateLimits: {
+      limitId: 'codex',
+      limitName: null,
+      normalModelSlug: null,
+      primary: { usedPercent: 28, windowDurationMins: 300, resetsAt: sec('2026-10-08T19:30:00Z') },
+      secondary: { usedPercent: 11, windowDurationMins: 10080, resetsAt: sec('2026-10-14T19:38:51Z') },
+      credits: { hasCredits: false, unlimited: false, balance: '0' },
+      individualLimit: null,
+      spendControlReached: false,
+      planType: 'plus',
+      rateLimitReachedType: null,
+    },
+    rateLimitsByLimitId: null,
+    rateLimitResetCredits: {
+      availableCount: 3,
+      credits: [
+        { id: 'a', title: 'Full reset', status: 'available', expiresAt: sec('2026-10-23T10:00:00Z') },
+        { id: 'b', title: 'Full reset', status: 'available', expiresAt: sec('2026-11-01T10:00:00Z') },
+      ],
+    },
+  };
+
+  it('maps windows by duration, credits as a balance, and banked resets as info', () => {
+    const { allowances, info, plan } = mapCodexRateLimits(response, NOW.toISOString());
+    expect(plan).toBe('Plus');
+    const five = allowances.find((a) => a.id === 'openai.codex.300')!;
+    expect(five).toMatchObject({ label: '5-hour window', windowType: 'five_hour', usedPercent: 28, remainingPercent: 72, verification: 'verified' });
+    expect(five.resetsAt).toBe('2026-10-08T19:30:00.000Z');
+    expect(allowances.find((a) => a.id === 'openai.codex.10080')).toMatchObject({ label: 'Weekly', windowType: 'weekly', usedPercent: 11 });
+    expect(allowances.find((a) => a.id === 'openai.credits')).toMatchObject({ remaining: 0, usedPercent: null, windowType: 'balance' });
+    expect(info.find((i) => i.label === 'Banked resets')?.value).toBe('3 available');
+    expect(info.find((i) => i.label === 'Banked resets')?.hint).toContain('Oct 23');
+  });
+
+  it('identifies a weekly-only plan by window length, not by slot', () => {
+    const pro = {
+      ...response,
+      rateLimits: { ...response.rateLimits, planType: 'pro', primary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: sec('2026-10-12T00:00:00Z') }, secondary: null },
+    };
+    const { allowances } = mapCodexRateLimits(pro, NOW.toISOString());
+    const windows = allowances.filter((a) => a.unit === 'percent');
+    expect(windows).toHaveLength(1);
+    expect(windows[0]).toMatchObject({ label: 'Weekly', windowType: 'weekly' });
+  });
+
+  it('never invents numbers for missing windows', () => {
+    const none = { ...response, rateLimits: { ...response.rateLimits, primary: null, secondary: null, credits: null }, rateLimitResetCredits: null };
+    const { allowances, info } = mapCodexRateLimits(none, NOW.toISOString());
+    expect(allowances).toEqual([]);
+    expect(info).toEqual([]);
+  });
+});
+
+describe('Codex adapter against a fake app-server', () => {
+  const config = loadConfig({ dataDir: tempDir(), fixtureScenario: null, disableProviderProcesses: false });
+  const db = openDb(':memory:');
+  beforeEach(() => {
+    process.env.ABM_CODEX_PATH = path.join(FIXTURES_DIR, 'fake-codex.mjs');
+    clearResolveCache();
+  });
+  afterEach(() => {
+    delete process.env.ABM_CODEX_PATH;
+    delete process.env.FAKE_CODEX_MODE;
+    clearResolveCache();
+  });
+
+  it('reads multiple buckets, credits and plan using only read methods', async () => {
+    const r = await openaiAdapter.refresh({ config, db, manual: true, now: new Date() });
+    expect(r.error).toBeNull();
+    expect(r.connection).toBe('connected');
+    expect(r.plan).toBe('Pro');
+    expect(r.accountLabel).toBe('tester@example.com');
+    const ids = r.allowances.map((a) => a.id);
+    expect(ids).toEqual(['openai.codex.300', 'openai.codex.10080', 'openai.codex_other.10080', 'openai.credits']);
+    expect(r.allowances.find((a) => a.id === 'openai.codex_other.10080')?.label).toBe('GPT-5.5 Spark · Weekly');
+    expect(r.allowances.find((a) => a.id === 'openai.credits')?.remaining).toBe(125.5);
+  });
+
+  it('reports signed-out, API-key and failing states without inventing data', async () => {
+    process.env.FAKE_CODEX_MODE = 'signed_out';
+    expect((await openaiAdapter.refresh({ config, db, manual: false, now: new Date() })).connection).toBe('signed_out');
+    process.env.FAKE_CODEX_MODE = 'api_key';
+    const apiKey = await openaiAdapter.refresh({ config, db, manual: false, now: new Date() });
+    expect(apiKey.connection).toBe('manual_only');
+    expect(apiKey.allowances).toEqual([]);
+    process.env.FAKE_CODEX_MODE = 'limits_error';
+    const err = await openaiAdapter.refresh({ config, db, manual: false, now: new Date() });
+    expect(err.connection).toBe('error');
+    expect(err.error).toContain('usage endpoint unavailable');
+    expect(err.allowances).toEqual([]);
+    process.env.FAKE_CODEX_MODE = 'crash';
+    const crash = await openaiAdapter.refresh({ config, db, manual: false, now: new Date() });
+    expect(crash.connection).toBe('error');
+    expect(crash.error).toMatch(/exited early/);
+  });
+
+  it('reports not installed when Codex is missing', async () => {
+    process.env.ABM_CODEX_PATH = path.join(FIXTURES_DIR, 'does-not-exist.mjs');
+    // Resolution falls back to PATH; simulate a machine without Codex by clearing PATH.
+    const savedPath = process.env.PATH;
+    process.env.PATH = '';
+    clearResolveCache();
+    try {
+      const r = await openaiAdapter.refresh({ config, db, manual: false, now: new Date() });
+      expect(r.connection).toBe('not_installed');
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  });
+});
+
+describe('Antigravity CLI print-mode commands (agy 1.3.2 shapes)', () => {
+  const usageReply = {
+    num_turns: 0,
+    usage: { total_tokens: 0 },
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.989953339099884, reset_time: '2026-10-16T20:29:06Z' },
+              { id: 'gemini-5h', window: '5h', remaining_fraction: 0.9897201061248779, reset_time: '2026-10-10T01:29:06Z' },
+            ],
+          },
+          { name: 'Claude and GPT models', buckets: [{ id: '3p-5h', window: '5h', remaining_fraction: 1, reset_time: '2026-10-10T01:31:10Z' }] },
+        ],
+      },
+    },
+  };
+
+  it('maps each group and window to a verified allowance', () => {
+    const rows = parseAgyUsageCommand(usageReply, NOW.toISOString());
+    expect(rows.map((r) => [r.id, r.label, r.windowType, r.usedPercent])).toEqual([
+      ['gemini.gemini_weekly', 'Weekly', 'weekly', 1],
+      ['gemini.gemini_5h', '5-hour window', 'five_hour', 1],
+      ['gemini.3p_5h', 'Claude and GPT · 5-hour window', 'five_hour', 0],
+    ]);
+    expect(rows[0]!.resetsAt).toBe('2026-10-16T20:29:06.000Z');
+    expect(rows[0]!.model).toBe('Gemini models (Flash, Pro)');
+  });
+
+  it('reads the AI credits balance, including zero', () => {
+    const c = parseAgyCreditsCommand({ num_turns: 0, command: { name: 'credits', data: { remaining_credits: 0 } } }, NOW.toISOString());
+    expect(c).toMatchObject({ remaining: 0, windowType: 'balance', note: 'No AI credits' });
+    expect(parseAgyCreditsCommand({ command: { name: 'usage' } }, NOW.toISOString())).toBeNull();
+  });
+
+  it('recognizes a reply that spent a model turn', () => {
+    expect(spentTurn(usageReply)).toBeNull();
+    expect(spentTurn({ num_turns: 1, usage: { total_tokens: 2299 } })).toBe('1 turn, 2299 tokens');
+    expect(spentTurn({ num_turns: 0, usage: { total_tokens: 12 } })).toBe('0 turns, 12 tokens');
+  });
+});
+
+describe('Gemini adapter against a fake agy', () => {
+  const config = loadConfig({ dataDir: tempDir(), fixtureScenario: null, disableProviderProcesses: false });
+  let log: string;
+  beforeEach(() => {
+    log = path.join(tempDir(), 'agy-calls.log');
+    process.env.ABM_AGY_PATH = path.join(FIXTURES_DIR, 'fake-agy.mjs');
+    process.env.FAKE_AGY_LOG = log;
+    clearResolveCache();
+  });
+  afterEach(() => {
+    delete process.env.ABM_AGY_PATH;
+    delete process.env.FAKE_AGY_LOG;
+    delete process.env.FAKE_AGY_MODE;
+    clearResolveCache();
+  });
+
+  it('reads quotas and credits live, passing "/usage" through untouched', async () => {
+    const db = openDb(':memory:');
+    const r = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+    expect(r.connection).toBe('connected');
+    expect(r.allowances.map((a) => a.id)).toEqual(['gemini.gemini_weekly', 'gemini.gemini_5h', 'gemini.3p_weekly', 'gemini.3p_5h', 'gemini.ai_credits']);
+    expect(r.allowances.find((a) => a.id === 'gemini.gemini_5h')?.usedPercent).toBe(75);
+    const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[]);
+    expect(calls.map((c) => c[1])).toEqual(['/usage', '/credits']);
+    expect(calls[0]).toContain('--print-timeout');
+  });
+
+  it('pauses itself after a reply that spent a model turn, and stops calling the CLI', async () => {
+    const db = openDb(':memory:');
+    process.env.FAKE_AGY_MODE = 'turn';
+    const first = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+    expect(first.connection).toBe('error');
+    expect(first.error).toMatch(/paused/);
+    expect(first.allowances).toEqual([]);
+    expect(kvGet(db, TURN_LATCH_KEY)).not.toBeNull();
+    const callsAfterFirst = readFileSync(log, 'utf8').trim().split('\n').length;
+    expect(callsAfterFirst).toBe(1); // /credits was never attempted
+    delete process.env.FAKE_AGY_MODE;
+    const second = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+    expect(second.error).toMatch(/paused/);
+    expect(readFileSync(log, 'utf8').trim().split('\n').length).toBe(callsAfterFirst);
+    expect(existsSync(log)).toBe(true);
+  });
+
+  it('asks for credits only after a clean /usage answer, and pauses after repeated non-answers', async () => {
+    const db = openDb(':memory:');
+    process.env.FAKE_AGY_MODE = 'fail';
+    for (let i = 1; i <= 3; i++) {
+      const r = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+      expect(r.connection).toBe('error');
+      expect(kvGet(db, TURN_LATCH_KEY) !== null).toBe(i === 3);
+    }
+    const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[]);
+    expect(calls.map((c) => c[1])).toEqual(['/usage', '/usage', '/usage']);
+    delete process.env.FAKE_AGY_MODE;
+    const paused = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+    expect(paused.error).toMatch(/paused/);
+    expect(readFileSync(log, 'utf8').trim().split('\n').length).toBe(3);
+  });
+
+  it('retries an error reply that shows no model turn, explains an empty failure, and resets the count when it pauses', async () => {
+    const db = openDb(':memory:');
+    process.env.FAKE_AGY_MODE = 'json-error';
+    const first = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+    expect(first.error).toMatch(/ETIMEDOUT/);
+    expect(kvGet(db, TURN_LATCH_KEY)).toBeNull();
+    expect(kvGet(db, NO_ANSWER_KEY)).toBe(1);
+    process.env.FAKE_AGY_MODE = 'silent';
+    const second = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+    expect(second.error).toMatch(/exit code 1/);
+    process.env.FAKE_AGY_MODE = 'turn';
+    await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+    expect(kvGet(db, TURN_LATCH_KEY)).not.toBeNull();
+    expect(kvGet(db, NO_ANSWER_KEY)).toBeNull();
+  });
+
+  it('reports a pause at once when /credits spends a turn, keeping the quotas it just read', async () => {
+    const db = openDb(':memory:');
+    process.env.FAKE_AGY_MODE = 'credits-turn';
+    const r = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+    expect(r.connection).toBe('error');
+    expect(r.error).toMatch(/model turn for \/credits/);
+    expect(r.allowances.map((a) => a.id)).toEqual(['gemini.gemini_weekly', 'gemini.gemini_5h', 'gemini.3p_weekly', 'gemini.3p_5h']);
+    expect(kvGet(db, TURN_LATCH_KEY)).not.toBeNull();
+  });
+});
+
+describe('Antigravity output parsing', () => {
+  it('reads the documented status-line quota shape', () => {
+    const usage = parseAgyUsage(
+      { plan_tier: 'Pro', quota: { 'gemini-weekly': { remaining_fraction: 0.9378, reset_time: '2026-10-12T07:50:32Z', reset_in_seconds: 1 } } },
+      NOW.toISOString(),
+    );
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({ label: 'Gemini weekly', windowType: 'weekly', usedPercent: 6.2, resetsAt: '2026-10-12T07:50:32.000Z' });
+  });
+
+  it('shows nothing rather than guessing when the format is unknown', () => {
+    expect(parseAgyUsage({ status: 'ok', models: ['a', 'b'], count: 12 }, NOW.toISOString())).toEqual([]);
+    expect(parseAgyUsage(null, NOW.toISOString())).toEqual([]);
+    expect(parseAgyUsage({ quota: { x: { remaining_fraction: 7 } } }, NOW.toISOString())).toEqual([]);
+    expect(parseAgyCredits({ something: 'else' }, NOW.toISOString())).toBeNull();
+  });
+
+  it('reads tab-separated print-mode output only when used/remaining is labeled', () => {
+    const withHeader = 'Model\tRemaining\tResets\nGemini weekly\t93.8%\t2026-10-12T07:50:32Z\nGemini 5h\t40%\t2026-10-09T20:00:00Z\n';
+    const rows = parseAgyTsv(withHeader, NOW.toISOString());
+    expect(rows.map((r) => [r.label, r.usedPercent, r.windowType])).toEqual([
+      ['Gemini weekly', 6.2, 'weekly'],
+      ['Gemini 5h', 60, 'five_hour'],
+    ]);
+    expect(rows[0]!.resetsAt).toBe('2026-10-12T07:50:32.000Z');
+    expect(parseAgyTsv('Flash\t12% used', NOW.toISOString())[0]!.usedPercent).toBe(12);
+    // A bare percentage could mean used or remaining: never guess.
+    expect(parseAgyTsv('Flash\t12%\nPro\t40%', NOW.toISOString())).toEqual([]);
+    expect(parseAgyTsv('no tabs here', NOW.toISOString())).toEqual([]);
+  });
+
+  it('reads a clearly named credit balance', () => {
+    const c = parseAgyCredits({ credits: { balance: 820, monthly_credits: 1000 } }, NOW.toISOString());
+    expect(c).toMatchObject({ remaining: 820, total: 1000, used: 180, usedPercent: 18 });
+  });
+});
+
+describe('time-based status', () => {
+  const base: Allowance = {
+    id: 'x',
+    provider: 'claude',
+    label: '5-hour session',
+    product: '',
+    model: null,
+    unit: 'percent',
+    usedPercent: 40,
+    remainingPercent: 60,
+    used: null,
+    remaining: null,
+    total: null,
+    windowType: 'five_hour',
+    windowMinutes: 300,
+    resetsAt: '2026-10-08T19:00:00Z',
+    observedAt: '2026-10-08T17:55:00Z',
+    source: { name: 's', kind: 'official-cli', detail: '' },
+    verification: 'verified',
+    status: 'ok',
+    reason: null,
+  };
+
+  it('keeps fresh readings ok', () => {
+    expect(applyTimeStatus(base, NOW, false).status).toBe('ok');
+  });
+  it('marks old readings stale but keeps the values', () => {
+    const a = applyTimeStatus({ ...base, observedAt: '2026-10-08T16:00:00Z' }, NOW, false);
+    expect(a.status).toBe('stale');
+    expect(a.usedPercent).toBe(40);
+  });
+  it('marks readings stale while the source is failing', () => {
+    expect(applyTimeStatus(base, NOW, true).status).toBe('stale');
+  });
+  it('treats a passed reset as unknown usage, never zero', () => {
+    const a = applyTimeStatus({ ...base, resetsAt: '2026-10-08T17:59:00Z' }, NOW, false);
+    expect(a.status).toBe('expired');
+    expect(a.usedPercent).toBeNull();
+    expect(a.remainingPercent).toBeNull();
+  });
+  it('never expires a balance', () => {
+    const a = applyTimeStatus({ ...base, windowType: 'balance', resetsAt: '2026-10-01T00:00:00Z', observedAt: NOW.toISOString() }, NOW, false);
+    expect(a.status).toBe('ok');
+  });
+  it('labels windows by duration', () => {
+    expect(windowLabel(300).label).toBe('5-hour window');
+    expect(windowLabel(10080).label).toBe('Weekly');
+    expect(windowLabel(1440).label).toBe('Daily');
+    expect(windowLabel(null).label).toBe('Usage window');
+  });
+});
+
+describe('manual entries', () => {
+  it('derives percentages only from what the user entered', () => {
+    const now = new Date();
+    const a = manualToAllowance(
+      { id: '1', provider: 'claude', label: 'Weekly Opus', unit: 'percent', used: 35, total: null, remaining: null, resetsAt: null, note: null, updatedAt: now.toISOString() },
+      now,
+    );
+    expect(a).toMatchObject({ verification: 'manual', usedPercent: 35, remainingPercent: 65, status: 'ok' });
+    const b = manualToAllowance(
+      { id: '2', provider: 'gemini', label: 'Credits', unit: 'credits', used: null, total: null, remaining: 40, resetsAt: null, note: null, updatedAt: now.toISOString() },
+      now,
+    );
+    expect(b.usedPercent).toBeNull();
+    expect(b.remaining).toBe(40);
+    const c = manualToAllowance(
+      { id: '3', provider: 'gemini', label: 'Credits', unit: 'credits', used: 10, total: 100, remaining: null, resetsAt: '2020-01-01T00:00:00Z', note: null, updatedAt: now.toISOString() },
+      now,
+    );
+    expect(c.status).toBe('stale');
+    expect(c.reason).toMatch(/reset date has passed/);
+  });
+});
+
+describe('monitor with a partly failed check', () => {
+  it('shows fresh readings that came back with an error, instead of older ones', async () => {
+    const config = loadConfig({ dataDir: tempDir(), fixtureScenario: null, disableProviderProcesses: true });
+    const db = openDb(':memory:');
+    let used = 75;
+    let fail = false;
+    const allowance = (pct: number): Allowance => ({
+      id: 'gemini.test_5h', provider: 'gemini', label: '5-hour window', product: 'Gemini', model: null, unit: 'percent',
+      usedPercent: pct, remainingPercent: 100 - pct, used: null, remaining: null, total: null, windowType: 'five_hour',
+      windowMinutes: 300, resetsAt: new Date(Date.now() + 3600000).toISOString(), observedAt: new Date().toISOString(),
+      source: { kind: 'official-cli', name: 'test', detail: 'test' }, verification: 'verified', status: 'ok', reason: null,
+    }) as Allowance;
+    const adapter: ProviderAdapter = {
+      id: 'gemini', displayName: 'Gemini', minIntervalMinutes: 10, staticLinks: [],
+      refresh: async () => ({
+        connection: fail ? 'error' : 'connected', connectionDetail: '', plan: null, accountLabel: null, liveCapable: true,
+        allowances: [allowance(used)], info: [], unsupported: [], links: [], error: fail ? 'paused after this check' : null, sourceDetails: [],
+      }),
+    };
+    const monitor = new Monitor(db, config, [adapter]);
+    await monitor.refresh('gemini', false);
+    used = 90;
+    fail = true;
+    await monitor.refresh('gemini', false);
+    const snap = monitor.snapshot('gemini');
+    expect(snap.error).toBe('paused after this check');
+    expect(snap.allowances[0]!.usedPercent).toBe(90);
+    expect(snap.allowances[0]!.status).toBe('ok');
+  });
+});

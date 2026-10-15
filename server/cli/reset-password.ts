@@ -6,12 +6,13 @@
 // Setting a new password signs out every browser session.
 
 import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { getAccess, setAccess } from '../access.ts';
 import { hashPassword, validateNewPassword } from '../auth/password.ts';
 import { ADMIN_USERNAME, getAdmin, resetThrottle, setAdminPassword } from '../auth/store.ts';
 import { dataPaths, loadConfig } from '../config.ts';
-import { openDb } from '../db.ts';
+import { openDbForTool } from '../db.ts';
 
 function promptVisible(question: string): Promise<string> {
   if (!process.stdin.isTTY) {
@@ -117,7 +118,7 @@ async function main() {
     console.log('Start the app once with the launcher; first-time setup will ask you to create a password.');
     process.exit(1);
   }
-  const db = openDb(paths.db);
+  const db = openDbForTool(paths.db, paths.pidFile, path.join(paths.logsDir, 'server.log'));
 
   // Choose what to do: flags for scripts, a short menu when run in a window.
   let action: 'password' | 'nopassword' | 'unlock' = process.argv.includes('--unlock')

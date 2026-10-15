@@ -118,6 +118,13 @@ Both record only the usage percentages and reset times, in `%LOCALAPPDATA%\AIBuc
 - **Usage from claude.ai or the Claude chat app:** it is the same shared pool, so it shows up in the next Claude Code reading.
 - **Disconnect** removes the plugin and the status line, and restores any previous status line.
 
+**Live any time, plus per-model limits: sign in to Claude Code once.** If the `claude` command is signed in with your Claude account (the Claude card offers **Sign in to Claude Code**, which runs `claude auth login`), the dashboard asks Claude Code itself for its `/usage` data about every 5 minutes. It doesn't wait for a Claude Code reply, so time spent in the Claude app shows up within minutes. This also adds your **per-model weekly limits** (for example Sonnet, Opus or Fable, when your plan has them) and **extra usage** spend for the month.
+
+- It uses Claude Code's headless `get_usage` control request (`claude -p --input-format stream-json`, the same data as its `/usage` screen). Claude Code labels this interface experimental, so a future Claude Code update could change it; the dashboard then falls back to the plugin readings.
+- It sends only control requests and never a prompt, so it uses none of your limits. Every answer includes the check's own cost and model use, which must be zero. If one ever isn't, live checks pause until you reconnect Claude.
+- This app never contacts Anthropic itself; Claude Code fetches the numbers with its own sign-in.
+- The Claude desktop app keeps its own sign-in, so the `claude` command can be signed out even while the desktop app works. That's what the button fixes.
+
 ### Gemini: set up live quotas (one click, then sign in)
 
 Google shares Gemini quotas with local tools only through its **Antigravity CLI** (`agy`). Google moved Google AI Pro and Ultra users to it from Gemini CLI in June 2026.
@@ -139,11 +146,11 @@ If Codex is signed out, **Sign in with ChatGPT** opens a terminal that runs `cod
 
 | Provider | Live from a supported source | Not readable automatically (link or manual value) |
 |---|---|---|
-| Claude (Pro/Max) | 5-hour session % and reset time, weekly % and reset time, from Claude Code (desktop app or terminal) after each reply. Claude apps and Claude Code share this pool. | Weekly Opus/Sonnet/Fable limits; usage-credit balance and spend. These are only on claude.ai/settings/usage and in `/usage`. |
-| OpenAI (ChatGPT plan) | Codex 5-hour and weekly windows % with reset times, any extra metered buckets, credit balance, banked rate-limit resets, plan. Shared by Codex CLI, IDE, app, cloud tasks and ChatGPT Work. | ChatGPT chat limits (messages, images, voice, Deep Research, agent); credit history. The separately billed OpenAI API is not mixed in. |
-| Gemini | Antigravity quota buckets and AI credits, when `agy` is installed. | Gemini app 5-hour and weekly limits (gemini.google.com → Settings → Usage limits); AI credits without `agy` (one.google.com/ai/activity); Gemini API quotas (billed separately). |
+| Claude (Pro/Max) | 5-hour session and weekly % with reset times; with Claude Code signed in, also per-model weekly limits (Sonnet, Opus, Fable…) and extra-usage spend, every ~5 minutes. Without the sign-in, 5-hour and weekly only, after each Claude Code reply. Claude apps and Claude Code share this pool. | Per-model limits and extra usage while the `claude` command is signed out (claude.ai/settings/usage). |
+| OpenAI (ChatGPT plan) | Codex 5-hour and weekly windows % with reset times, any extra model-specific buckets (shown by name, e.g. GPT-6 Astra or Luna Reserve), credit balance, banked rate-limit resets, plan. Shared by Codex and ChatGPT Work everywhere: the ChatGPT desktop app, CLI, IDE, web and cloud tasks. | ChatGPT chat limits (Thinking, images, voice, Deep Research); credit history. The separately billed OpenAI API is not mixed in. |
+| Gemini | Antigravity's quota groups as the CLI reports them (today: Gemini models, and Claude and GPT models, each with a 5-hour and a weekly window) and AI credits, when `agy` is installed. New or renamed groups appear automatically. | Gemini app 5-hour and weekly limits, which is where Gemini 4, Deep Research and image/video generation count on Google AI Pro (gemini.google.com → Settings → Usage limits); AI credits without `agy` (one.google.com/ai/activity); Gemini API quotas (billed separately). |
 
-Unsupported methods are deliberately not used. That includes private endpoints such as `api.anthropic.com/api/oauth/usage` and Google's `cloudcode-pa` quota calls, reading credential files or browser cookies, and logging in on your behalf.
+Unsupported methods are deliberately not used. This app never calls a provider's private endpoints itself (such as `api.anthropic.com/api/oauth/usage` or Google's `cloudcode-pa` quota calls), never reads credential files or browser cookies, and never logs in on your behalf. It only asks each provider's own installed tool, which uses its own sign-in.
 
 ### How readings are labeled
 
@@ -179,8 +186,10 @@ It is deliberately outside this app folder. Your Documents folder is synced by O
 | `backups\` | Copies of your Claude settings made before each change, plus database backups |
 | `logs\server.log` | Server log |
 
-- **Back up:** run `npm run backup`, which writes a consistent copy to the `backups` folder there. Copy it wherever you like.
-- **Restore:** stop the app and replace `monitor.db` with the backup.
+- **Automatic backups:** once a day the server saves a consistent copy, `backups\monitor-auto-<date>.db`, and keeps the newest seven.
+- **Back up now:** run `npm run backup`, which writes a copy to the `backups` folder. Copy it wherever you like.
+- **Restore:** stop the app, then replace `monitor.db` with a backup (and delete `monitor.db-wal` and `monitor.db-shm` if they exist).
+- **Crash safety:** if the app was stopped abruptly and its database journal can't be used safely, the next start sets the journal aside (`monitor.db-wal.set-aside-…`), after checking a copy of the database, and says so in the log.
 
 ## Troubleshooting
 

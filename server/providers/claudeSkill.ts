@@ -35,7 +35,7 @@ export function renderSkill(appRoot = APP_ROOT): string {
   return `---
 name: ${SKILL_NAME}
 description: Open the AI Bucket Monitor dashboard (Claude, ChatGPT/Codex and Gemini usage limits) on this laptop, get its link for the phone, or show the current usage right here. Use for /aiusage, or when the user asks how much of their AI subscriptions' usage is left or when limits reset.
-argument-hint: "[open | phone | status | start | stop]"
+argument-hint: "[open | phone | status | start | stop | wifi | wifi-off]"
 allowed-tools: "Bash(${run}:*) PowerShell(${run}:*)"
 ---
 <!-- ${MARKER} app="${fwd(appRoot)}" -->
@@ -56,6 +56,8 @@ Choose exactly one word from what the user asked ($ARGUMENTS):
 | \`status\` | "How much is left?", "usage", "summary" | Prints the usage only. Starts nothing. |
 | \`start\` | "Start it" | Starts the app without opening it. |
 | \`stop\` | "Stop it", "shut it down" | Stops the app. |
+| \`wifi\` | Only when the user explicitly asks to turn on home Wi-Fi access, or for the Wi-Fi link | Turns on home Wi-Fi access and prints the link, steps and a QR code for a phone on the same Wi-Fi. |
+| \`wifi-off\` | Only when the user explicitly asks to turn Wi-Fi access off | Turns home Wi-Fi access off and signs other devices out. |
 
 Never pass anything else the user typed to the command.
 
@@ -73,6 +75,7 @@ Replace \`<mode>\` with the one word and add nothing else. The first start can t
 - Then the usage per provider, as printed. Keep every number, reset time and tag exactly ("stale", "usage unknown", "manual entry", "DEMO DATA"), and point out anything at 90% used or more.
 - Never estimate, recompute or fill in a number that wasn't printed, and never show an unknown value as 0%.
 - Include the QR code (in a code block) only when the user asked for one or says they're at the laptop.
+- In \`wifi\` mode, give the Wi-Fi link first and the phone steps as printed, including the certificate warning and fingerprint. Mention that it only works on the same Wi-Fi, and how to turn it off.
 - If phone access is off, say it is turned on from the laptop (Settings → Access) and needs the Tailscale app on the laptop and the phone.
 - If the command fails, show its message. If the script file can't be found, the app folder has probably moved: the user should run \`AI Bucket Monitor.cmd\` once from its new location, which re-points this skill.
 - Don't open files in the app's data folder or any credential files; the command already reads everything it is allowed to.

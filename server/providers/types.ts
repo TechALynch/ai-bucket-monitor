@@ -5,6 +5,7 @@ import type {
   ProviderId,
   ProviderLink,
   ProviderSnapshot,
+  ProviderSuggestion,
 } from '../../shared/types.ts';
 import type { AppConfig } from '../config.ts';
 import type { Db } from '../db.ts';
@@ -26,6 +27,7 @@ export interface AdapterResult {
   liveCapable: boolean;
   allowances: Allowance[];
   info: InfoItem[];
+  suggestion?: ProviderSuggestion | null;
   unsupported: ProviderSnapshot['unsupported'];
   links: ProviderLink[];
   /**

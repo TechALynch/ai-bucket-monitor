@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { dataPaths, ensureDir, loadConfig } from '../config.ts';
-import { openDb } from '../db.ts';
+import { openDbForTool } from '../db.ts';
 
 const config = loadConfig();
 const paths = dataPaths(config.dataDir);
@@ -14,7 +14,7 @@ if (!existsSync(paths.db)) {
 const dir = ensureDir(paths.backupsDir);
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const dest = path.join(dir, `monitor-${stamp}.db`);
-const db = openDb(paths.db);
+const db = openDbForTool(paths.db, paths.pidFile, path.join(paths.logsDir, 'server.log'));
 db.prepare('VACUUM INTO ?').run(dest);
 db.close();
 console.log(`Backup written to ${dest}`);

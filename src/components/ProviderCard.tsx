@@ -231,6 +231,14 @@ export function ProviderCard({
       )}
 
       <div className={cx('flex flex-1 flex-col px-5 pb-2', hasCallout ? 'pt-4' : 'pt-3')}>
+        {onThisPc && p.suggestion && !hasCallout && (
+          <div className="mb-3 rounded-xl border border-line bg-surface-2 p-3.5" data-testid={`suggestion-${p.provider}`}>
+            <p className="text-[13px] leading-relaxed text-ink-2">{p.suggestion.text}</p>
+            <Button size="sm" className="mt-2.5" icon={<Terminal className="size-4" />} busy={busy === 'signin'} onClick={() => void wrapped.signIn()}>
+              {p.suggestion.actionLabel}
+            </Button>
+          </div>
+        )}
         {onThisPc ? (
           <SetupCallout p={p} actions={wrapped} busy={busy} />
         ) : hasCallout ? (

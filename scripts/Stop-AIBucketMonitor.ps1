@@ -1,29 +1,49 @@
 <#
   Stops the AI Bucket Monitor server cleanly (asks it to shut down with the local token it wrote
-  at startup), falling back to ending the process if it does not respond.
+  at startup), falling back to ending the process if it does not respond. It only ever ends a
+  process that is verifiably this app's server (see ServerProcess.ps1).
 #>
 # -NoPause: exit without the short pause (used by the /aiusage Claude Code skill).
 param([switch]$NoPause)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ServerProcess.ps1')
 $DataDir = if ($env:ABM_DATA_DIR) { $env:ABM_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'AIBucketMonitor' }
 $RuntimeDir = Join-Path $DataDir 'runtime'
 $pidFile = Join-Path $RuntimeDir 'server.pid'
 $tokenFile = Join-Path $RuntimeDir 'shutdown.token'
 $urlFile = Join-Path $RuntimeDir 'server.url'
 
-Write-Host ''
-if (-not (Test-Path -LiteralPath $pidFile)) {
-  Write-Host '  AI Bucket Monitor is not running.' -ForegroundColor Yellow
+function Remove-RuntimeFiles {
+  foreach ($f in @($pidFile, $tokenFile, $urlFile)) { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
+}
+function Finish([string]$Message, [string]$Color, [int]$Code = 0) {
+  Write-Host "  $Message" -ForegroundColor $Color
   if (-not $NoPause) { Start-Sleep -Seconds 2 }
-  exit 0
+  exit $Code
 }
 
-$serverPid = [int](Get-Content -LiteralPath $pidFile -Raw).Trim()
-$stopped = $false
+Write-Host ''
+$url = $null
+if (Test-Path -LiteralPath $urlFile) {
+  try { $url = (Get-Content -LiteralPath $urlFile -Raw).Trim(); [void][uri]$url } catch { $url = $null }
+}
+$port = 4829
+if ($env:ABM_PORT -match '^\d+$') { $port = [int]$env:ABM_PORT }
+if ($url) { $port = ([uri]$url).Port } else { $url = "http://127.0.0.1:$port" }
 
-if ((Test-Path -LiteralPath $tokenFile) -and (Test-Path -LiteralPath $urlFile)) {
+# Our server: the recorded one, or (when the pid file is missing or stale) the one on the port,
+# for example a server whose startup failed half-way.
+$recorded = Get-RecordedServer $pidFile
+$listener = Get-OurServerOnPort $port
+$target = if ($recorded) { $recorded } else { $listener }
+if (-not $target) {
+  Remove-RuntimeFiles
+  Finish 'AI Bucket Monitor is not running.' 'Yellow'
+}
+
+$stopped = $false
+if (Test-Path -LiteralPath $tokenFile) {
   $token = (Get-Content -LiteralPath $tokenFile -Raw).Trim()
-  $url = (Get-Content -LiteralPath $urlFile -Raw).Trim()
   try {
     # Send the token only to the server that proves it already knows it (see Start-AIBucketMonitor.ps1).
     $bytes = New-Object byte[] 32
@@ -36,28 +56,23 @@ if ((Test-Path -LiteralPath $tokenFile) -and (Test-Path -LiteralPath $urlFile)) 
     Invoke-RestMethod -Method Post -Uri "$url/api/internal/shutdown" -Headers @{ 'X-Shutdown-Token' = $token } `
       -ContentType 'application/json' -Body '{}' -TimeoutSec 5 -UseBasicParsing | Out-Null
     for ($i = 0; $i -lt 25; $i++) {
-      if (-not (Get-Process -Id $serverPid -ErrorAction SilentlyContinue)) { $stopped = $true; break }
+      if (-not (Get-Process -Id $target -ErrorAction SilentlyContinue)) { $stopped = $true; break }
       Start-Sleep -Milliseconds 200
     }
   } catch {
-    # Server not answering; fall through to ending the process.
+    # Not answering, or not proving itself: end the verified process below.
   }
 }
 
 if (-not $stopped) {
-  $p = Get-Process -Id $serverPid -ErrorAction SilentlyContinue
-  if ($p -and $p.ProcessName -eq 'node') {
-    Stop-Process -Id $serverPid -Force
-    $stopped = $true
-  } elseif (-not $p) {
-    $stopped = $true
-  }
-  foreach ($f in @($pidFile, $tokenFile, $urlFile)) { Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue }
+  Stop-Process -Id $target -Force -ErrorAction SilentlyContinue
+  $stopped = -not (Get-Process -Id $target -ErrorAction SilentlyContinue)
 }
+# A second server of ours on the port (two were started at once): end it too.
+if ($listener -and $listener -ne $target) { Stop-Process -Id $listener -Force -ErrorAction SilentlyContinue }
+Remove-RuntimeFiles
 
 if ($stopped) {
-  Write-Host '  AI Bucket Monitor stopped.' -ForegroundColor Green
-} else {
-  Write-Host "  Could not stop process $serverPid. It may belong to another program; check Task Manager." -ForegroundColor Red
+  Finish 'AI Bucket Monitor stopped.' 'Green'
 }
-if (-not $NoPause) { Start-Sleep -Seconds 2 }
+Finish "Could not stop AI Bucket Monitor (process $target). Check Task Manager." 'Red' 1

@@ -1,9 +1,10 @@
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { createApp, removeSetupCodeFile } from './app.ts';
 import { getAdmin, pruneSessions, randomToken } from './auth/store.ts';
 import { dataPaths, ensureDir, loadConfig } from './config.ts';
-import { openDb } from './db.ts';
+import { checkpoint, dailyBackup, openDb } from './db.ts';
 import { restrictToOwner } from './lib/exec.ts';
 import { log } from './lib/log.ts';
 import { Monitor } from './monitor.ts';
@@ -33,9 +34,27 @@ if (!['127.0.0.1', 'localhost', '::1'].includes(config.host)) {
 const privacyProblem = restrictToOwner(config.dataDir);
 if (privacyProblem) log.warn(`Could not make the data folder private to this Windows account (no-password mode stays unavailable): ${privacyProblem}`);
 
-const db = openDb(paths.db);
+let db: ReturnType<typeof openDb>;
+try {
+  db = openDb(paths.db, (detail) => log.warn(`database: ${detail}`));
+} catch (err) {
+  failStartup((err as Error).message);
+}
+const backupDaily = () => {
+  try {
+    const file = dailyBackup(db, paths.backupsDir);
+    if (file) log.info(`database backed up to ${file}`);
+  } catch (err) {
+    log.warn(`daily database backup failed: ${(err as Error).message}`);
+  }
+};
 pruneSessions(db);
-setInterval(() => pruneSessions(db), 60 * 60 * 1000).unref();
+backupDaily();
+setInterval(() => {
+  pruneSessions(db);
+  checkpoint(db);
+}, 60 * 60 * 1000).unref();
+setInterval(backupDaily, 6 * 60 * 60 * 1000).unref();
 
 const adapters = config.fixtureScenario ? fixtureAdapters(config.fixtureScenario) : [claudeAdapter, openaiAdapter, geminiAdapter];
 const monitor = new Monitor(db, config, adapters);
@@ -80,6 +99,7 @@ function shutdown(reason: string) {
   void wifi.stop();
   const finish = () => {
     try {
+      checkpoint(db);
       db.close();
     } catch {
       /* ignore */
@@ -114,12 +134,46 @@ const app = createApp({
   onShutdown: () => shutdown('stop script'),
 });
 
+/**
+ * Startup can't finish (the runtime files the launcher and scripts rely on can't be written):
+ * record why in a file of its own, since console output may have nowhere to go, and exit, rather
+ * than keep serving in a state nothing can verify or stop.
+ */
+function failStartup(why: string): never {
+  const line = `${new Date().toISOString()} ERROR startup failed: ${why}\n`;
+  try {
+    appendFileSync(path.join(paths.logsDir, 'startup-error.log'), line);
+  } catch {
+    /* nowhere else to write */
+  }
+  log.error(`startup failed: ${why}`);
+  process.exit(1);
+}
+
+/** Writes a runtime file, retrying briefly (antivirus or indexers can hold a file for a moment). */
+function writeRuntimeFile(file: string, content: string, opts: { mode?: number } = {}): void {
+  let last: unknown;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      writeFileSync(file, content, opts);
+      return;
+    } catch (err) {
+      last = err;
+      const until = Date.now() + 200;
+      while (Date.now() < until) {
+        /* brief wait before retrying */
+      }
+    }
+  }
+  failStartup(`could not write ${file}: ${(last as Error).message}`);
+}
+
 server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
   const url = `http://${config.host === '::1' ? '[::1]' : config.host}:${info.port}`;
-  writeFileSync(paths.shutdownToken, shutdownToken, { mode: 0o600 });
-  writeFileSync(paths.localToken, localToken, { mode: 0o600 });
-  writeFileSync(paths.pidFile, String(process.pid));
-  writeFileSync(paths.urlFile, url);
+  writeRuntimeFile(paths.shutdownToken, shutdownToken, { mode: 0o600 });
+  writeRuntimeFile(paths.localToken, localToken, { mode: 0o600 });
+  writeRuntimeFile(paths.pidFile, String(process.pid));
+  writeRuntimeFile(paths.urlFile, url);
   log.info(`AI Bucket Monitor running at ${url}${config.fixtureScenario ? ` (DEMO DATA: ${config.fixtureScenario})` : ''}`);
   log.info(`data folder: ${config.dataDir}`);
   monitor.start();

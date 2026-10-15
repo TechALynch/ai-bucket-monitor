@@ -82,6 +82,13 @@ export interface InfoItem {
   hint?: string | null;
 }
 
+export interface ProviderSuggestion {
+  text: string;
+  /** The card action its button runs. */
+  action: 'signIn';
+  actionLabel: string;
+}
+
 export interface ProviderSnapshot {
   provider: ProviderId;
   displayName: string;
@@ -98,6 +105,8 @@ export interface ProviderSnapshot {
   info: InfoItem[];
   /** Things that cannot be read automatically, with where to see them. */
   unsupported: { label: string; why: string; link?: ProviderLink }[];
+  /** An optional next step that would improve the readings (shown with its button on the laptop). */
+  suggestion?: ProviderSuggestion | null;
   links: ProviderLink[];
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
@@ -203,6 +212,7 @@ export interface LocalSummary {
   setupRequired: boolean;
   passwordless: boolean;
   phone: PhoneAccessInfo;
+  wifi: WifiAccessInfo;
   /** Only when asked for (`?tailscale=1`). */
   tailscale: AccessInfo['tailscale'] | null;
 }

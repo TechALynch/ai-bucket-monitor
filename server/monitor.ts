@@ -200,6 +200,7 @@ export class Monitor {
       allowances: [...allowances, ...manual],
       info: enabled ? last?.info ?? [] : [],
       unsupported: last?.unsupported ?? [],
+      suggestion: enabled ? last?.suggestion ?? null : null,
       links: last?.links ?? [],
       lastAttemptAt: rt.lastAttemptAt ? new Date(rt.lastAttemptAt).toISOString() : null,
       lastSuccessAt: last?.lastSuccessAt ?? (rt.lastSuccessAt ? new Date(rt.lastSuccessAt).toISOString() : null),

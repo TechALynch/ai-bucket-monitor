@@ -3,7 +3,7 @@ import path from 'node:path';
 import { loadConfig } from '../../server/config.ts';
 import { openDb } from '../../server/db.ts';
 import { clearResolveCache } from '../../server/lib/exec.ts';
-import { mapCodexRateLimits, openaiAdapter } from '../../server/providers/openai.ts';
+import { bucketDisplayName, mapCodexRateLimits, openaiAdapter } from '../../server/providers/openai.ts';
 import {
   geminiAdapter,
   parseAgyCredits,
@@ -150,6 +150,7 @@ describe('Antigravity CLI print-mode commands (agy 1.3.2 shapes)', () => {
         groups: [
           {
             name: 'Gemini Models',
+            description: 'Models within this group: Gemini Flash, Gemini Pro',
             buckets: [
               { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.989953339099884, reset_time: '2026-10-16T20:29:06Z' },
               { id: 'gemini-5h', window: '5h', remaining_fraction: 0.9897201061248779, reset_time: '2026-10-10T01:29:06Z' },
@@ -169,7 +170,15 @@ describe('Antigravity CLI print-mode commands (agy 1.3.2 shapes)', () => {
       ['gemini.3p_5h', 'Claude and GPT · 5-hour window', 'five_hour', 0],
     ]);
     expect(rows[0]!.resetsAt).toBe('2026-10-16T20:29:06.000Z');
-    expect(rows[0]!.model).toBe('Gemini models (Flash, Pro)');
+    // The model list is the CLI's own description of the group, so it follows Google's changes.
+    expect(rows[0]!.model).toBe('Gemini Flash, Gemini Pro');
+    expect(rows[2]!.model).toBe('Claude and GPT models in Antigravity');
+  });
+
+  it('names model-specific Codex buckets readably', () => {
+    expect(bucketDisplayName('gpt-6-astra')).toBe('GPT-6 Astra');
+    expect(bucketDisplayName('gpt-reserve')).toBe('Luna Reserve');
+    expect(bucketDisplayName('codex_other')).toBe('Codex Other');
   });
 
   it('reads the AI credits balance, including zero', () => {

@@ -215,6 +215,8 @@ export function parseAgyUsageCommand(reply: unknown, observedAt: string): Allowa
     if (!g || !Array.isArray(g.buckets)) continue;
     const groupName = typeof g.name === 'string' && g.name.trim() ? g.name.trim() : 'Models';
     const isGemini = /gemini/i.test(groupName);
+    // The CLI's own description of the group, e.g. "Models within this group: Gemini Flash, Gemini Pro".
+    const described = typeof g.description === 'string' ? /models within this group:\s*(.+)$/i.exec(g.description.trim())?.[1]?.replace(/\.$/, '').trim() : undefined;
     for (const b of g.buckets as Record<string, unknown>[]) {
       const remaining = num(b.remaining_fraction as Json);
       if (remaining === null || remaining < 0 || remaining > 1) continue;
@@ -226,7 +228,7 @@ export function parseAgyUsageCommand(reply: unknown, observedAt: string): Allowa
         provider: 'gemini',
         label: isGemini ? win.label : `${groupName.replace(/ models?$/i, '')} · ${win.label}`,
         product: 'Antigravity (CLI + app)',
-        model: isGemini ? 'Gemini models (Flash, Pro)' : `${groupName} in Antigravity`,
+        model: described ? `${described}${isGemini ? '' : ' (in Antigravity)'}` : isGemini ? 'Gemini models' : `${groupName} in Antigravity`,
         unit: 'percent',
         usedPercent: used,
         remainingPercent: used === null ? null : Math.round((100 - used) * 10) / 10,
@@ -383,8 +385,8 @@ export const geminiAdapter: ProviderAdapter = {
       info: [],
       unsupported: [
         {
-          label: 'Gemini app limits (5-hour and weekly, compute-based)',
-          why: 'Shown only in the Gemini app under Settings → Usage limits. Google offers no API for it.',
+          label: 'Gemini app limits (5-hour and weekly), including Gemini 4',
+          why: "Gemini 4, Deep Research, and image and video generation in the Gemini app (web or desktop) use the app's own compute-based limits. Google shows them only in the app under Settings → Usage limits, with no API or CLI. On Google AI Pro, Gemini 4 isn't offered in Antigravity, so its use never appears in the Antigravity numbers.",
           link: { label: 'Open Gemini', url: LINKS.geminiApp },
         },
         {

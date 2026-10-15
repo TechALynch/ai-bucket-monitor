@@ -5,7 +5,8 @@ import path from 'node:path';
 import { loadConfig, type AppConfig } from '../../server/config.ts';
 import { openDb } from '../../server/db.ts';
 import { clearResolveCache } from '../../server/lib/exec.ts';
-import { claudeAdapter, clearClaudeAuthCache } from '../../server/providers/claude.ts';
+import { CLAUDE_USAGE_LATCH_KEY, claudeAdapter, clearClaudeAuthCache, clearClaudeUsageCache } from '../../server/providers/claude.ts';
+import { kvGet, kvSet } from '../../server/db.ts';
 import { BRIDGE_SCRIPT, getBridgeState, installBridge, uninstallBridge } from '../../server/providers/claudeBridge.ts';
 import { FIXTURES_DIR, tempDir } from '../helpers.ts';
 
@@ -19,12 +20,16 @@ beforeEach(() => {
   process.env.ABM_CLAUDE_PATH = path.join(FIXTURES_DIR, 'fake-claude.mjs');
   clearResolveCache();
   clearClaudeAuthCache();
+  clearClaudeUsageCache();
 });
 afterEach(() => {
   delete process.env.ABM_CLAUDE_PATH;
   delete process.env.FAKE_CLAUDE_MODE;
+  delete process.env.FAKE_CLAUDE_USAGE;
+  delete process.env.FAKE_CLAUDE_LOG;
   clearResolveCache();
   clearClaudeAuthCache();
+  clearClaudeUsageCache();
 });
 
 function runBridge(payload: unknown) {
@@ -170,7 +175,7 @@ describe('Claude Code plugin support', () => {
     const r = await claudeAdapter.refresh({ config, db, manual: true, now: new Date() });
     expect(r.connection).toBe('connected');
     expect(r.allowances.map((a) => a.usedPercent)).toEqual([7]);
-    expect(r.info.find((i) => i.label === 'Claude Code in terminals')?.value).toBe('Signed out');
+    expect(r.suggestion).toMatchObject({ action: 'signIn', actionLabel: 'Sign in to Claude Code' });
   });
 
   it('labels readings written by the plugin with their source', async () => {
@@ -240,6 +245,120 @@ describe('Claude adapter', () => {
       process.env.PATH = saved;
     }
   });
+});
+
+describe('live Claude usage from Claude Code (get_usage)', () => {
+  const db = () => openDb(':memory:');
+  const logLines = (file: string) =>
+    existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) : [];
+
+  it('reads every window Claude Code reports, with no prompt and without the desktop session variables', async () => {
+    process.env.FAKE_CLAUDE_USAGE = 'ok';
+    process.env.FAKE_CLAUDE_LOG = path.join(tempDir(), 'claude.log');
+    process.env.CLAUDE_CODE_SIMPLE = '1'; // as inside a Claude desktop session
+    try {
+      const r = await claudeAdapter.refresh({ config, db: db(), manual: true, now: new Date() });
+      expect(r.connection).toBe('connected');
+      expect(r.plan).toBe('Pro');
+      // As in Claude Code's own /usage on Pro: no Sonnet-only, Opus or third-party-app rows.
+      expect(r.allowances.map((a) => [a.id, a.usedPercent])).toEqual([
+        ['claude.five_hour', 22],
+        ['claude.seven_day', 46],
+        ['claude.model_fable', 12],
+        ['claude.cinder_cove', 40],
+        ['claude.extra_usage', 25],
+      ]);
+      expect(r.allowances.find((a) => a.id === 'claude.extra_usage')).toMatchObject({ unit: 'usd', used: 12.5, total: 50, remaining: 37.5 });
+      expect(r.allowances.find((a) => a.id === 'claude.model_fable')?.label).toBe('Weekly · Fable');
+      expect(r.allowances.every((a) => a.source.name === 'Claude Code /usage data' && a.verification === 'verified')).toBe(true);
+      expect(r.unsupported.map((u) => u.label)).toEqual(['Saved one-time limit resets']);
+      // The reply lists a Fable window, so no contradicting "no Fable allowance" note.
+      expect(r.info.find((i) => i.label === 'Fable models')).toBeUndefined();
+      const log = logLines(process.env.FAKE_CLAUDE_LOG);
+      expect(log[0]).toMatchObject({ spawn: true, simpleEnv: null });
+      expect((log[0]!.args as string[]).slice(0, 5)).toEqual(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json']);
+      expect(log.slice(1).map((l) => [l.type, l.subtype])).toEqual([
+        ['control_request', 'initialize'],
+        ['control_request', 'get_usage'],
+      ]);
+    } finally {
+      delete process.env.CLAUDE_CODE_SIMPLE;
+    }
+  });
+
+  it('shows the Sonnet-only weekly row on Max, as Claude Code does', async () => {
+    process.env.FAKE_CLAUDE_USAGE = 'ok';
+    process.env.FAKE_CLAUDE_PLAN = 'max';
+    try {
+      const r = await claudeAdapter.refresh({ config, db: db(), manual: true, now: new Date() });
+      expect(r.allowances.map((a) => a.id)).toContain('claude.seven_day_sonnet');
+      expect(r.allowances.map((a) => a.id)).not.toContain('claude.seven_day_opus');
+    } finally {
+      delete process.env.FAKE_CLAUDE_PLAN;
+    }
+  });
+
+  it("does not present an answer from Claude Code's saved copy as fresh", async () => {
+    const d = db();
+    process.env.FAKE_CLAUDE_USAGE = 'ok';
+    await claudeAdapter.refresh({ config, db: d, manual: true, now: new Date() });
+    clearClaudeUsageCache();
+    process.env.FAKE_CLAUDE_USAGE = 'saved';
+    const r = await claudeAdapter.refresh({ config, db: d, manual: true, now: new Date() });
+    expect(r.allowances.length).toBeGreaterThan(0);
+    expect(r.allowances.every((a) => a.observedAt === null && /saved copy/.test(a.reason ?? ''))).toBe(true);
+  });
+
+  it('keeps the last live reading when a later check fails, instead of older plugin numbers', async () => {
+    installBridge(config);
+    runBridge(payload(10, 20)); // an older plugin reading
+    const d = db();
+    process.env.FAKE_CLAUDE_USAGE = 'ok';
+    expect((await claudeAdapter.refresh({ config, db: d, manual: true, now: new Date() })).allowances[0]!.usedPercent).toBe(22);
+    clearClaudeUsageCache({ keepLastLive: true });
+    process.env.FAKE_CLAUDE_USAGE = 'unavailable';
+    const failed = await claudeAdapter.refresh({ config, db: d, manual: true, now: new Date() });
+    expect(failed.error).toMatch(/Live check failed/);
+    expect(failed.allowances).toEqual([]); // the monitor keeps the last live values, marked stale
+  });
+
+  it('asks at most every 5 minutes on automatic refreshes', async () => {
+    process.env.FAKE_CLAUDE_USAGE = 'ok';
+    process.env.FAKE_CLAUDE_LOG = path.join(tempDir(), 'claude.log');
+    const d = db();
+    await claudeAdapter.refresh({ config, db: d, manual: false, now: new Date() });
+    await claudeAdapter.refresh({ config, db: d, manual: false, now: new Date() });
+    expect(logLines(process.env.FAKE_CLAUDE_LOG).filter((l) => l.spawn).length).toBe(1);
+  });
+
+  it('falls back to the plugin readings when Claude Code has no plan limits to report', async () => {
+    process.env.FAKE_CLAUDE_USAGE = 'unavailable';
+    installBridge(config);
+    runBridge(payload(64, 81));
+    const r = await claudeAdapter.refresh({ config, db: db(), manual: true, now: new Date() });
+    expect(r.connection).toBe('connected');
+    expect(r.allowances.map((a) => a.usedPercent)).toEqual([64, 81]);
+    expect(r.sourceDetails.find((x) => x.label === 'Live usage check')?.value).toMatch(/not available/);
+    expect(r.unsupported.some((u) => /Opus/.test(u.label))).toBe(true);
+  });
+
+  for (const usage of ['spent', 'assistant', 'late-result']) {
+    it(`pauses itself if a check ever shows model use (${usage}), until Claude is reconnected`, async () => {
+      process.env.FAKE_CLAUDE_USAGE = usage;
+      process.env.FAKE_CLAUDE_LOG = path.join(tempDir(), 'claude.log');
+      const d = db();
+      const first = await claudeAdapter.refresh({ config, db: d, manual: true, now: new Date() });
+      expect(kvGet(d, CLAUDE_USAGE_LATCH_KEY)).not.toBeNull();
+      expect(first.allowances.some((a) => a.source.name === 'Claude Code /usage data')).toBe(false);
+      clearClaudeUsageCache();
+      process.env.FAKE_CLAUDE_USAGE = 'ok';
+      const second = await claudeAdapter.refresh({ config, db: d, manual: true, now: new Date() });
+      expect(second.info.find((i) => i.label === 'Live usage checks')?.value).toBe('Paused');
+      expect(logLines(process.env.FAKE_CLAUDE_LOG).filter((l) => l.spawn).length).toBe(1); // not asked again
+      kvSet(d, CLAUDE_USAGE_LATCH_KEY, null); // what reconnecting does
+      expect((await claudeAdapter.refresh({ config, db: d, manual: true, now: new Date() })).connection).toBe('connected');
+    });
+  }
 });
 
 describe('data folder layout', () => {

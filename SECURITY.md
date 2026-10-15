@@ -20,6 +20,8 @@ Report security problems privately with GitHub's **Report a vulnerability** butt
 **Read-only checks**, run on a timer or when someone signed in presses Refresh, without a shell and with fixed arguments:
 
 - `claude auth status --json`
+- `claude -p --input-format stream-json --output-format stream-json --verbose --strict-mcp-config --mcp-config {"mcpServers":{}} --no-session-persistence --disable-slash-commands --tools ""`, which receives only two control requests (`initialize`, then `get_usage` with `skip_behaviors`) and never a user message. It runs in an empty folder, at most every 5 minutes. It pauses itself if a reply ever reports any cost or model use, or if a model message appears.
+- Claude Code commands run without the variables a Claude desktop session sets for its children (`CLAUDE_*`, `ANTHROPIC_*` except `CLAUDE_CONFIG_DIR`), so they report the CLI's own sign-in.
 - `codex app-server`, which answers `initialize`, `account/read` and `account/rateLimits/read` over stdio
 - `agy -p "/usage"`, then `agy -p "/credits"` only after `/usage` answered cleanly, run in an empty folder. They pause themselves if the CLI ever reports a model turn, gives an unrecognized reply, or fails to answer 3 times in a row.
 - `tailscale status --json`
@@ -39,6 +41,8 @@ Report security problems privately with GitHub's **Report a vulnerability** butt
 - checks the server with the launcher's challenge before sending anything;
 - reads usage from `GET /api/internal/summary`, which needs the shutdown token from your data folder and a direct loopback request;
 - runs the launcher or stop script.
+
+**Replacing a broken start:** if the port is held by an AI Bucket Monitor server that can't prove itself, the launcher and stop script end it. That server must be `node` running `server/index.ts` under your own Windows account; nothing else is ever stopped. If the server can't write its runtime files at startup, it records why in `logs\startup-error.log` and exits.
 
 **Automatic repair:** at startup, if the app folder has moved and the old one no longer exists, the server re-points its own status line and plugin registration. It also re-points the `/aiusage` skill, if this app wrote it. It recognizes its own status line by the exact command it writes (`node "<app>/bridge/claude-statusline.mjs" --data "<data folder>"`), never by file name alone. This never happens in dev mode.
 

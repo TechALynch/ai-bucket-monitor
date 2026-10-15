@@ -98,13 +98,13 @@ export interface RunResult {
 }
 
 /** Runs a command (no shell) and collects output, with a hard timeout. */
-export function runCommand(cmd: ResolvedCommand, args: string[], timeoutMs = 15000, opts: { cwd?: string } = {}): Promise<RunResult> {
+export function runCommand(cmd: ResolvedCommand, args: string[], timeoutMs = 15000, opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<RunResult> {
   return new Promise((resolve) => {
     const child = spawn(cmd.file, [...cmd.prefixArgs, ...args], {
       windowsHide: true,
       cwd: opts.cwd ?? homedir(),
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, NO_COLOR: '1' },
+      env: opts.env ?? { ...process.env, NO_COLOR: '1' },
     });
     let stdout = '';
     let stderr = '';

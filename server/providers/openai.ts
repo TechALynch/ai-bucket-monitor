@@ -32,12 +32,23 @@ function planName(p: string | null | undefined): string | null {
 }
 
 function productFor(limitId: string): string {
-  return limitId === 'codex' ? 'Codex (CLI, IDE, app, cloud) + ChatGPT Work' : 'Codex';
+  return limitId === 'codex' ? 'Codex + ChatGPT Work (desktop app, CLI, IDE, web, cloud)' : 'Codex + ChatGPT Work';
+}
+
+/** A readable name for a model-specific bucket: "gpt-6-astra" → "GPT-6 Astra"; the reserve → "Luna Reserve". */
+export function bucketDisplayName(raw: string): string {
+  if (/reserve/i.test(raw)) return 'Luna Reserve';
+  return raw
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((w) => (/^gpt$/i.test(w) ? 'GPT' : /^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(' ')
+    .replace(/^GPT (\d)/, 'GPT-$1');
 }
 
 function snapshotAllowances(id: string, snap: CodexRateLimitSnapshot, observedAt: string): Allowance[] {
   const out: Allowance[] = [];
-  const scope = snap.limitName || snap.normalModelSlug || (id === 'codex' ? 'All Codex models' : id);
+  const scope = id === 'codex' && !snap.limitName ? 'All Codex models' : bucketDisplayName(snap.limitName || snap.normalModelSlug || id);
   const windows = [snap.primary, snap.secondary].filter((w): w is NonNullable<typeof w> => Boolean(w));
   for (const w of windows) {
     const { label, type } = windowLabel(w.windowDurationMins);
@@ -62,7 +73,8 @@ function snapshotAllowances(id: string, snap: CodexRateLimitSnapshot, observedAt
       verification: 'verified',
       status: 'ok',
       reason: null,
-      note: null,
+      // A window starts with the first message after the previous one ends; until then it has no reset time.
+      note: w.resetsAt === null || w.resetsAt === undefined ? 'Not started: the window starts with your next Codex or Work message.' : /reserve/i.test(scope) ? 'Fallback allowance once regular plan usage runs out.' : null,
     });
   }
   if (snap.individualLimit) {
@@ -181,7 +193,7 @@ export const openaiAdapter: ProviderAdapter = {
       info: [],
       unsupported: [
         {
-          label: 'ChatGPT chat limits (messages, image generation, voice, Deep Research, agent)',
+          label: 'ChatGPT chat limits (Thinking, image generation, voice, Deep Research)',
           why: 'OpenAI offers no API or sign-in scope that exposes these. ChatGPT shows them only when you approach a limit.',
           link: { label: 'Open ChatGPT', url: 'https://chatgpt.com/' },
         },

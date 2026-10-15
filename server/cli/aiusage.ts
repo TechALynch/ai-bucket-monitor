@@ -1,6 +1,6 @@
 // The engine behind the /aiusage Claude Code skill: opens the dashboard on this laptop, gives the
 // link for your phone, or prints the current usage, straight from the running server.
-//   node --disable-warning=ExperimentalWarning server/cli/aiusage.ts [open|phone|status|start|stop]
+//   node --disable-warning=ExperimentalWarning server/cli/aiusage.ts [open|phone|status|start|stop|wifi|wifi-off]
 //
 // It talks only to the server on this PC, and only after the server proves it is the one this
 // Windows account started (the same challenge the launcher uses).
@@ -15,7 +15,7 @@ import { connectionLabel, formatAgo, formatAmount, formatDuration, formatPercent
 import { APP_ROOT, dataPaths, defaultDataRoot } from '../config.ts';
 import { POWERSHELL } from '../lib/exec.ts';
 
-export const MODES = ['open', 'phone', 'status', 'start', 'stop'] as const;
+export const MODES = ['open', 'phone', 'status', 'start', 'stop', 'wifi', 'wifi-off'] as const;
 export type Mode = (typeof MODES)[number];
 
 const isWindows = process.platform === 'win32';
@@ -85,6 +85,34 @@ async function probe(): Promise<ServerState> {
   const port = new URL(url).port || '80';
   const expected = createHmac('sha256', token).update(`abm-health:${port}:${challenge}`).digest('hex');
   return body.proof === expected ? { kind: 'ours', url, token } : { kind: 'other', url };
+}
+
+/** One-shot JSON POST to the local server (no keep-alive, like getJson). */
+function postJson(url: string, headers: Record<string, string>, body: unknown, timeoutMs: number): Promise<{ status: number; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(body);
+    const req = http.request(
+      url,
+      { method: 'POST', headers: { ...headers, 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) }, agent: false, timeout: timeoutMs },
+      (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (d: string) => (text += d));
+        res.on('end', () => {
+          let parsed: unknown = null;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            parsed = null;
+          }
+          resolve({ status: res.statusCode ?? 0, body: parsed });
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('the dashboard took too long to answer')));
+    req.on('error', reject);
+    req.end(data);
+  });
 }
 
 async function fetchSummary(state: { url: string; token: string }, tailscale = false): Promise<LocalSummary> {
@@ -197,14 +225,33 @@ export function formatSummary(s: LocalSummary, url: string, now = new Date(), op
   if (!d.monitoring.enabled) lines.push('Automatic checks are paused (Settings → Monitoring).');
   if (opts.phoneLine !== false) {
     lines.push(s.phone.enabled && s.phone.url ? `Phone: ${s.phone.url}` : 'Phone: phone access is off (turn it on from the laptop: Settings → Access).');
+    if (s.wifi?.enabled && s.wifi.url) lines.push(`Home Wi-Fi: ${s.wifi.url}`);
   }
   lines.push('');
   for (const p of d.providers) lines.push(...formatProvider(p, now, d.fixtureMode));
   return lines;
 }
 
+export function formatWifi(s: LocalSummary): string[] {
+  if (!s.wifi?.enabled || !s.wifi.url) return ['Home Wi-Fi access is off.'];
+  return [
+    `Home Wi-Fi link: ${s.wifi.url}`,
+    'On a phone connected to the same Wi-Fi as this laptop:',
+    '  1. Open the link (or scan the code below).',
+    `  2. The phone warns that the certificate isn't trusted, because this laptop made it. Its SHA-256 fingerprint starts with ${(s.wifi.fingerprint ?? '').slice(0, 23)}. Then continue (Android: Advanced → Proceed; iPhone: Show Details → visit this website).`,
+    '  3. Sign in with your dashboard password. Optional: Add to Home Screen for an app icon.',
+    'If the phone still can\'t connect, the Wi-Fi may keep devices apart (common on guest or building networks), or Windows may be blocking Node.js on this network.',
+    'Turn it off with /aiusage wifi-off, or in Settings → Access.',
+    '',
+    renderUnicodeCompact(s.wifi.url, { border: 1 }),
+  ];
+}
+
 export function formatPhone(s: LocalSummary): string[] {
   const ts = s.tailscale;
+  if (s.wifi?.enabled && s.wifi.url && !s.phone.enabled) {
+    return [`Phone access (Tailscale) is off, but home Wi-Fi access is on: ${s.wifi.url} (on the same Wi-Fi as this laptop).`, '', renderUnicodeCompact(s.wifi.url, { border: 1 })];
+  }
   if (!s.phone.enabled || !s.phone.url) {
     const lines = ['Phone access is off, so there is no phone link yet.'];
     if (ts && !ts.installed) lines.push('Tailscale is not installed on the laptop. Install it from https://tailscale.com/download and sign in.');
@@ -274,6 +321,27 @@ async function main(mode: Mode): Promise<number> {
       out(`AI Bucket Monitor could not be started:\n${lastLines(r.output)}`);
       return 1;
     }
+  }
+
+  if (mode === 'wifi' || mode === 'wifi-off') {
+    state = await probe();
+    if (state.kind !== 'ours') {
+      out('AI Bucket Monitor did not start. Check logs\\server.log in its data folder.');
+      return 1;
+    }
+    const r = await postJson(`${state.url}/api/internal/wifi`, { 'x-shutdown-token': state.token }, { enabled: mode === 'wifi' }, 90000);
+    if (r.status !== 200) {
+      out(`Home Wi-Fi access could not be turned ${mode === 'wifi' ? 'on' : 'off'}: ${(r.body as { error?: string } | null)?.error ?? `the dashboard answered ${r.status}`}`);
+      return 1;
+    }
+    const summary = await fetchSummary(state);
+    if (mode === 'wifi-off') {
+      out('Home Wi-Fi access is off. Other devices were signed out and the Wi-Fi port is closed.');
+      return 0;
+    }
+    if ((r.body as { passwordlessTurnedOff?: boolean }).passwordlessTurnedOff) out('No-password mode was turned off, because other devices can now reach the dashboard.');
+    for (const l of formatWifi(summary)) out(l);
+    return 0;
   }
 
   if (mode === 'start') {

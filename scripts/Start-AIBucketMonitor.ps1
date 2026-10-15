@@ -23,6 +23,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $AppRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'ServerProcess.ps1')
 Set-Location -LiteralPath $AppRoot
 try { $Host.UI.RawUI.WindowTitle = 'AI Bucket Monitor' } catch { }
 
@@ -161,13 +162,20 @@ try {
 
 # 2. Already running? Just open it (after checking it really is this account's server).
 if (Test-Health) {
-  if (-not (Test-OurServer)) {
-    Stop-WithError "Something else is answering on port $Port, and it can't prove it is the AI Bucket Monitor this Windows account started. If an older version of AI Bucket Monitor is running, double-click `"Stop AI Bucket Monitor.cmd`" and try again. Otherwise close that program, or restart the PC."
+  if (Test-OurServer) {
+    Write-Ok "Already running at $Url"
+    Open-Dashboard
+    if (-not $Quiet -and -not $NoPause) { Start-Sleep -Seconds 2 }
+    exit 0
   }
-  Write-Ok "Already running at $Url"
-  Open-Dashboard
-  if (-not $Quiet -and -not $NoPause) { Start-Sleep -Seconds 2 }
-  exit 0
+  $stray = Get-OurServerOnPort $Port
+  if (-not $stray) {
+    Stop-WithError "Something else is answering on port $Port, and it can't prove it is the AI Bucket Monitor this Windows account started. Close that program, or restart the PC, then try again."
+  }
+  # Ours, but it can't prove itself (its startup didn't finish, or it's an older version): replace it.
+  Write-Step "Restarting an AI Bucket Monitor server that didn't start properly (process $stray)..."
+  Stop-Process -Id $stray -Force -ErrorAction SilentlyContinue
+  for ($i = 0; $i -lt 20 -and (Test-Health); $i++) { Start-Sleep -Milliseconds 250 }
 }
 
 # 3. Dependencies (first run only).
@@ -211,9 +219,14 @@ Write-Step "Starting the local server on $Url ..."
 $env:ABM_PORT = "$Port"
 # Never inherit settings that would change what the server accepts.
 Remove-Item Env:\ABM_FIXTURES, Env:\ABM_HOST, Env:\ABM_EXTRA_HOSTS -ErrorAction SilentlyContinue
+# Nor a Claude desktop session's own variables (when started from Claude Code): with them, the
+# Claude Code CLI would report that session's sign-in instead of its own.
+Get-ChildItem Env: | Where-Object { $_.Name -match '^(CLAUDE|ANTHROPIC)' -and $_.Name -ne 'CLAUDE_CONFIG_DIR' } |
+  ForEach-Object { Remove-Item -LiteralPath "Env:\$($_.Name)" -ErrorAction SilentlyContinue }
 # Start through a hidden cmd.exe that does its own log redirection. The server then owns its own
 # hidden console and shares no handles with this window, so closing this window never stops it.
-$nodeLine = '""' + $nodeCmd.Source + '" --disable-warning=ExperimentalWarning server/index.ts 1>>"' + $outLog + '" 2>>"' + $errLog + '""'
+# The full path to server\index.ts lets the scripts recognise this server later (ServerProcess.ps1).
+$nodeLine = '""' + $nodeCmd.Source + '" --disable-warning=ExperimentalWarning "' + (Join-Path $AppRoot 'server\index.ts') + '" 1>>"' + $outLog + '" 2>>"' + $errLog + '""'
 $proc = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /c $nodeLine" `
   -WorkingDirectory $AppRoot -WindowStyle Hidden -PassThru
 

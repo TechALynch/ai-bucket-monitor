@@ -49,7 +49,7 @@ import { clearResolveCache, openLoginTerminal } from './lib/exec.ts';
 import type { Monitor } from './monitor.ts';
 import type { WifiController } from './wifi.ts';
 import { getBridgeState, installBridge, setPluginInstalled, uninstallBridge } from './providers/claudeBridge.ts';
-import { clearClaudeAuthCache } from './providers/claude.ts';
+import { CLAUDE_USAGE_LATCH_KEY, clearClaudeAuthCache, clearClaudeUsageCache } from './providers/claude.ts';
 import { NO_ANSWER_KEY, TURN_LATCH_KEY } from './providers/gemini.ts';
 import {
   deleteManualEntry,
@@ -402,12 +402,12 @@ export function createApp(deps: AppDeps) {
     if (!deps.shutdownToken || !token || !safeEqual(token, deps.shutdownToken)) return c.json({ error: 'Forbidden' }, 403);
     const access = getAccess(db);
     const tailscale = c.req.query('tailscale') === '1' ? (simulateTailscale() ? DEMO_TAILSCALE : await tailscaleStatus()) : null;
-    return c.json({ dashboard: monitor.dashboard(), setupRequired: !getAdmin(db), passwordless: access.passwordless, phone: access.phone, tailscale });
+    return c.json({ dashboard: monitor.dashboard(), setupRequired: !getAdmin(db), passwordless: access.passwordless, phone: access.phone, wifi: access.wifi, tailscale });
   });
 
   // ---------- authenticated endpoints ----------
 
-  const PUBLIC = new Set(['/api/health', '/api/session', '/api/session/local', '/api/setup', '/api/login', '/api/logout', '/api/internal/shutdown', '/api/internal/launch-link', '/api/internal/summary']);
+  const PUBLIC = new Set(['/api/health', '/api/session', '/api/session/local', '/api/setup', '/api/login', '/api/logout', '/api/internal/shutdown', '/api/internal/launch-link', '/api/internal/summary', '/api/internal/wifi']);
   app.use('/api/*', async (c, next) => {
     if (PUBLIC.has(c.req.path)) return next();
     const token = getCookie(c, SESSION_COOKIE);
@@ -538,38 +538,59 @@ export function createApp(deps: AppDeps) {
   // Home Wi-Fi access: an HTTPS listener on the local network (server/wifi.ts).
   const DEMO_WIFI = { port: 4843, hosts: ['192.168.1.20:4843'], fingerprint: 'DE:MO:00:00' };
 
-  app.post('/api/access/wifi', async (c) => {
-    // Opens a listener on the laptop: only from the laptop itself.
-    if (!isDirectLocalRequest(c, config.port)) return c.json({ error: 'Do this on the laptop itself, at http://127.0.0.1.' }, 403);
-    const body = await readBody(c);
-    if (body.enabled === true) {
-      return withAuthLock(c, async () => {
-        const bad = await checkPassword(c, body.currentPassword);
-        if (bad) return bad;
-        const result = config.fixtureScenario
-          ? ({ ok: true, ...DEMO_WIFI } as const)
-          : deps.wifi
-            ? await deps.wifi.start()
-            : ({ ok: false, error: 'Home Wi-Fi access is not available in this build.' } as const);
-        if (!result.ok) return c.json({ error: result.error }, 400);
-        const wasPasswordless = getAccess(db).passwordless;
-        setAccess(db, {
-          ...getAccess(db),
-          passwordless: false,
-          wifi: { enabled: true, port: result.port, hosts: result.hosts, url: `https://${result.hosts[0]}/`, enabledAt: new Date().toISOString(), fingerprint: result.fingerprint },
-        });
-        deleteLocalSessions(db);
-        const csrfToken = c.get('session').kind === 'local' ? startSession(c)?.csrfToken : undefined;
-        log.info(`home Wi-Fi access turned on (${result.hosts.join(', ')})`);
-        return c.json({ ok: true, access: getAccess(db), passwordlessTurnedOff: wasPasswordless, csrfToken });
-      });
+  const turnWifiOn = async (c: Context) => {
+    const result = config.fixtureScenario
+      ? ({ ok: true, ...DEMO_WIFI } as const)
+      : deps.wifi
+        ? await deps.wifi.start()
+        : ({ ok: false, error: 'Home Wi-Fi access is not available in this build.' } as const);
+    if (!result.ok) {
+      log.warn(`home Wi-Fi access could not be turned on: ${result.error}`);
+      return c.json({ error: result.error }, 400);
     }
+    const wasPasswordless = getAccess(db).passwordless;
+    setAccess(db, {
+      ...getAccess(db),
+      passwordless: false,
+      wifi: { enabled: true, port: result.port, hosts: result.hosts, url: `https://${result.hosts[0]}/`, enabledAt: new Date().toISOString(), fingerprint: result.fingerprint },
+    });
+    deleteLocalSessions(db);
+    const session = c.get('session') as SessionRecord | undefined;
+    const csrfToken = session?.kind === 'local' ? startSession(c)?.csrfToken : undefined;
+    log.info(`home Wi-Fi access turned on (${result.hosts.join(', ')})`);
+    return c.json({ ok: true, access: getAccess(db), passwordlessTurnedOff: wasPasswordless, csrfToken });
+  };
+
+  const turnWifiOff = async (c: Context) => {
     // Stop accepting Wi-Fi requests and sign out every other device first, then close the listener.
     setAccess(db, { ...getAccess(db), wifi: NO_WIFI });
     deleteRemoteSessions(db);
     await deps.wifi?.stop();
     log.info('home Wi-Fi access turned off');
     return c.json({ ok: true, access: getAccess(db) });
+  };
+
+  app.post('/api/access/wifi', async (c) => {
+    // Opens a listener on the laptop: only from the laptop itself.
+    if (!isDirectLocalRequest(c, config.port)) return c.json({ error: 'Do this on the laptop itself, at http://127.0.0.1.' }, 403);
+    const body = await readBody(c);
+    if (body.enabled !== true) return turnWifiOff(c);
+    return withAuthLock(c, async () => {
+      const bad = await checkPassword(c, body.currentPassword);
+      return bad ?? (await turnWifiOn(c));
+    });
+  });
+
+  // `/aiusage wifi` on this PC. Same trust as the reset-password tool: it runs as the owner's
+  // Windows account and proves it with the token in the owner's data folder. Phones still sign in
+  // with the password.
+  app.post('/api/internal/wifi', async (c) => {
+    if (!isDirectLocalRequest(c, config.port)) return c.json({ error: 'Forbidden' }, 403);
+    const token = c.req.header('x-shutdown-token') ?? '';
+    if (!deps.shutdownToken || !token || !safeEqual(token, deps.shutdownToken)) return c.json({ error: 'Forbidden' }, 403);
+    if (!getAdmin(db)) return c.json({ error: 'Finish first-time setup (create your password) before turning on Wi-Fi access.' }, 409);
+    const body = await readBody(c);
+    return body.enabled === true ? withAuthLock(c, () => turnWifiOn(c)) : turnWifiOff(c);
   });
 
   app.get('/api/dashboard', (c) => c.json(monitor.dashboard()));
@@ -629,6 +650,12 @@ export function createApp(deps: AppDeps) {
     if (!PROVIDER_IDS.includes(id)) return c.json({ error: 'Unknown provider.' }, 404);
     // Connecting installs a Claude Code plugin, or runs a provider's CLI on the laptop: only from the laptop itself.
     if (!isDirectLocalRequest(c, config.port)) return c.json({ error: 'Do this on the laptop itself, at http://127.0.0.1.' }, 403);
+    if (id === 'claude') {
+      // Reconnecting lifts a safety pause on live usage checks, whatever happens with the plugin below.
+      kvSet(db, CLAUDE_USAGE_LATCH_KEY, null);
+      clearClaudeAuthCache();
+      clearClaudeUsageCache();
+    }
     let message = 'Monitoring turned on.';
     if (id === 'claude' && !config.fixtureScenario) {
       try {
@@ -693,7 +720,10 @@ export function createApp(deps: AppDeps) {
       return c.json({ ok: true, message: `Demo mode: would open a terminal running ${command}.` });
     }
     openLoginTerminal(id);
-    if (id === 'claude') clearClaudeAuthCache();
+    if (id === 'claude') {
+      clearClaudeAuthCache();
+      clearClaudeUsageCache();
+    }
     clearResolveCache();
     return c.json({
       ok: true,

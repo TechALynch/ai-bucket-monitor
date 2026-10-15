@@ -5,9 +5,9 @@ import { createServer, type AddressInfo, type Server, type Socket } from 'node:n
 import path from 'node:path';
 import type { LocalSummary } from '../../shared/types.ts';
 import { APP_ROOT, loadConfig, type AppConfig } from '../../server/config.ts';
-import { formatPhone, formatSummary } from '../../server/cli/aiusage.ts';
+import { formatPhone, formatSummary, formatWifi } from '../../server/cli/aiusage.ts';
 import { getSkillState, installSkill, renderSkill, repairSkill, skillCommand, skillFile, uninstallSkill } from '../../server/providers/claudeSkill.ts';
-import { rawRequest, startTestServer, tempDir, type TestServer } from '../helpers.ts';
+import { rawRequest, setupAndLogin, startTestServer, tempDir, type TestServer } from '../helpers.ts';
 
 describe('/aiusage skill file', () => {
   let config: AppConfig;
@@ -151,6 +151,34 @@ describe('local summary for the skill', () => {
     }
   });
 
+  it('prints the Wi-Fi link, certificate check and QR code when Wi-Fi access is on', async () => {
+    const data = await summary();
+    expect(formatWifi(data).join('\n')).toBe('Home Wi-Fi access is off.');
+    const on: LocalSummary = {
+      ...data,
+      wifi: { enabled: true, port: 4843, hosts: ['192.168.1.20:4843'], url: 'https://192.168.1.20:4843/', enabledAt: null, fingerprint: 'AB:CD:EF:01:23:45:67:89:AB:CD' },
+    };
+    const text = formatWifi(on).join('\n');
+    expect(text).toContain('Home Wi-Fi link: https://192.168.1.20:4843/');
+    expect(text).toContain('fingerprint starts with AB:CD:EF:01:23:45:67:89');
+    expect(text).toMatch(/[▀▄█]/);
+    expect(formatSummary(on, s.url).join('\n')).toContain('Home Wi-Fi: https://192.168.1.20:4843/');
+    expect(formatPhone(on).join('\n')).toContain('home Wi-Fi access is on: https://192.168.1.20:4843/');
+  });
+
+  it('turns Wi-Fi on and off for the skill only with the scripts token, on this PC, after setup', async () => {
+    const post = (headers: Record<string, string>, enabled: boolean) => rawRequest(s.url, 'POST', '/api/internal/wifi', { body: { enabled }, headers });
+    expect((await post({ 'x-shutdown-token': s.shutdownToken }, true)).status).toBe(409); // no admin yet
+    await setupAndLogin(s, 'correct horse battery');
+    expect((await post({}, true)).status).toBe(403);
+    expect((await post({ 'x-shutdown-token': 'nope' }, true)).status).toBe(403);
+    expect((await post({ 'x-shutdown-token': s.shutdownToken, 'x-forwarded-for': '100.64.0.7' }, true)).status).toBe(403);
+    const on = await post({ 'x-shutdown-token': s.shutdownToken }, true);
+    expect(on.status).toBe(200);
+    expect(on.json().access.wifi).toMatchObject({ enabled: true, url: 'https://192.168.1.20:4843/' });
+    expect((await post({ 'x-shutdown-token': s.shutdownToken }, false)).json().access.wifi.enabled).toBe(false);
+  });
+
   it('gives the phone link and a QR code only when phone access is on', async () => {
     const data = await summary();
     expect(formatPhone(data).join('\n')).toMatch(/Phone access is off/);
@@ -216,7 +244,7 @@ describe('/aiusage command against odd servers', () => {
     expect(r.status).toBe(1);
   });
 
-  it.skipIf(process.platform !== 'win32')('stop still works then, through the stop script (which never sends the token to it)', async () => {
+  it.skipIf(process.platform !== 'win32')('stop goes through the stop script, which never sends the token to it and never ends a process that is not ours', async () => {
     let sawShutdown = false;
     const port = await listen((socket) => {
       socket.once('data', (d) => {
@@ -231,7 +259,8 @@ describe('/aiusage command against odd servers', () => {
     writeFileSync(path.join(runtime, 'server.url'), `http://127.0.0.1:${port}`);
     writeFileSync(path.join(runtime, 'server.pid'), '999999'); // no such process
     const r = await run(dataDir, port, 'stop');
-    expect(r.stdout).toContain('stopped');
+    // The recorded process is gone and the listener isn't an AI Bucket Monitor server: left alone.
+    expect(r.stdout).toContain('not running');
     expect(r.status).toBe(0);
     expect(sawShutdown).toBe(false);
     expect(existsSync(path.join(runtime, 'server.pid'))).toBe(false);

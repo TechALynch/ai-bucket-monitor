@@ -127,18 +127,11 @@ const MIGRATIONS: string[] = [
  * busy_timeout comes first: the journal_mode pragma already reads the database, and while another
  * process holds it (the first one to open it rebuilds the journal index) that read fails at once
  * with "database is locked" unless SQLite has been told to wait.
- *
- * synchronous = NORMAL: with a write-ahead journal, SQLite then waits for the disk only when it
- * folds the journal into the database, not on every commit. Every database call runs on the
- * server's one thread, so with the default (FULL) each sign-in, setting or reading waited for a
- * disk flush, and on a busy disk that held up every request. NORMAL stays crash-safe: a killed
- * server loses nothing (Windows still writes what it was given), and a power cut can only undo
- * the last commits, never damage the database.
  */
 function open(file: string): Db {
   const db = new DatabaseSync(file);
   try {
-    db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
+    db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     db.prepare('PRAGMA user_version').get();
     return db;
   } catch (err) {

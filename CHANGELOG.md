@@ -10,7 +10,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- **Saving no longer waits for the disk.** The database now flushes to disk when it folds its journal in, not after every change. Every database call runs on the server's one thread, so on a busy disk a single save (a sign-in, a setting, a new reading) held up every other request. A crash or a killed server still loses nothing; a power cut can undo the last few changes but never damages the database.
 - **Two programs opening the database at the same moment** (the server and a command-line tool, say) no longer fail with "database is locked": each now waits briefly for the other.
 
 ## [1.0.0-beta.1] - not yet published

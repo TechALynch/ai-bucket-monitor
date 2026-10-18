@@ -84,14 +84,6 @@ describe('database safety', () => {
     expect(() => openDb(file)).toThrow(/damaged/);
   });
 
-  it('commits without waiting for a disk flush, since every database call blocks the server', () => {
-    const db = openDb(path.join(tempDir('abm-db-'), 'monitor.db'));
-    expect((db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode).toBe('wal');
-    // 1 is NORMAL; SQLite's default, 2 (FULL), flushes the journal to disk on every commit.
-    expect((db.prepare('PRAGMA synchronous').get() as { synchronous: number }).synchronous).toBe(1);
-    db.close();
-  });
-
   it('a server killed right after a commit loses nothing', async () => {
     const file = path.join(tempDir('abm-db-'), 'monitor.db');
     openDb(file).close();

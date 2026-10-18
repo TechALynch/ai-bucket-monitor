@@ -84,6 +84,34 @@ describe('database safety', () => {
     expect(() => openDb(file)).toThrow(/damaged/);
   });
 
+  it('commits without waiting for a disk flush, since every database call blocks the server', () => {
+    const db = openDb(path.join(tempDir('abm-db-'), 'monitor.db'));
+    expect((db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode).toBe('wal');
+    // 1 is NORMAL; SQLite's default, 2 (FULL), flushes the journal to disk on every commit.
+    expect((db.prepare('PRAGMA synchronous').get() as { synchronous: number }).synchronous).toBe(1);
+    db.close();
+  });
+
+  it('a server killed right after a commit loses nothing', async () => {
+    const file = path.join(tempDir('abm-db-'), 'monitor.db');
+    openDb(file).close();
+    const url = pathToFileURL(path.resolve('server/db.ts')).href;
+    // Commits, says so, then waits to be killed: no close, no checkpoint.
+    const script = `import(${JSON.stringify(url)}).then((m) => { const db = m.openDb(process.argv[1]); db.exec("INSERT INTO kv (key, value) VALUES ('kept', '1')"); process.stdout.write('committed'); setInterval(() => {}, 1000); })`;
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', script, file], { stdio: ['ignore', 'pipe', 'ignore'] });
+    await new Promise<void>((resolve, reject) => {
+      child.stdout!.on('data', (d) => String(d).includes('committed') && resolve());
+      child.on('exit', (code) => reject(new Error(`exited early (${code})`)));
+    });
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    child.kill('SIGKILL');
+    await exited;
+    expect(statSync(`${file}-wal`).size).toBeGreaterThan(0); // left behind, as after a crash
+    const db = openDb(file);
+    expect((db.prepare("SELECT value FROM kv WHERE key = 'kept'").get() as { value: string } | undefined)?.value).toBe('1');
+    db.close();
+  });
+
   it('empties the journal in place on checkpoint', () => {
     const file = path.join(tempDir('abm-db-'), 'monitor.db');
     const db = openDb(file);

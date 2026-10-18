@@ -1,0 +1,84 @@
+# CodeQL static analysis for the TypeScript and JavaScript in this repository.
+# Copyright (c) 2026 AJACE Holdings LLC. MIT License (see LICENSE).
+#
+# Notes for the repository owner:
+#   * Code scanning is free for public repositories. On a private repository it needs
+#     GitHub Code Security (Advanced Security); without it the analyze step cannot upload results.
+#   * Do not also switch on "Default setup" for CodeQL in Settings -> Code security. GitHub rejects
+#     results from an advanced workflow like this one while the default setup is enabled.
+
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Mondays, 05:17 UTC.
+    - cron: '17 5 * * 1'
+
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # While the repository is private, code scanning needs GitHub Code Security, so the analysis is
+  # skipped instead of failing every run. It starts by itself once the repository is public. (The
+  # scheduled run's event carries no repository details, so the visibility is asked for here.)
+  visibility:
+    name: Check repository visibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      private: ${{ steps.check.outputs.private }}
+    steps:
+      - name: Ask GitHub whether the repository is private
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          private="$(gh api "repos/$REPO" --jq .private)"
+          case "$private" in
+            true|false) ;;
+            *) echo "::error::Could not read the repository's visibility."; exit 1 ;;
+          esac
+          echo "private=$private" >> "$GITHUB_OUTPUT"
+          if [ "$private" = "true" ]; then
+            echo "::notice::The repository is private, so CodeQL is skipped (code scanning there needs GitHub Code Security). It runs once the repository is public."
+          fi
+
+  analyze:
+    name: Analyze (javascript-typescript)
+    needs: visibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Pull requests from forks get a read-only token and cannot upload results. Their code is
+    # analysed after it is merged (push to main) and by the weekly run.
+    if: ${{ needs.visibility.outputs.private == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4.38.2
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          queries: security-extended
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4.38.2
+        with:
+          category: /language:javascript-typescript

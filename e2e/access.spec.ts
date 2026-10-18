@@ -31,7 +31,7 @@ test('keep me signed in is offered on the sign-in screen', async ({ page }) => {
 
 test('no password on this laptop: on, opens from the launcher link without signing in, then off again', async ({ page, browser }) => {
   await login(page, s);
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const box = page.getByTestId('passwordless');
   await box.getByRole('button', { name: "Don't ask for a password on this laptop" }).click();
   await box.getByLabel('Confirm with your password').fill(TEST_ADMIN_PASSWORD);
@@ -79,7 +79,7 @@ test('no password on this laptop: on, opens from the launcher link without signi
   await wrong.close();
 
   // Turning it off from the no-password browser signs that browser out.
-  await p2.getByRole('button', { name: 'Settings' }).click();
+  await p2.getByRole('button', { name: 'Settings', exact: true }).click();
   await p2.getByTestId('passwordless').getByRole('button', { name: 'Require a password again' }).click();
   await expect(p2.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   await p2.reload();
@@ -88,14 +88,14 @@ test('no password on this laptop: on, opens from the launcher link without signi
 
   // The password session in the first browser keeps working and shows the setting as off.
   await page.reload();
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByTestId('passwordless')).toContainText('Off');
   await expect(page.getByTestId('passwordless').getByRole('button', { name: "Don't ask for a password on this laptop" })).toBeVisible();
 });
 
 test('phone access shows the address and a QR code, and blocks no-password mode', async ({ page }) => {
   await login(page, s);
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const phone = page.getByTestId('phone-access');
   await phone.getByRole('button', { name: 'Turn on phone access' }).click();
   await phone.getByLabel('Confirm with your password').fill(TEST_ADMIN_PASSWORD);
@@ -112,9 +112,84 @@ test('phone access shows the address and a QR code, and blocks no-password mode'
   await expect(phone.getByRole('button', { name: 'Turn on phone access' })).toBeVisible();
 });
 
+test('phone access waits for Tailscale\'s one-time approval and carries on by itself, once', async ({ page }) => {
+  await login(page, s);
+  const phone = page.getByTestId('phone-access');
+  const link = 'https://login.tailscale.com/f/serve?node=TESTNODE';
+  let approved = false;
+  let attempts = 0;
+  // Tailscale is asking for the approval until the owner gives it; then its status says HTTPS is on.
+  await page.route('**/api/access', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, tailscale: { ...body.tailscale, httpsEnabled: approved } } });
+  });
+  await page.route('**/api/access/phone', async (route) => {
+    if (route.request().postDataJSON()?.enabled !== true) return route.continue();
+    attempts += 1;
+    if (!approved) {
+      return route.fulfill({
+        status: 400,
+        json: { error: 'Tailscale Serve is turned off for your tailnet. Turn it on once with the link below (signed in to Tailscale), then try again.', enableUrl: link },
+      });
+    }
+    return route.continue();
+  });
+
+  // Settings is opened only now, so its first look at Tailscale is the not-ready one.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await phone.getByRole('button', { name: 'Turn on phone access' }).click();
+  await phone.getByLabel('Confirm with your password').fill(TEST_ADMIN_PASSWORD);
+  await phone.getByRole('button', { name: 'Turn on phone access' }).click();
+  await expect(phone.getByRole('link', { name: /Turn on Tailscale Serve for your tailnet/ })).toHaveAttribute('href', link);
+  await expect(phone.getByRole('link', { name: /your Tailscale DNS settings/ })).toHaveAttribute('href', 'https://login.tailscale.com/admin/dns');
+  await expect(phone.getByTestId('tailscale-waiting')).toContainText('turns on phone access by itself');
+  // It says which Tailscale account to approve with, so a browser signed in to another one is noticed.
+  await expect(phone.getByTestId('tailscale-approval')).toContainText('This PC uses the Tailscale account demo@example.com');
+  await expect(phone.getByTestId('tailscale-account')).toContainText('demo@example.com');
+  await page.screenshot({ path: path.join(SHOTS, 'settings-access-tailscale-waiting.png') });
+  expect(attempts).toBe(1);
+
+  // The owner approves it in Tailscale. Nobody presses anything here.
+  approved = true;
+  await expect(phone.getByText('https://demo-laptop.example.ts.net/')).toBeVisible({ timeout: 20000 });
+  await expect(phone.getByRole('img', { name: /QR code/ })).toBeVisible();
+  expect(attempts).toBe(2); // the first press, and one automatic try
+  await expect(phone.getByTestId('tailscale-waiting')).toHaveCount(0);
+
+  await phone.getByRole('button', { name: 'Turn off phone access' }).click();
+  await expect(page.getByText('Phone access is off.')).toBeVisible();
+});
+
+test('a Tailscale that is still not ready is asked once per approval, not over and over', async ({ page }) => {
+  await login(page, s);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const phone = page.getByTestId('phone-access');
+  let attempts = 0;
+  // HTTPS looks on, but Serve still wants its approval: the answer stays the same.
+  await page.route('**/api/access', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, tailscale: { ...body.tailscale, httpsEnabled: true } } });
+  });
+  await page.route('**/api/access/phone', async (route) => {
+    if (route.request().postDataJSON()?.enabled !== true) return route.continue();
+    attempts += 1;
+    return route.fulfill({ status: 400, json: { error: 'Tailscale Serve is turned off for your tailnet.', enableUrl: 'https://login.tailscale.com/f/serve?node=TESTNODE' } });
+  });
+  await phone.getByRole('button', { name: 'Turn on phone access' }).click();
+  await phone.getByLabel('Confirm with your password').fill(TEST_ADMIN_PASSWORD);
+  await phone.getByRole('button', { name: 'Turn on phone access' }).click();
+  await expect(phone.getByTestId('tailscale-approval')).toBeVisible();
+  await page.waitForTimeout(10000); // more than two checking intervals
+  expect(attempts).toBe(1);
+});
+
 test('home Wi-Fi access shows the address, QR code and certificate check, and blocks no-password mode', async ({ page }) => {
   await login(page, s);
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const wifi = page.getByTestId('wifi-access');
   await wifi.getByRole('button', { name: 'Turn on Wi-Fi access' }).click();
   await wifi.getByLabel('Confirm with your password').fill(TEST_ADMIN_PASSWORD);
@@ -127,6 +202,43 @@ test('home Wi-Fi access shows the address, QR code and certificate check, and bl
   await page.screenshot({ path: path.join(SHOTS, 'settings-access-wifi.png') });
   await wifi.getByRole('button', { name: 'Turn off Wi-Fi access' }).click();
   await expect(page.getByText('Home Wi-Fi access is off.')).toBeVisible();
+});
+
+test('phone-width layout: the access cards open from a disclosure and their addresses fit the screen', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await login(page, s);
+  await waitForCards(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Settings' });
+  const access = sheet.locator('h3 > button', { hasText: /^Access$/ });
+  await expect(access).toHaveAttribute('aria-expanded', 'false');
+  await access.click();
+  await expect(access).toHaveAttribute('aria-expanded', 'true');
+
+  const phone = sheet.getByTestId('phone-access');
+  await phone.getByRole('button', { name: 'Turn on phone access' }).click();
+  await phone.getByLabel('Confirm with your password').fill(TEST_ADMIN_PASSWORD);
+  await phone.getByRole('button', { name: 'Turn on phone access' }).click();
+  await expect(phone.getByText('https://demo-laptop.example.ts.net/')).toBeVisible();
+  const wifi = sheet.getByTestId('wifi-access');
+  await wifi.getByRole('button', { name: 'Turn on Wi-Fi access' }).click();
+  await wifi.getByLabel('Confirm with your password').fill(TEST_ADMIN_PASSWORD);
+  await wifi.getByRole('button', { name: 'Turn on Wi-Fi access' }).click();
+  await expect(wifi.getByText('https://192.168.1.20:4843/')).toBeVisible();
+
+  const overflowing = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('[data-testid="settings-scroll"]')!;
+    return { page: document.documentElement.scrollWidth > window.innerWidth + 1, sheet: el.scrollWidth > el.clientWidth + 1 };
+  });
+  expect(overflowing).toEqual({ page: false, sheet: false });
+  await wifi.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(SHOTS, 'settings-access-360.png') });
+
+  // Leave things as the other tests expect them.
+  await phone.getByRole('button', { name: 'Turn off phone access' }).click();
+  await expect(sheet.getByText('Phone access is off.')).toBeVisible();
+  await wifi.getByRole('button', { name: 'Turn off Wi-Fi access' }).click();
+  await expect(sheet.getByText('Home Wi-Fi access is off.')).toBeVisible();
 });
 
 test('the dashboard can be installed as a home-screen app', async ({ page }) => {

@@ -1,229 +1,408 @@
 # AI Bucket Monitor
 
-Your AI subscriptions. One place.
+**Your AI subscriptions. One place.**
 
-Developed by **AJace Holdings**. Not affiliated with Anthropic, OpenAI or Google.
+Developed by **AJACE Holdings LLC**. Not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google.
 
-A private dashboard that runs on your Windows PC and shows how much of your Claude, OpenAI (Codex) and Gemini allowances you have used, what is left, and when each one resets. It only reads data from each provider's own official tools. It never estimates numbers, never shows unknown values as zero, and never sends anything to analytics services.
+![The AI Bucket Monitor dashboard in dark mode: a headline about the tightest limit, a recommendation, and one card each for Claude, OpenAI and Gemini with usage bars, reset countdowns and pace estimates.](docs/images/dashboard-dark.png)
 
-## Requirements
+*Every screenshot in this file is a real capture of the running app in demo mode, which shows labeled test data instead of anyone's account. See [Dashboard screenshots](#dashboard-screenshots).*
 
-- Windows 11
-- Node.js 24.7 or newer ([nodejs.org](https://nodejs.org)). Run `node --version` to check.
-- Optional, for live data:
-  - **Claude Code** (signed in with your Claude account)
-  - **Codex CLI** (`npm install -g @openai/codex`, signed in with ChatGPT)
-  - **Antigravity CLI** (`agy`), for Gemini quotas
+> **Status: 1.0.0-beta.1 is being prepared, not published yet.** The first release will be a beta (a pre-release for testing). There is no public release, and the installer is not code-signed, so Windows SmartScreen or Smart App Control may warn about it or block it, especially after it has been downloaded. See [Releases](#releases).
 
-## Start it
+**Contents:** [Overview](#overview) · [Features](#features) · [Providers](#supported-ai-providers) · [Automatic vs manual](#automatic-versus-manual-tracking) · [Screenshots](#dashboard-screenshots) · [Install](#installation) · [Setup](#initial-setup) · [Connect providers](#provider-authentication) · [Monitoring](#usage-monitoring) · [History](#historical-activity) · [Credits](#credits-tracking) · [Notifications](#notifications) · [Phone](#mobile-access) · [Tailscale](#tailscale-remote-access) · [Security](#security-and-privacy) · [Troubleshooting](#troubleshooting) · [FAQ](#frequently-asked-questions) · [Build](#build-from-source) · [Help and feedback](#help-bug-reports-and-feature-requests) · [Contributing](#contributing) · [License](#licensing) · [Releases](#releases) · [Report a vulnerability](#security-reporting)
 
-Double-click the **AI Bucket Monitor** icon on your desktop. It starts the server if needed, with no console window, and opens the dashboard in Google Chrome. If anything goes wrong, a message box says what.
+## Overview
 
-- **Create the icon again**, or for a different Chrome profile: double-click **`Create Desktop Icon.cmd`**, or run `.\scripts\Create-DesktopShortcut.ps1 -ChromeProfile "Profile 1"`. `Default` is your first Chrome profile.
+AI Bucket Monitor is a private dashboard that runs on your own Windows PC. It shows how much of your **Claude**, **OpenAI Codex (the limits on your ChatGPT plan)** and **Google Gemini (Antigravity)** allowances you have used, what is left, and when each limit resets. Over time it also shows a calendar of when you used them, how fast you are using the current window, and where it is best to spend next.
 
-You can also double-click **`AI Bucket Monitor.cmd`** in this folder, which shows its progress in a console and opens your default browser.
+Three rules shape everything it does:
 
-On first launch it installs dependencies and builds the dashboard, which takes about a minute. It then starts the server in the background and opens **http://127.0.0.1:4829** in your browser.
+1. **It only asks each provider's own official tool.** It never calls a provider's private web endpoints, never reads credential files or browser cookies, and never signs in for you.
+2. **It never guesses.** A value it cannot read is shown as unknown, never as zero. Anything you type in yourself is labeled as yours. Stale readings are faded and say how old they are.
+3. **It stays on your PC.** There is no cloud service, no account with us, no analytics and no telemetry. Each installation is fully independent.
 
-Later launches take a few seconds. If the server is already running, the launcher just opens the page.
+## Features
 
-- **Stop the server:** double-click **`Stop AI Bucket Monitor.cmd`**.
-- **Change the port:** run `.\scripts\Start-AIBucketMonitor.ps1 -Port 4900`.
-- **Run in a terminal instead:** `npm start`, then press Ctrl+C to stop. Build the UI first with `npm run build`.
+- **Live usage cards** for each provider: percent used, time to reset, per-model limits where the provider reports them, and a clear label for how fresh each number is.
+- **Pace estimate.** "On pace to reach 73% by reset", or "may fill about 5:01 AM", with a confidence level. It says nothing when there are too few readings.
+- **Where to spend next.** Compares the tightest limit of each provider and says which has the most room, with the caveat that providers measure differently.
+- **Usage calendar.** A 12-month activity heat map per provider, with a table view, day detail, a weekly summary and CSV export. A day with no reading is marked "No readings that day", never shown as zero.
+- **Credits and spend** the providers report, each in its own unit and never added together.
+- **Alerts** at levels you choose (default 80% and 95%), when a limit is used up, and when a high window resets. Checked on the PC, so they work with the dashboard closed. Optional Windows desktop notifications.
+- **Tray icon** (installer build): keeps monitoring in the background, optional start with Windows, pause and resume, and shows alerts.
+- **Phone and tablet access**, off until you turn it on: through your own Tailscale network, or on your home Wi-Fi. A phone is **view-only by default**.
+- **Install as a home-screen app** on iPhone and Android. No app store, no APK.
+- **Dark and light themes**, keyboard-friendly, reduced-motion aware, and checked with automated accessibility scans.
+- **Manual values** for limits no program can read, such as the Gemini app's 5-hour and weekly limits.
+- **Help & feedback in the app:** Settings links straight to the bug report and feature request forms, known issues, these docs and the security policy. Nothing is sent from the app.
+- **Safe by design.** Loopback only unless you turn on phone or Wi-Fi access, Argon2id password, CSRF and Origin checks, a strict Content-Security-Policy, and no-secrets exports. See [Security and privacy](#security-and-privacy).
 
-The server listens on `127.0.0.1` only, so other devices can't reach it unless you turn on phone or Wi-Fi access. See [Open it on your phone](#open-it-on-your-phone).
+## Supported AI providers
 
-**Moved the app folder?** Start it once with **`AI Bucket Monitor.cmd`** from the new location. That re-points the desktop icon, and the server re-points its Claude Code plugin, status line and `/aiusage` skill on its own.
+Status labels mean exactly this:
 
-## Open it from Claude Code: `/aiusage`
-
-Run `npm run install-skill` once. That adds a personal Claude Code skill, `~/.claude/skills/aiusage/SKILL.md`. It works in any Claude Code session on this laptop: the desktop app, a terminal, or a session you control from your phone.
-
-| Type | What happens |
+| Label | Meaning |
 |---|---|
-| `/aiusage` | Starts the app if needed and opens the dashboard on the laptop, the same way the desktop icon does. Your usage is also shown in the chat. |
-| `/aiusage phone` | Opens nothing on the laptop. Shows the phone link and a QR code (when phone access is on), plus your usage. |
-| `/aiusage status` | Shows your usage in the chat. Starts nothing. |
-| `/aiusage start`, `/aiusage stop` | Starts or stops the app. |
+| **Supported** | Read from an interface the provider documents or ships as its official machine-readable interface, using only its read-only parts. |
+| **Experimental** | Works today, but the provider labels the interface experimental or does not document its output. It is parsed strictly, shows nothing rather than guess, and may stop working after a provider update. |
+| **Manual** | A value you type in. Labeled as yours and never mixed with provider-reported values. |
+| **Planned** | Ideas that were evaluated, with nothing promised. |
+| **Not available** | Nothing in this app supports it. |
 
-You can also just ask Claude something like "how much Claude usage do I have left?". The skill runs one command, `npm run aiusage -- <mode>` (`server/cli/aiusage.ts`). That command talks only to the dashboard on this laptop, after checking it is the one your account started. To remove the skill, run `npm run install-skill -- --remove`.
+| Provider | Official tool it uses | What you see | Status |
+|---|---|---|---|
+| **Claude** (Pro, Max, Team) | Claude Code: headless `get_usage` check | 5-hour and weekly limits, per-model weekly limits, usage credits, any time | Experimental |
+| | Claude Code plugin | 5-hour and weekly limits after each Claude Code reply | Experimental |
+| | Claude Code status line | 5-hour and weekly limits after each reply, terminal sessions | Supported |
+| **OpenAI** (ChatGPT plans) | Codex CLI `app-server` | Codex 5-hour and weekly windows, model-specific buckets, credits, plan | Supported |
+| **Gemini** (Google AI Pro and Ultra) | Antigravity CLI (`agy`) `/usage` and `/credits` | Antigravity quota groups with their 5-hour and weekly windows (including a separate Gemini 4 Argon quota when your plan has one), AI credits | Experimental |
+| **Gemini app** | None exists | 5-hour and weekly app limits (where Gemini 4 counts on Pro) | Manual |
+| Any provider | You | Any limit you type in | Manual |
+| Phone push notifications | Web Push | Evaluated; nothing is sent to phones today | Planned |
+| macOS and Linux | | The app is Windows-only today | Not available |
 
-## First-time setup and your password
+Exactly what is read, which limits that covers, how often, why it costs no quota, and what cannot be tracked is in [docs/PROVIDERS.md](docs/PROVIDERS.md).
 
-1. On first launch, the launcher prints a one-time **setup code** and opens the browser with it already filled in. The code is also saved as `setup-code.txt` in `%LOCALAPPDATA%\AIBucketMonitor`, so only someone who can see your screen or files can finish setup.
-2. Create your password. The username is always `admin`, and the password must be at least 10 characters.
-3. To change it later, open **Settings → Account → Change password**. Your other browsers are signed out.
+## Automatic versus manual tracking
 
-- **Keep me signed in:** tick **Keep me signed in for 30 days** on the sign-in screen. A normal sign-in ends after 24 hours of inactivity, or after 7 days at most.
-- **No password on this laptop:** open **Settings → Access → Don't ask for a password on this laptop**, and confirm with your password. From then on, opening the dashboard from the **AI Bucket Monitor icon** (or `AI Bucket Monitor.cmd`) signs you in without a password. The launcher reads a token that only your Windows account can read, and trades it for a single-use sign-in link that expires after 2 minutes. A browser opened that way stays signed in, including from a bookmark, for up to 30 days while this mode is on. Any other browser, a phone, another device, or another Windows account on this laptop still needs the password. This option can't be on while phone access is on.
-
-**Forgot your password?** Double-click **`Reset Admin Password.cmd`** in the app folder on the laptop, or run `npm run reset-password`. It offers three choices:
-
-1. **Set a new password.** It's hidden as you type, and every browser is signed out.
-2. **Use no password on this laptop.** Refused while phone access is on.
-3. **Only clear a sign-in lockout.** Five failed sign-ins within 15 minutes lock sign-in for 1 minute, and each further lockout doubles that, up to 15 minutes.
-
-## Open it on your phone
-
-There are two ways, both off until you turn them on in **Settings → Access**. Both always ask for your password, and neither lets a phone run programs on the laptop or change providers.
-
-| | Tailscale | Home Wi-Fi |
+| | Automatic | Manual |
 |---|---|---|
-| Works | Anywhere your phone has internet | Only on the same Wi-Fi as the laptop |
-| Setup | Tailscale app on the laptop and phone | None; accept a certificate warning once |
-| Encryption | Tailscale HTTPS certificate | HTTPS with a certificate the laptop makes itself |
+| Where it comes from | The provider's own tool, on a timer or when you press Refresh | A value you typed |
+| Label | A green dot and "Updated 3m ago"; click it for the source | A "Manual" tag, "Entered by hand" with its age, and a striped bar |
+| Goes stale | When older than expected or the last refresh failed | Once the reset time you typed has passed, or, if you gave no reset time but said which kind of limit it is, once that much time has passed since you entered it |
+| In history, pace, alerts and recommendation | Yes | No. Manual values never feed those |
 
-**Add it to your home screen.** Once the dashboard is open on the phone, choose **Add to Home Screen** (Safari's Share menu on iPhone, or Chrome's menu on Android). It opens full screen with its own icon, like an app. No app store and no APK needed.
+How a reading is labeled on a card:
 
-### Tailscale (anywhere)
+- **Updated 3m ago** (green dot): read from the provider's official tool. Click or tap it for the exact source and reading time.
+- **Last reading 2h ago** (grey dot): stale. The last known reading is kept, faded and labeled, because it is older than expected or the latest refresh failed.
+- **Reset** tag: the window has reset since the last reading. Usage shows as "—", never as 0, until a new reading arrives.
+- **Manual** tag, "Entered by hand": a value you entered. Use a card's **⋯** menu, then **Add a manual value**. Choose the kind of limit (5-hour, daily, weekly or monthly). The Gemini card has quick starts for the Gemini app's two limits.
+- **Demo data**: labeled fixtures in demo mode, with a banner across the top.
 
-The dashboard itself never listens beyond the laptop for this. Phone access goes through **[Tailscale](https://tailscale.com)**, a free private network that only your own signed-in devices can join.
+## Dashboard screenshots
 
-When you turn phone access on, your Tailscale forwards requests from your devices to the dashboard on `127.0.0.1`. The traffic is encrypted end to end, and the phone still has to sign in with your password.
+All captured from the running app in demo mode. To regenerate them, run `npm run build`, then `node scripts/capture-docs-screenshots.mjs` (it needs Microsoft Edge; set `PW_CHANNEL=chromium` to use Playwright's Chromium instead).
 
-1. Install Tailscale on the laptop and sign in.
-2. In the dashboard, open **Settings → Access → Turn on phone access** and confirm with your password.
-   - **The first time only:** Tailscale may say **Serve** is off for your tailnet. The dashboard then shows Tailscale's own link to turn it on. Open it, approve, and press **Turn on phone access** again.
-3. On the phone, install the Tailscale app and sign in with the same account.
-4. Scan the QR code in Settings, or open the address it shows (`https://<laptop>.<tailnet>.ts.net/`), and sign in.
+**Main dashboard and provider cards**
 
-**Turn off phone access** removes only the forwarding this app added; your other Tailscale settings are left alone.
+![Dashboard overview in dark mode with the headline, recommendation and the Claude, OpenAI and Gemini usage cards.](docs/images/dashboard-dark.png)
 
-- **HTTPS certificates off for your tailnet:** the dashboard falls back to `http://<laptop>.<tailnet>.ts.net:4829`, which is still encrypted by Tailscale.
+![The same dashboard in light mode.](docs/images/dashboard-light.png)
 
-### Home Wi-Fi (no extra app)
+**Activity heat map** (12 months, hatched squares mean no reading was recorded that day)
 
-1. In the dashboard on the laptop, open **Settings → Access → Turn on Wi-Fi access** and confirm with your password.
-2. If Windows asks whether to allow Node.js on networks, choose **Private networks**. Your Wi-Fi must be set as a private network in Windows.
-3. On a phone on the same Wi-Fi, scan the QR code or open the address it shows (like `https://192.168.1.20:4843/`).
-4. The phone warns that the certificate isn't trusted, because the laptop made it itself. Compare the fingerprint shown in Settings, then continue (Android: **Advanced → Proceed**; iPhone: **Show Details → visit this website**).
-5. Sign in with your password.
+![The Activity view in dark mode: a calendar heat map of the highest reading each day for each provider, with provider and measure filters.](docs/images/activity-dark.png)
 
-It uses its own HTTPS port (4843; set `ABM_WIFI_PORT` to change it), only while it's on. Turning it off closes that port and signs out every other device. Don't use it on public or shared Wi-Fi: anyone on that network can reach the sign-in page, though they still need your password.
+**Credits summary**
 
-## Connecting providers
+![The Credits view: balances and spend per provider, each in its own unit, with where each number came from and a note that amounts are never added together.](docs/images/credits-dark.png)
 
-Each card on the dashboard shows the next step it needs.
+**Alerts**
 
-### Claude: connect Claude Code (one click)
+![The alerts panel open over the dashboard, listing a "getting close" alert, a limit-reached alert and a reset alert with times.](docs/images/alerts-panel.png)
 
-Claude Code learns your plan usage (5-hour and weekly %) from every reply. **Connect Claude Code** on the Claude card sets up two documented ways for it to hand those numbers to this dashboard:
+**Settings**
 
-- **A Claude Code plugin**, `ai-bucket-monitor-usage`. It runs in the **Claude desktop app** and in terminals, and listens to Claude Code's `session.measure` event. It is installed at user scope from this app's `claude-plugin\` folder with `claude plugin install`.
-- **A status-line command** for terminal sessions (`bridge\claude-statusline.mjs`). Any status line you already had keeps working: it runs with the same input and the same shell Claude Code uses (Git Bash on Windows, or PowerShell without it).
+![Settings, Providers section: Claude, OpenAI and Gemini each with Reconnect and Disconnect buttons (Claude and OpenAI also have Sign in again) and a Data source details section.](docs/images/settings-providers.png)
 
-Both record only the usage percentages and reset times, in `%LOCALAPPDATA%\AIBucketMonitor\claude\rate-limits.json`. Your Claude settings are backed up to `%LOCALAPPDATA%\AIBucketMonitor\backups\` first.
+![Settings, Alerts section: usage alert levels, used-up and reset alerts, and the Windows desktop notification switch with a test button.](docs/images/settings-alerts.png)
 
-- **When numbers appear:** after the first reply in a Claude Code session started after connecting. They then update after every reply.
-- **Usage from claude.ai or the Claude chat app:** it is the same shared pool, so it shows up in the next Claude Code reading.
-- **Disconnect** removes the plugin and the status line, and restores any previous status line.
+![Settings, Access section: phone access through Tailscale, home Wi-Fi access and the no-password option for this laptop, all off.](docs/images/settings-access.png)
 
-**Live any time, plus per-model limits: sign in to Claude Code once.** If the `claude` command is signed in with your Claude account (the Claude card offers **Sign in to Claude Code**, which runs `claude auth login`), the dashboard asks Claude Code itself for its `/usage` data about every 5 minutes. It doesn't wait for a Claude Code reply, so time spent in the Claude app shows up within minutes. This also adds your **per-model weekly limits** (for example Sonnet, Opus or Fable, when your plan has them) and **extra usage** spend for the month.
+![Settings, Data section: CSV export controls and where the data is stored.](docs/images/settings-data.png)
 
-- It uses Claude Code's headless `get_usage` control request (`claude -p --input-format stream-json`, the same data as its `/usage` screen). Claude Code labels this interface experimental, so a future Claude Code update could change it; the dashboard then falls back to the plugin readings.
-- It sends only control requests and never a prompt, so it uses none of your limits. Every answer includes the check's own cost and model use, which must be zero. If one ever isn't, live checks pause until you reconnect Claude.
-- This app never contacts Anthropic itself; Claude Code fetches the numbers with its own sign-in.
-- The Claude desktop app keeps its own sign-in, so the `claude` command can be signed out even while the desktop app works. That's what the button fixes.
+![Settings, Help and feedback section: links to report a bug, request a feature, see known issues, read the documentation and report a security vulnerability, with a note that nothing is sent from the app.](docs/images/settings-help.png)
 
-### Gemini: set up live quotas (one click, then sign in)
+**Mobile**
 
-Google shares Gemini quotas with local tools only through its **Antigravity CLI** (`agy`). Google moved Google AI Pro and Ultra users to it from Gemini CLI in June 2026.
+<p>
+  <img src="docs/images/mobile-dashboard.png" width="300" alt="The dashboard on a 390 pixel wide phone screen: navigation tabs, the headline and the recommendation stacked in one column.">
+  &nbsp;&nbsp;
+  <img src="docs/images/mobile-activity.png" width="300" alt="The Activity view on a phone screen, with provider and measure filters above the calendar.">
+</p>
 
-**Set up live Gemini quotas** on the Gemini card opens a terminal that does two things:
+**First run**
 
-1. Runs Google's official installer: `irm https://antigravity.google/cli/install.ps1 | iex`.
-2. Starts `agy`, where you sign in with your Google account. Type `/exit` when done, then press Refresh on the card.
+![First-run screen where the admin password is created, with three short notes about what the app does.](docs/images/onboarding-create-password.png)
 
-From then on the dashboard reads `agy -p "/usage"` and `agy -p "/credits"`. Google documents that print mode answers these without starting an agent turn, so checking never uses your quota. The Antigravity desktop app on its own has no machine-readable export.
+![The first-run checklist: choose what to monitor, connect each provider, alerts, and optional phone access.](docs/images/onboarding-checklist.png)
 
-### OpenAI: nothing to do if Codex CLI is signed in with ChatGPT
+## Installation
 
-The dashboard talks to Codex's official `app-server` protocol (`account/rateLimits/read`), using Codex's own sign-in. It never reads your tokens and never makes model requests.
+Windows 11 (64-bit) is the supported and tested platform. The installer also accepts 64-bit Windows 10 version 1809 or later, but that is untested. It reads usage from each provider's own command-line tool, so install the tools for the providers you use (see [Provider authentication](#provider-authentication)). None of them is required to open the app.
 
-If Codex is signed out, **Sign in with ChatGPT** opens a terminal that runs `codex login`, which takes you to OpenAI's own sign-in page.
+### Windows installer
 
-## What is live, and what isn't
+The installer is built by the repository's release pipeline (see [Releases](#releases)). No installer has been published yet, and it will not be code-signed unless a publisher certificate is configured, so **Windows SmartScreen will show an "unrecognized app" warning for a downloaded copy** (and Smart App Control, if it is on, may block it). Until a release exists, [build the installer yourself](#build-the-installer) or [run from source](#run-from-source).
 
-| Provider | Live from a supported source | Not readable automatically (link or manual value) |
+The installer:
+
+- installs for your account only, with no administrator rights, into `%LOCALAPPDATA%\Programs\AI Bucket Monitor`;
+- includes its own Node.js runtime, so you install nothing else;
+- offers a desktop shortcut and, off by default, **Start with Windows**;
+- keeps your settings and history when you update (they live in `%LOCALAPPDATA%\AIBucketMonitor`, outside the program folder);
+- stops a running copy before an update or uninstall, and restarts it after a silent update;
+- on uninstall, **keeps your data by default**. It asks before deleting it, and a silent uninstall deletes it only with `/DELETEDATA=1`. A data folder you chose yourself with `ABM_DATA_DIR` is always kept;
+- installs only into a folder of its own: the usual `%LOCALAPPDATA%\Programs\AI Bucket Monitor`, a new or empty folder, or an earlier install. It refuses your user folder itself, or a folder that already holds other things, because updates and uninstall replace whole folders inside it.
+
+To update: press **Settings → About → Check for updates**. It contacts GitHub only when you press it, and only to compare version numbers. Then run the newer installer over the old one.
+
+To remove the app, use Windows **Settings → Apps**. The uninstaller does not undo changes made outside its own folders, so first open the dashboard on the PC, turn off **phone access** (otherwise Tailscale keeps forwarding to the dashboard's port) and press **Disconnect** on the Claude card (otherwise the status line and plugin added to Claude Code stay behind and point at the removed folder).
+
+Silent install for scripts: `AIBucketMonitor-Setup-<version>.exe /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /TASKS=""`
+
+### Run from source
+
+You need Node.js 24.7 or newer (`node --version` to check) and Git.
+
+```bash
+git clone https://github.com/TechALynch/ai-bucket-monitor.git
+cd ai-bucket-monitor
+```
+
+Then double-click **`AI Bucket Monitor.cmd`**. On first launch it installs dependencies and builds the dashboard (about a minute), starts the server in the background and opens **http://127.0.0.1:4829**. Later launches take seconds. If the server is already running, the launcher just opens the page.
+
+- **Desktop icon:** double-click **`Create Desktop Icon.cmd`**. The icon starts the app without a console window and opens it in Google Chrome (profile "Default"; add `-ChromeProfile "Profile 1"` for another profile, or `-Browser default` for your default browser).
+- **Stop:** double-click **`Stop AI Bucket Monitor.cmd`**.
+- **Another port:** `"AI Bucket Monitor.cmd" -Port 4900`.
+- **In a terminal:** `npm ci`, then `npm run build`, then `npm start`. Press Ctrl+C to stop.
+- **Moved the folder?** Start once with `AI Bucket Monitor.cmd` from the new place. It re-points the desktop icon, plugin and skill.
+
+The server listens on `127.0.0.1` only. Other devices cannot reach it unless you turn on [phone or Wi-Fi access](#mobile-access).
+
+## Initial setup
+
+1. **Open the app.** From the installer: the desktop shortcut or tray icon. From source: `AI Bucket Monitor.cmd`. The launcher opens the browser with a one-time **setup code** already filled in. The code is also saved as `setup-code.txt` in `%LOCALAPPDATA%\AIBucketMonitor`, so only someone who can see your screen or files can finish setup.
+2. **Create your password.** The username is always `admin`. The password needs at least 10 characters; a short phrase works well. It is stored only on this PC, as an Argon2id hash.
+3. **Follow the first-run checklist.** It has four short steps, and every one can be skipped and changed later in Settings: choose what to monitor, connect each provider, decide on alerts, and optionally set up phone access.
+4. **Check the numbers.** Each card says what it still needs. Press **Refresh all** once the providers are connected.
+
+**Sign-in options**
+
+- **Keep me signed in for 30 days** on the sign-in screen. A normal sign-in ends after 24 hours idle or 7 days at most.
+- **No password on this laptop** (**Settings → Access**). Opening the dashboard from the app icon then signs you in without a password. Other browsers, phones, other devices and other Windows accounts still need it. It cannot be on while phone or Wi-Fi access is on. Only use it if you are the only person who uses your Windows account.
+- **Change your password:** **Settings → Access → Account**. Other browsers are signed out.
+- **Forgot it?** In the installed app, choose **Reset admin password** in the Start menu. From a source checkout, double-click `Reset Admin Password.cmd` in the repository folder. You can set a new password, use no password on this laptop, or clear a sign-in lockout. Five failed sign-ins in 15 minutes lock sign-in for a minute, doubling up to 15 minutes.
+
+## Provider authentication
+
+This app never asks for your provider passwords. Each provider card shows the next step, and **Settings → Providers** lets you connect, reconnect, sign in again or disconnect at any time. Turning a provider off never signs you out of it.
+
+### Claude
+
+1. Install [Claude Code](https://claude.com/claude-code) and sign in with your Claude plan.
+2. Press **Connect Claude Code** on the Claude card. It installs a small Claude Code plugin and a status-line command that record only your usage percentages, their reset times and the Claude Code version number.
+3. For live numbers at any time, and per-model weekly limits and usage credits, make sure the `claude` command itself is signed in. The card offers **Sign in to Claude Code**, which runs `claude auth login`.
+
+The Claude desktop app keeps its own sign-in, so the `claude` command can be signed out while the app works. That is what the sign-in button fixes. The live check sends only control requests and never a prompt, so it uses none of your limits. It pauses itself if a check ever shows model use.
+
+### OpenAI (Codex)
+
+1. Install the Codex CLI (`npm install -g @openai/codex`).
+2. Sign in with ChatGPT. If you are signed out, the card's **Sign in with ChatGPT** runs `codex login` and sends you to OpenAI's own page.
+
+The app talks to Codex's official `app-server` protocol using Codex's own sign-in. It never reads your tokens. Codex CLI, IDE, desktop app, cloud tasks and ChatGPT Work share these limits.
+
+### Gemini
+
+1. Press **Set up live Gemini quotas** on the Gemini card (the first-run checklist calls it **Set up Gemini**; if the Antigravity CLI is installed but signed out, the button reads **Sign in to Antigravity CLI**). It opens a visible terminal that runs Google's official Antigravity installer (`irm https://antigravity.google/cli/install.ps1 | iex`) if `agy` is not found, and then starts `agy` so you can sign in with your Google account. You can read that script first, or install the Antigravity CLI yourself.
+2. Type `/exit` when done, then press Refresh.
+
+Print-mode `/usage` and `/credits` are answered locally without starting a model turn, so checking uses no quota. The **Gemini app's** own 5-hour and weekly limits (where Gemini 4 counts on Google AI Pro) have no interface any program can read, so type them in from the app: card **⋯** menu → **Add a manual value** → **Gemini app: 5-hour limit** or **weekly limit**.
+
+## Usage monitoring
+
+- **Cards.** One per provider: each limit with percent used, a bar, time to reset (both "in 2h 13m" and the clock time), and its label for freshness. A tick on the bar marks how much of the window's time has already passed, so you can see whether you are ahead of or behind an even pace.
+- **Headline.** The most pressing limit, in plain words.
+- **Pace.** For provider-reported windows with a known reset, an estimate of where the window ends or when it may fill, based on the recent rate, with a confidence level. It stays silent with too few readings, for stale readings and for manual values.
+- **Where to spend next.** The provider with the most room in its tightest reliable window. It never compares manual or stale values as if current, and it states that providers' limits are different sizes.
+- **Refresh.** Automatic by default. **Settings → General** sets the interval (2 to 60 minutes) or turns checking off. Claude has its own pace: its plugin and status-line readings are picked up every minute, and its live check (Claude Code's own `/usage` data) runs about every 5 minutes. Codex follows your interval. Antigravity is checked at most every 10 minutes. None of these checks uses your limits. A provider with no live source (for example Gemini before the Antigravity CLI is installed) is only re-checked once an hour, to notice when one appears.
+- **Background monitoring.** With the installer, the tray icon keeps the server running when the browser is closed. Its menu has Open dashboard, Pause or Resume monitoring, Start with Windows, Open data folder, About AI Bucket Monitor and Exit. Its tooltip says how many providers are live. Closing the browser never stops monitoring; only Exit does.
+- **From Claude Code (optional).** The `/aiusage` skill opens the dashboard, shows the phone link, prints your usage in the chat, and can start or stop the app (`/aiusage start`, `/aiusage stop`). `/aiusage status` shows usage only. `/aiusage wifi` and `/aiusage wifi-off` turn home Wi-Fi access on or off without asking for your password: they run as your Windows account, and phones still need the password to sign in. The skill needs Node.js 24.7 or newer on your PATH, because it runs the app's command-line tool. Install it with `npm run install-skill` from a source checkout; `npm run install-skill -- --remove` removes it.
+
+## Historical activity
+
+The **Activity** tab shows when you used each limit over the last twelve months, built only from readings this PC recorded.
+
+- **Heat map.** One square per day for each provider, in the PC's own time zone. Filter by provider, by measure and, once you pick one provider, by bucket (each of its limits). With **All providers**, each provider's row shows its busiest bucket for the day. Measures: **Highest reading** (the peak percentage that day, exactly as read) or **Observed increase** (a lower bound, because the app only sees the moments it was running).
+- **No reading is not zero.** A day with no reading is hatched and labeled "No readings that day"; days before your first recorded reading are left plain and say recording had not started. A gap means nothing was recorded: the PC or the app was off, monitoring was paused, or the provider could not be read.
+- **Details.** Choose a day for its numbers, or **Show as table** for a text version of the same days.
+- **Weekly summary.** The last seven days against the seven before: peaks, active days, resets and the busiest day per limit.
+- **Export.** The **Export** section at the bottom of the **Activity** tab (pre-filled with the last 90 days) and **Settings → Data** both download a CSV of daily summaries or individual readings, with a provider filter and date range. It holds only readings: no passwords, tokens, account names or settings. Cells a spreadsheet could read as a formula are defused.
+- **Retention.** Individual readings are kept for 90 days, and one summary per day and limit for 400 days. History is built from now on. It cannot show days before you installed the app. **Settings → Data → Delete recorded history** (on the PC only) removes the activity calendar, every recorded reading and the alert log; your current readings and manual values are kept. It cannot be undone.
+
+## Credits tracking
+
+The **Credits** tab collects the balances and spend your providers' tools report: Codex credits, Google AI credits, Claude usage credits and spend limits, and similar.
+
+- Each amount is shown in the unit its provider uses (dollars, credits or percent). **Different units are never added together.**
+- Each shows its source and how recent it is.
+- Where a provider's tools report nothing, the tab says "Not reported by this provider's tools" and links to that provider's own usage or credit pages. It does not invent a number.
+
+## Notifications
+
+| Where | Status |
+|---|---|
+| In the dashboard: the bell icon and the alert log | Supported |
+| Windows desktop notifications on the PC that runs the monitor | Supported, off by default |
+| Phone push notifications | Planned. Not implemented; see [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md) |
+
+Under **Settings → Alerts** you choose 1 to 4 levels between 50% and 99%, and whether to alert when a limit is used up and when a high window resets. Each level fires **once per window**, and again only after the window resets. A window that is already high when first seen is recorded quietly, so turning alerts on never produces a burst. Only provider-reported current readings raise alerts; stale readings, manual values and balances never do. A burst of more than two alerts from one refresh is combined into a single desktop notification.
+
+Turn on **Show desktop notifications on this computer** and press **Send a test notification** to check. While the tray app is running, the test goes the same way real alerts do: the tray app shows it as an AI Bucket Monitor notification. When the tray app is not running (for example in a copy run from source), Windows PowerShell shows notifications instead. The alert log under the bell keeps the newest 200 alerts while **Usage alerts** is on. Windows decides whether to display them, so Focus assist and per-app notification settings apply. Alerts are produced on the PC, so they work while the dashboard is closed, but not while the PC is off.
+
+## Mobile access
+
+There are two ways to open the dashboard on a phone or tablet. Both are **off until you turn them on** in **Settings → Access**, both always ask for your password, and neither lets a phone start programs of its own choosing on the PC or change providers. (Pressing Refresh on a phone only makes the PC run the same read-only usage checks it runs on a timer.)
+
+| | Tailscale (recommended) | Home Wi-Fi |
 |---|---|---|
-| Claude (Pro/Max) | 5-hour session and weekly % with reset times; with Claude Code signed in, also per-model weekly limits (Sonnet, Opus, Fable…) and extra-usage spend, every ~5 minutes. Without the sign-in, 5-hour and weekly only, after each Claude Code reply. Claude apps and Claude Code share this pool. | Per-model limits and extra usage while the `claude` command is signed out (claude.ai/settings/usage). |
-| OpenAI (ChatGPT plan) | Codex 5-hour and weekly windows % with reset times, any extra model-specific buckets (shown by name, e.g. GPT-6 Astra or Luna Reserve), credit balance, banked rate-limit resets, plan. Shared by Codex and ChatGPT Work everywhere: the ChatGPT desktop app, CLI, IDE, web and cloud tasks. | ChatGPT chat limits (Thinking, images, voice, Deep Research); credit history. The separately billed OpenAI API is not mixed in. |
-| Gemini | Antigravity's quota groups as the CLI reports them (today: Gemini models, and Claude and GPT models, each with a 5-hour and a weekly window) and AI credits, when `agy` is installed. New or renamed groups appear automatically. | Gemini app 5-hour and weekly limits, which is where Gemini 4, Deep Research and image/video generation count on Google AI Pro (gemini.google.com → Settings → Usage limits); AI credits without `agy` (one.google.com/ai/activity); Gemini API quotas (billed separately). |
+| Works | Anywhere your phone has internet | Only on the same network as the PC |
+| Setup | Tailscale on the PC and the phone | None; compare the certificate fingerprint once, then accept the warning |
+| Encryption | Tailscale WireGuard, plus HTTPS when your tailnet has HTTPS certificates turned on (otherwise plain HTTP inside the WireGuard tunnel) | HTTPS with a certificate the PC makes itself |
 
-Unsupported methods are deliberately not used. This app never calls a provider's private endpoints itself (such as `api.anthropic.com/api/oauth/usage` or Google's `cloudcode-pa` quota calls), never reads credential files or browser cookies, and never logs in on your behalf. It only asks each provider's own installed tool, which uses its own sign-in.
+**Add it to your home screen:** on the phone, choose **Add to Home Screen** (Safari's Share menu on iPhone, Chrome's menu on Android). It opens full screen with its own icon. It still needs the PC to be reachable, and it does not cache your usage offline.
 
-### How readings are labeled
+**Other devices are view-only by default.** A phone can view usage, refresh and dismiss alerts. View-only is not "no information": a signed-in phone can still read all your usage data, the account email and plan the provider tools report, the data-source details (which include file paths such as your Windows user folder), and download the CSV export. It cannot change settings or manual values, unless you turn on **Other devices can change things** on the PC, with your password. Changing the password, signing out devices, deleting history, connecting providers and everything that runs a program stay PC-only whatever you choose. The list of signed-in devices, with a **Sign out** button for each, is under **Settings → Access → Devices**.
 
-- **Verified:** read from the provider's official tool. Shows a freshness dot and how old it is; hover for the exact source.
-- **Stale:** the last known reading. Kept, faded and labeled, because it is older than expected or the latest refresh failed.
-- **Reset:** the window has reset since the last reading. Usage is shown as "—", never as 0, until a new reading arrives.
-- **Manual:** a value you entered (striped bar). Use the card's ⋯ menu → **Add a manual value**.
-- **Demo data:** fixtures used only in development. Shown with a banner across the top.
+**Home Wi-Fi setup:** **Settings → Access → Turn on Wi-Fi access**, confirm with your password, and scan the QR code on a phone on the same Wi-Fi. If Windows asks, allow Node.js on **Private networks**. The phone warns that the certificate is not trusted, because the PC made it itself instead of getting it from a certificate authority. That warning is expected here, but don't just click through it: continue only if the certificate's SHA-256 fingerprint matches the one shown in Settings on the PC, and stop if it doesn't. The browser keeps marking the address as not fully trusted; for a normal padlock, use Tailscale. It uses HTTPS port 4843. **Wi-Fi access stays on, and starts again whenever the app starts, until you turn it off**, on whatever private network the PC is connected to at the time (Wi-Fi or Ethernet). Turning it off closes the port and signs out the devices. Turn it off before you take the PC onto public or shared Wi-Fi; some shared networks also isolate devices from each other. Details: [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md).
 
-## Settings
+## Tailscale remote access
 
-Open Settings with the gear icon. It covers:
+This is the **recommended** way to open the dashboard on your phone when you're away from home. It's private: the dashboard is shared only with devices on your own Tailscale network, over HTTPS, and every device still needs your dashboard password. It is **not** the same as putting the dashboard on the public internet.
 
-- Automatic refresh: start or stop it, and set the interval.
-- Provider connect, reconnect and disconnect, with data-source details for each.
-- Theme: dark (default), light or system.
-- Optional browser alerts near a limit and when it resets. These are off by default.
-- Password change.
-- Clearing usage history.
+### Two words to know first
 
-The Claude reading is a local file, so it is checked every minute. Codex follows your interval (default 5 minutes). Antigravity is checked at most every 10 minutes. A provider with no live source is never polled.
+- **Tailscale account**: what you sign in with (for example a Google, Microsoft or GitHub login, or an email address).
+- **Tailnet**: the private network that belongs to that account. Devices signed in to the same tailnet can reach each other; devices on a different tailnet cannot. Each tailnet has its own name, like `example-tailnet.ts.net`, and its own settings, including HTTPS.
 
-## Your data
+**The PC and the phone must be signed in to the same Tailscale account, so they're on the same tailnet.** If you have several Tailscale accounts (for example one through Google and one through GitHub), they are separate tailnets with separate settings.
 
-Everything lives in **`%LOCALAPPDATA%\AIBucketMonitor`**. Paste that into File Explorer's address bar to open it.
+### Set it up (once)
 
-It is deliberately outside this app folder. Your Documents folder is synced by OneDrive/Google Drive, and sync tools can corrupt a live database and would upload data that should stay on this PC. Set the `ABM_DATA_DIR` environment variable to use a different folder. At every start the app makes its data folder readable only by your Windows account (plus SYSTEM and Administrators, as for your user profile). If that fails, no-password mode stays unavailable and the log says why. Demo mode keeps its data in a `demo` subfolder.
+1. **Install Tailscale on the PC** from [tailscale.com/download](https://tailscale.com/download), open it, and sign in. Pick one account and use it everywhere below.
+2. **Install the Tailscale app on your phone** (App Store or Google Play) and sign in with **the same account**. In the app, check that it says it's connected and that your PC appears in its list of devices.
+3. **Turn on phone access in the dashboard.** On the PC: **Settings → Access → Phone access → Turn on phone access**, and confirm with your dashboard password. The card shows **Tailscale account on this PC**: make sure it's the account your phone uses.
+4. **Approve HTTPS, the first time only.** A new tailnet doesn't allow HTTPS until its owner approves it once, so the dashboard shows a message with Tailscale's own link. Open it, sign in to **the same account as the PC**, and approve. Or open your tailnet's **DNS** page in the Tailscale admin console and select **Enable HTTPS** under **HTTPS Certificates** (MagicDNS must be on, which it is by default). Only the tailnet's owner or an admin can do this. Leave the dashboard open: it checks every few seconds and **turns phone access on by itself** as soon as Tailscale is ready.
+5. **Open it on the phone.** When phone access is on, Settings shows the address (like `https://my-pc.example-tailnet.ts.net/`) and a QR code. Scan the code with the phone's camera, or type the address. The page loads with a normal padlock: no certificate warning.
+6. **Sign in** with your dashboard username (`admin`) and password. Phones are view-only by default (see [Mobile access](#mobile-access)).
+7. **Optional:** choose **Add to Home Screen** in the phone's browser for an app-like icon.
+8. **Test it away from home:** on the phone, turn Wi-Fi off so it uses mobile data, keep the Tailscale app connected, and open the address again. It should load the same way. (The PC has to be on, awake and running AI Bucket Monitor.)
+
+To stop sharing, press **Turn off phone access** on the PC. That removes the forward this app added, signs the phones out, and leaves your other Tailscale settings alone. Stopping the app does not turn phone access off, so turn it off explicitly if you want the forward removed.
+
+### If it keeps saying "Tailscale Serve is turned off for your tailnet"
+
+The most common cause is an **account mix-up**: the PC is signed in to one Tailscale account, but the browser you used to approve HTTPS is signed in to a different one. The approval then goes to the other tailnet, and nothing changes for the PC.
+
+For example: the PC uses `you@example.com` (tailnet `example-tailnet.ts.net`), but the browser is signed in to the admin console through a GitHub login, which is a different tailnet, `other-tailnet.ts.net`. HTTPS gets turned on there, and the PC keeps asking.
+
+How to check, and fix it:
+
+1. **On the PC:** the dashboard's phone access card shows **Tailscale account on this PC**. The Tailscale icon near the Windows clock shows it too, at the top of its menu. In a terminal, `tailscale status` lists the devices on the PC's tailnet, and `tailscale switch --list` shows the account and tailnet the PC uses.
+2. **In the browser:** the admin console shows the tailnet's name at the top left. Its **Machines** page lists every device on that tailnet. **Your PC must be in that list.** If it isn't, you're looking at a different tailnet.
+3. **On the phone:** the Tailscale app shows the account it uses, and the devices it can see. Your PC must be among them.
+4. **Fix the mismatch,** either way:
+   - sign the browser out of the admin console and back in with the PC's account, then approve HTTPS there; **or**
+   - move the PC to the account you want. Open the Tailscale menu near the clock, use the account section (for example **Add another account…**), sign in, and switch to it. Then sign the phone in to the same account. The other account stays saved, and you can switch back from the same menu.
+5. Press **Turn on phone access** again, or just wait: the dashboard notices the change within a few seconds.
+
+Other things to check: the PC is awake, Tailscale on the PC says it's connected, and the phone's Tailscale app is connected (it has an on/off switch). The app also writes each attempt, and what Tailscale answered, to `logs\server.log` in the data folder.
+
+*The Tailscale menu names above match the Windows and phone apps at the time of writing, and may differ slightly between Tailscale versions. They aren't covered by this project's automated tests.*
+
+### Security notes
+
+- **Why Tailscale:** it gives your devices a private, encrypted network without opening any port on your router, so the dashboard never has to face the internet. AI Bucket Monitor's own server keeps listening on `127.0.0.1` only; Tailscale forwards your devices' requests to it.
+- **HTTPS:** with HTTPS approved, Tailscale gives the address a real certificate, so the phone shows a normal padlock. (If HTTPS stays off, the dashboard can fall back to plain HTTP inside Tailscale's encrypted tunnel, at `http://my-pc.example-tailnet.ts.net:4829/`. HTTPS is recommended.)
+- **Who can reach it:** any device on your tailnet that Tailscale's access policy allows. Every one of them still needs the dashboard password. If other people's devices are on your tailnet, use Tailscale's access policy to limit which ones can reach this PC.
+- **What the app never does:** it never uses **Tailscale Funnel** (which would publish the dashboard on the public internet), it shows a red warning if it finds a Funnel pointing at the dashboard (or a notice if it couldn't check), it refuses any request Tailscale marks as coming through Funnel, and it won't turn phone access on while a Funnel points at the dashboard. It never uses Tailscale identity headers to sign anyone in. A request coming through Tailscale is never treated as "this PC". It never changes your Tailscale account or tailnet settings.
+- **Remote devices are view-only by default**, and anything that runs a program or changes access, the password or history works only on the PC itself.
+
+Cloudflare Tunnel was evaluated and is not offered ([docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md#cloudflare-tunnel-with-cloudflare-access-evaluation)).
+
+## Security and privacy
+
+**Privacy**
+
+- No telemetry and no analytics. The dashboard loads nothing from other sites; fonts are bundled.
+- Nothing is uploaded. Your usage history, settings and password hash live in one folder on your PC.
+- The app makes no outbound network requests of its own except the update check. It reads your usage by running each provider's own tool on your PC, and that tool contacts its provider with your own sign-in. The update check runs only when you press the button on the PC: one HTTPS request to `api.github.com`. Nothing from your data is sent, but GitHub sees your IP address and a User-Agent of `AIBucketMonitor/<version>`, as for any web request.
+- **Each installation is independent.** There is no shared secret, no central service and no account with AJACE Holdings LLC. Anyone who installs it gets their own password and their own data.
+
+**Security**
+
+- The main server binds to `127.0.0.1` only, with a Host allow-list that blocks DNS-rebinding. If you turn on home Wi-Fi access, a second HTTPS listener opens on port 4843 only on the private addresses of the PC's physical Wi-Fi and Ethernet adapters (not on Tailscale, VPN or other virtual adapters); it always needs your password, and it closes when you turn Wi-Fi access off.
+- A single `admin` account with an Argon2id password hash, and a one-time setup code on first run. Sign-in throttling, with escalating lockouts counted separately for the PC and for other devices.
+- Sessions use `HttpOnly`, `SameSite=Strict` cookies (and `Secure` over HTTPS), plus a CSRF token and Origin checks on every change. They are stored hashed and end when the password changes.
+- A strict Content-Security-Policy, no framing, no referrer.
+- A session works only on the kind of connection it was made on, and the browser must show a second token, kept per site, with every request. A session cookie that leaks to another program on your PC is useless on its own.
+- Other devices are view-only by default. Connecting providers, signing in, turning access on or off and every other action that starts a program are refused from them.
+- The launcher and tray check that the server on the port really is the one your account started, with a challenge only that server can answer, before they send it a token or open a setup link.
+- Read-only provider checks run without a shell, with fixed arguments. Actions that change something run only when you press the button on the PC itself. [SECURITY.md](SECURITY.md) lists the programs the server and the tray app run.
+
+**Honest limits.** This project has **not had an independent security review**. It is a personal-scale tool that trusts the Windows account it runs under: anyone who can read your user profile can read the data. The Claude Code plugin and status-line script run from the app folder inside your Claude Code sessions, so keep that folder where only you can write. The installer is unsigned. Read the threat model in [SECURITY.md](SECURITY.md) and the data-handling details in [docs/PRIVACY.md](docs/PRIVACY.md).
+
+**Your data** is in `%LOCALAPPDATA%\AIBucketMonitor` (paste it into File Explorer's address bar). It is deliberately outside the app folder, because cloud-synced folders can corrupt a live database. Set `ABM_DATA_DIR` for another location. At every start the folder is made readable only by your account (plus SYSTEM and Administrators).
 
 | Path | Contents |
 |---|---|
-| `monitor.db` | SQLite: admin password hash (Argon2id), sessions, settings, last readings, 35 days of history, manual values |
-| `claude\` | Readings recorded by the Claude Code bridge |
-| `backups\` | Copies of your Claude settings made before each change, plus database backups |
-| `logs\server.log` | Server log |
+| `monitor.db` | Password hash, sessions, settings, last readings, 90 days of readings, 400 days of daily summaries, alerts, manual values |
+| `claude\` | Readings recorded by the Claude Code plugin and status line, and your previous status-line command so it can be restored |
+| `gemini\` | The last Antigravity CLI output (email addresses removed), and an empty working folder for its checks |
+| `wifi\` | The home Wi-Fi certificate, its private key and that key's passphrase; created the first time you turn Wi-Fi access on and kept until you delete the folder |
+| `backups\` | Copies of your Claude Code `settings.json` made before each change (these hold whatever else is in that file), and database backups |
+| `logs\` | Server and tray logs |
+| `runtime\` | Per-start tokens: they prove the server's identity to the launcher, let the tray and scripts stop it, and let the launcher sign you in without a password when that mode is on |
+| `setup-code.txt` | The first-run setup code, until you create your password |
 
-- **Automatic backups:** once a day the server saves a consistent copy, `backups\monitor-auto-<date>.db`, and keeps the newest seven.
-- **Back up now:** run `npm run backup`, which writes a copy to the `backups` folder. Copy it wherever you like.
-- **Restore:** stop the app, then replace `monitor.db` with a backup (and delete `monitor.db-wal` and `monitor.db-shm` if they exist).
-- **Crash safety:** if the app was stopped abruptly and its database journal can't be used safely, the next start sets the journal aside (`monitor.db-wal.set-aside-…`), after checking a copy of the database, and says so in the log.
+A consistent database backup is saved once a day in `backups\` (the newest seven are kept). In a source checkout, `npm run backup` makes one now; for an installed copy, stop the app and copy `monitor.db` (with any `monitor.db-wal` and `monitor.db-shm`). To restore, stop the app, replace `monitor.db` with a backup, and delete `monitor.db-wal` and `monitor.db-shm` if they exist.
 
 ## Troubleshooting
 
-- **The launcher says the port is in use.** Another copy is probably running, so try `Stop AI Bucket Monitor.cmd`. Or start on another port: `.\scripts\Start-AIBucketMonitor.ps1 -Port 4900`.
-- **The page says the server isn't responding.** Start it again with the launcher. Check `logs\server.log` and `logs\server.err.log` in the data folder.
-- **Claude says "Waiting for data".** Start a new Claude Code chat (desktop app or terminal) and send a message; the reading appears after its reply.
-- **The phone can't open the address.** Check that the phone's Tailscale app is connected and signed in to the same account. Check that phone access shows **On** in Settings. If Tailscale's app shows the laptop offline, open Tailscale on the laptop.
+- **Windows SmartScreen or Smart App Control warns about the installer.** It is not code-signed. Check the SHA-256 against `SHA256SUMS.txt` from the release (`Get-FileHash .\AIBucketMonitor-Setup-<version>.exe`) before you run it.
+- **The tray icon is missing.** Windows may have tucked it under the **^** arrow near the clock. Start the app again; only one copy runs at a time.
+- **Your password, settings or history seem to be different from yesterday.** Apps installed as packages (from the Microsoft Store, or as MSIX, such as the Claude desktop app) get a private copy of `%LOCALAPPDATA%` from Windows, and so does everything they start. If AI Bucket Monitor was installed, upgraded or started from a terminal inside such an app (including `/aiusage open` or `start` in the Claude desktop app's Code tab), that copy kept its own data folder, separate from the one the Start-menu copy uses. Start AI Bucket Monitor from the Start menu, the desktop icon or the tray, and run the installer from File Explorer. The other copy's files are in `%LOCALAPPDATA%\Packages\<package name>\LocalCache\Local\AIBucketMonitor`, and its `backups` folder can be restored like any backup.
+- **The launcher says the port is in use.** Another copy is probably running. Stop it (the tray menu's **Exit**, **Stop AI Bucket Monitor** in the Start menu, or `Stop AI Bucket Monitor.cmd` in a source checkout), or use another port: from a source checkout run `"AI Bucket Monitor.cmd" -Port 4900`; for the installed app set the `ABM_PORT` environment variable to a free port and start the app again.
+- **The page says the server isn't responding.** Start the app again. Check `logs\server.log` and `logs\server.err.log` in the data folder.
+- **Claude says "Waiting for data".** Start a new Claude Code chat and send a message; the reading appears after its reply. For readings at any time, sign in to Claude Code from the Claude card.
 - **OpenAI says "Refresh failed".** Run `codex login status`. Codex may need an update (`npm install -g @openai/codex`) or a new sign-in.
-- **Gemini shows "Links only".** Install the Antigravity CLI so `agy` is on your PATH, then press Refresh on the card.
-- **Fonts or layout look broken after an update.** Run `.\scripts\Start-AIBucketMonitor.ps1 -Rebuild`.
+- **Gemini shows "Links only".** Install the Antigravity CLI so `agy` is on your PATH, then press Refresh.
+- **The activity calendar is mostly empty.** History is built from the readings recorded on this PC from the day you started it. Hatched squares are days with no reading.
+- **No desktop notification appeared.** Turn on **Show desktop notifications**, press **Send a test notification**, and check Windows notification settings (for AI Bucket Monitor, or for Windows PowerShell when the tray app is not running) and Focus assist. Alerts need the app running.
+- **Phone access keeps saying Tailscale Serve is turned off.** Usually the PC and the browser you approved HTTPS in are signed in to different Tailscale accounts. See [If it keeps saying "Tailscale Serve is turned off for your tailnet"](#if-it-keeps-saying-tailscale-serve-is-turned-off-for-your-tailnet) for how to check and fix it.
+- **The phone can't open the address.** Check that **phone access** shows On, that the phone's Tailscale app is connected to the same account, and that the PC is awake with the app running. For Wi-Fi access, check that the phone is on the same network and that it does not isolate devices.
+- **Fonts or layout look broken after an update (source checkouts).** Run `"AI Bucket Monitor.cmd" -Rebuild`.
 
-## Security
+## Frequently asked questions
 
-See [SECURITY.md](SECURITY.md) for the full threat model and how to report a problem. In short:
+**Does checking my usage use my limits?** No. Claude: only control requests, never a prompt, and it pauses if a check ever shows model use. Codex: only account and rate-limit reads. Gemini: print-mode `/usage` and `/credits` are answered locally without a model turn, and checking pauses if that ever changes.
 
-- **Network:** binds to `127.0.0.1` only. A Host-header allow-list blocks DNS-rebinding attacks. Your tailnet name is accepted only while phone access is on. Home Wi-Fi access, when you turn it on, adds a separate HTTPS listener on the local network that accepts only this laptop's own addresses.
-- **Account:** a single `admin` account with an Argon2id password hash (64 MiB, 3 passes), and a one-time setup code on first run.
-- **Sessions:** cookies are `HttpOnly` and `SameSite=Strict`, plus `Secure` over Tailscale HTTPS. They last 24 hours idle and 7 days at most, or 30 days with "Keep me signed in". Sessions are stored hashed and signed out when the password changes.
-- **No-password mode:** never available while phone or Wi-Fi access is on. It signs in only with a single-use link the launcher gets in exchange for the per-start token in your own data folder, and only for direct loopback requests with no proxy headers. The token itself never reaches the browser or its history. Turning the mode off signs out every browser signed in that way, and it can never be on together with phone access.
-- **Launcher:** before it opens a setup code or a sign-in link, it checks that the server on the port is the one your account started, with a challenge only that server can answer.
-- **Request protection:** CSRF token, Origin and `Sec-Fetch-Site` checks, JSON-only writes, and sign-in throttling with escalating lockouts.
-- **Browser hardening:** strict Content-Security-Policy, `frame-ancestors 'none'`, `no-referrer`, `nosniff`.
-- **Privacy:** no telemetry and no third-party requests. Fonts are bundled.
-- **Provider commands:** read-only checks run without a shell and with fixed arguments, on a timer or when you press Refresh. Actions that change something, such as Connect, Disconnect, Sign in and phone access, run only when you press them on the laptop itself. [SECURITY.md](SECURITY.md) lists every program the app runs. Gemini checks pause themselves if the CLI ever reports a model turn, gives an unrecognized reply, or fails to answer 3 times in a row.
+**Is any of my data sent anywhere?** Not to AJACE Holdings LLC or to any service the project runs: there is no telemetry and no cloud service. Your usage comes from each provider's own tool, which contacts its provider with your own sign-in. The app asks those tools for your usage every few minutes, which is traffic they would not otherwise make. The only other request is the update check, and only if you press the button. If you turn on phone access, your phone reaches the dashboard over your own Tailscale network.
 
-**Trust in the app folder.** The Claude Code plugin and status-line script run from this folder inside your Claude Code sessions. Treat the folder like any program you install, and keep it somewhere only you can write to.
+**Why is the Gemini app not automatic?** Google shows the app's limits only inside the app, with no API or command-line interface. The app does not scrape pages or use private endpoints, so you type them in, and they go stale on their own once the window has passed.
 
-**Gemini setup button.** It runs Google's official installer, `irm https://antigravity.google/cli/install.ps1 | iex`, in a visible terminal. You can read that script first, or install the Antigravity CLI yourself.
+**Can I use it on macOS or Linux?** Not today. The tray host, installer, launcher scripts and the data-folder permission lock are Windows-specific.
 
-## Development
+**Does it track the API or pay-as-you-go usage?** No. It reads plan limits. If Claude Code or Codex is signed in with an API key, plan limits do not apply and the card is manual-only. The separately billed OpenAI and Gemini APIs are not included.
+
+**Can I see my usage when the PC is off?** No. The dashboard lives on your PC and readings are collected only while it is on and the app is running. A gap in history means nothing was recorded, never zero.
+
+**Can someone else on my network see my usage?** Only if you turn on Wi-Fi access, and they would still need your password. Phone access reaches only devices on your own tailnet, and they also need the password.
+
+**Is it safe to turn on "No password on this laptop"?** Only if you are the only person using your Windows account. It signs in a browser opened from the app icon with a single-use link. Other devices and other Windows accounts still need the password, and the option is unavailable while phone or Wi-Fi access is on.
+
+**How do I update or uninstall?** Update: **Settings → About → Check for updates**, then run the newer installer over the old one. From source: `git pull`, `npm ci`, then start again (the launcher rebuilds the dashboard when its sources change, but installs dependencies only when `node_modules` is missing). Uninstall: Windows **Settings → Apps**, after turning off phone access and disconnecting Claude (see [Installation](#windows-installer)). Your data is kept unless you choose to delete it.
+
+**Why not make this a hosted service?** Because that would mean holding everyone's usage data and credentials in one place. The point is that nothing leaves your PC.
+
+## Build from source
 
 ```bash
 npm install
-npm run dev              # API + Vite with hot reload → http://127.0.0.1:5173 (separate data in %LOCALAPPDATA%\AIBucketMonitor\dev)
+npm run dev              # API and Vite with hot reload at http://127.0.0.1:5173 (separate dev data folder)
 npm run dev:fixtures     # same, with labeled demo data
 npm run typecheck
 npm test                 # server unit and integration tests (Vitest)
@@ -231,15 +410,58 @@ npm run test:e2e         # browser tests and accessibility scans (Playwright, us
 npm run build
 ```
 
-Architecture:
+### Build the installer
 
-- `server/` is a Hono server on Node's built-in `node:sqlite` and `crypto.argon2`. It has no native modules and runs TypeScript directly through Node's type stripping.
-- `server/providers/` holds one adapter per provider. Each maps into the shared `Allowance` model in `shared/types.ts`, where unknown values stay `null`.
+```bash
+npm run package:stage    # the clean program folder, release\stage\
+npm run package          # stage, then the installer in release\
+```
+
+You need Node.js 24.7+ on the PATH (its `node.exe` is bundled), the .NET Framework C# compiler that ships with Windows, and [Inno Setup 6](https://jrsoftware.org/isinfo.php). The output is unsigned unless you set `ABM_SIGN_PFX` and `ABM_SIGN_PFX_PASSWORD` (or `ABM_SIGN_THUMBPRINT`) in the environment and `signtool.exe` (Windows SDK) is available; without signtool the build continues unsigned with only a warning. The certificate must chain to a publicly trusted authority, or the signature check fails. Set `ABM_RELEASE_DIR` to build outside a cloud-synced folder. Credentials are never written to the repository. See [desktop/README.md](desktop/README.md).
+
+### Architecture
+
+- `server/` is a [Hono](https://hono.dev) server on Node's built-in `node:sqlite` and `crypto.argon2`. It has no native modules and runs TypeScript directly through Node's type stripping.
+- `server/providers/` has one adapter per provider, each mapping into the shared `Allowance` model in `shared/types.ts`, where unknown values stay `null`.
 - `src/` is the React 19 dashboard, built with Vite, Tailwind CSS 4 and Radix primitives.
-- `bridge/` contains the Claude Code status-line bridge.
+- `desktop/` is the Windows tray host, `installer/` the Inno Setup script, `bridge/` the Claude Code status-line bridge, `claude-plugin/` the Claude Code plugin.
 
-## License
+More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), [docs/TESTING.md](docs/TESTING.md).
 
-MIT © 2026 AJace Holdings. See [LICENSE](LICENSE).
+## Help, bug reports and feature requests
 
-Claude, ChatGPT, Codex, Gemini and Antigravity are trademarks of their respective owners. This project uses only their official command-line tools and documented interfaces.
+- **In the app:** **Settings → Help & feedback** has links to everything below. They open GitHub in your browser; the app sends nothing.
+- **Something isn't working:** check [Troubleshooting](#troubleshooting) and the [known issues](https://github.com/TechALynch/ai-bucket-monitor/issues?q=is%3Aissue%20is%3Aopen%20label%3Abug), then open a [bug report](https://github.com/TechALynch/ai-bucket-monitor/issues/new?template=bug_report.yml). The form asks for your app version (Settings → About), Windows version, the provider involved and how you were using the dashboard.
+- **An idea:** open a [feature request](https://github.com/TechALynch/ai-bucket-monitor/issues/new?template=feature_request.yml). Ideas for another AI service use the provider request form.
+- **A security problem:** never in a public issue. Follow the [security policy](SECURITY.md) to report it privately.
+
+Issues are public. Before you post, remove passwords, setup codes, tokens, cookies, your Tailscale account or tailnet name, addresses and e-mail addresses from what you paste, and check screenshots for them too.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it covers setup, the test commands, how to add a provider, and the ground rules (never read credential files, never show an unknown value as zero, label manual values). Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Use the issue and pull request templates, and keep personal details, tokens and real usage data out of issues and screenshots.
+
+## Licensing
+
+The project is released under the [MIT License](LICENSE). Copyright © 2026 AJACE Holdings LLC.
+
+Third-party packages keep their own licenses. `THIRD-PARTY-NOTICES.txt` in the installer reproduces the licenses of the packages bundled into the dashboard; the server's packages keep their license files inside `node_modules\`, and the license of the bundled Node.js runtime is in `node-LICENSE.txt`. The full dependency license inventory, and what ships with the installer, is in [docs/LICENSING.md](docs/LICENSING.md).
+
+Claude, ChatGPT, Codex, Gemini and Antigravity are trademarks of their respective owners. This project uses only their official command-line tools. Some of the interfaces it reads from them are labeled experimental or are not formally documented by the provider (see [docs/PROVIDERS.md](docs/PROVIDERS.md)), so the app parses them strictly and shows nothing rather than guess.
+
+## Releases
+
+**No release has been published yet.** The first one is planned as **1.0.0-beta.1**, a pre-release: expect rough edges, and please report them (see [Help, bug reports and feature requests](#help-bug-reports-and-feature-requests)). The changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the draft notes are in [docs/releases/v1.0.0-beta.1.md](docs/releases/v1.0.0-beta.1.md).
+
+Releases are built by a GitHub Actions workflow from a version tag, and only ever as a **draft** that a person reads and publishes by hand. Each release is intended to contain:
+
+- `AIBucketMonitor-Setup-<version>.exe`, the Windows installer;
+- `SHA256SUMS.txt`, to check the download;
+- an SPDX software bill of materials for the dependency tree;
+- build-provenance attestations, once the repository is public. Verify them with `gh attestation verify <file> --repo TechALynch/ai-bucket-monitor`.
+
+The installer is **unsigned** unless a code-signing certificate is configured for the release. The maintainer states in the release notes which it is ([docs/RELEASING.md](docs/RELEASING.md)), and the build run's summary records it. Do not treat an unsigned installer as verified: compare its SHA-256 with `SHA256SUMS.txt`. The full procedure is in [docs/RELEASING.md](docs/RELEASING.md).
+
+## Security reporting
+
+Report a vulnerability privately with GitHub's **Report a vulnerability** button (**Security → Advisories**) on this repository. If that button is not there, open an issue that asks for a private contact and leave out the details. Include the steps to reproduce and the version or commit you tested. Please do not post exploit details publicly before there is a fix. The threat model and a list of everything the app runs are in [SECURITY.md](SECURITY.md).

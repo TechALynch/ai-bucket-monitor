@@ -1,0 +1,48 @@
+name: Security question or hardening idea (no vulnerability details)
+description: A general security question or suggestion. Real vulnerabilities go through private reporting.
+title: '[Security note]: '
+labels:
+  - security
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## Stop: is this a vulnerability?
+
+        If you found a way to bypass sign-in, read data you should not, run programs, or otherwise break the protections described in SECURITY.md, **do not describe it here**. This page is public.
+
+        Report it privately instead, as the [security policy](../security/policy) explains (on the repository page: **Security**, then **Report a vulnerability**).
+
+        This form is only for general questions and ideas that contain no exploit details, for example "why does the app run this program?" or "could this default be stricter?".
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which area is it about?
+      options:
+        - Sign-in, password or sessions
+        - Phone access (Tailscale) or home Wi-Fi access
+        - Programs the app runs
+        - Data folder and permissions
+        - Installer, updates or release files
+        - Dependencies
+        - Documentation (SECURITY.md)
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: note
+    attributes:
+      label: Your question or suggestion
+      description: Keep it general. No steps that reproduce an attack, no credentials, no personal data.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: This is not a vulnerability report. It contains no exploit details, credentials or personal data.
+          required: true

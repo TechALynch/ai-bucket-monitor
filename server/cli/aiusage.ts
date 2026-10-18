@@ -14,6 +14,7 @@ import type { Allowance, LocalSummary, ProviderSnapshot } from '../../shared/typ
 import { connectionLabel, formatAgo, formatAmount, formatDuration, formatPercent, formatWhen } from '../../src/lib/format.ts';
 import { APP_ROOT, dataPaths, defaultDataRoot } from '../config.ts';
 import { POWERSHELL } from '../lib/exec.ts';
+import { stripControl } from '../settings.ts';
 
 export const MODES = ['open', 'phone', 'status', 'start', 'stop', 'wifi', 'wifi-off'] as const;
 export type Mode = (typeof MODES)[number];
@@ -203,18 +204,20 @@ function tags(a: Allowance, fixtureMode: boolean): string {
 }
 
 export function formatProvider(p: ProviderSnapshot, now: Date, fixtureMode: boolean): string[] {
-  const lines = [`${p.displayName}${p.plan ? ` (${p.plan})` : ''}: ${connectionLabel(p)}`];
+  // Everything printed here may come from a provider tool or from a value someone typed, and it
+  // lands in a terminal or in Claude Code: control characters are never passed through.
+  const lines = [stripControl(`${p.displayName}${p.plan ? ` (${p.plan})` : ''}: ${connectionLabel(p)}`)];
   if (p.connection === 'disabled') return lines;
   if (p.allowances.length === 0) {
-    lines.push(`  ${p.connectionDetail}`);
+    lines.push(`  ${stripControl(p.connectionDetail)}`);
     return lines;
   }
   for (const a of p.allowances) {
     const model = a.model && a.model !== a.label && a.model !== 'All models' ? ` (${a.model})` : '';
     const asOf = a.observedAt ? ` · as of ${formatAgo(a.observedAt, now)}` : '';
-    lines.push(`  ${a.label}${model}: ${valueText(a)}${resetText(a, now)}${asOf}${tags(a, fixtureMode)}`);
+    lines.push(stripControl(`  ${a.label}${model}: ${valueText(a)}${resetText(a, now)}${asOf}${tags(a, fixtureMode)}`));
   }
-  if (p.error) lines.push(`  Latest refresh failed (${p.error}); showing the last known reading.`);
+  if (p.error) lines.push(stripControl(`  Latest refresh failed (${p.error}); showing the last known reading.`));
   return lines;
 }
 
@@ -238,7 +241,7 @@ export function formatWifi(s: LocalSummary): string[] {
     `Home Wi-Fi link: ${s.wifi.url}`,
     'On a phone connected to the same Wi-Fi as this laptop:',
     '  1. Open the link (or scan the code below).',
-    `  2. The phone warns that the certificate isn't trusted, because this laptop made it. Its SHA-256 fingerprint starts with ${(s.wifi.fingerprint ?? '').slice(0, 23)}. Then continue (Android: Advanced → Proceed; iPhone: Show Details → visit this website).`,
+    `  2. The phone warns that the certificate isn't trusted, because this laptop made it. Continue only if the certificate's SHA-256 fingerprint is exactly ${s.wifi.fingerprint ?? '(unknown)'} (Android: Advanced → Proceed; iPhone: Show Details → visit this website). If it is different, stop.`,
     '  3. Sign in with your dashboard password. Optional: Add to Home Screen for an app icon.',
     'If the phone still can\'t connect, the Wi-Fi may keep devices apart (common on guest or building networks), or Windows may be blocking Node.js on this network.',
     'Turn it off with /aiusage wifi-off, or in Settings → Access.',

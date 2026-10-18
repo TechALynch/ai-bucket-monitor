@@ -3,6 +3,13 @@ dist/
 data/
 test-results/
 playwright-report/
+blob-report/
+# Page snapshots from browser tools can hold live dashboard data.
+.playwright-cli/
+.playwright-mcp/
+# Editor settings.
+.vscode/
+.idea/
 *.log
 .DS_Store
 .env
@@ -11,6 +18,7 @@ playwright-report/
 *.db-shm
 *.db-wal
 .claude/settings.local.json
+.claude/worktrees/
 coverage/
 *.tsbuildinfo
 
@@ -20,5 +28,23 @@ runtime/
 *.token
 setup-code.txt
 *.pfx
+*.p12
+*.pem
+*.key
 *.pass
 *.cer
+*.jks
+*.keystore
+*.db-wal.set-aside-*
+# Copies the app makes of Claude Code settings, and Antigravity output.
+claude-settings-*.json
+last-agy-output.json
+dist-*/
+
+# Windows packaging output (scripts/stage-release.ps1, scripts/build-installer.ps1).
+release/
+desktop/bin/
+desktop/obj/
+
+# Owner-only notes and audit reports. Never committed (see docs/MAINTAINING.md).
+private/

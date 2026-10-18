@@ -1,11 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import path from 'node:path';
 import { clearResolveCache } from '../../server/lib/exec.ts';
-import { getAccess } from '../../server/access.ts';
+import { getAccess, invalidateTailscaleStatus, maskAccount } from '../../server/access.ts';
+import { log } from '../../server/lib/log.ts';
 import { healthProof } from '../../server/app.ts';
 import { loadConfig } from '../../server/config.ts';
+import { guardWifiFetch, lanAddresses, limitWifiServer } from '../../server/wifi.ts';
 import {
   FIXTURES_DIR,
   TEST_LOCAL_TOKEN,
@@ -29,6 +32,7 @@ beforeEach(async () => {
   process.env.ABM_TAILSCALE_PATH = path.join(FIXTURES_DIR, 'fake-tailscale.mjs');
   process.env.FAKE_TS_LOG = tsLog;
   clearResolveCache();
+  invalidateTailscaleStatus();
   s = await startTestServer();
 });
 afterEach(async () => {
@@ -36,6 +40,7 @@ afterEach(async () => {
   delete process.env.FAKE_TS_LOG;
   delete process.env.FAKE_TS_MODE;
   clearResolveCache();
+  invalidateTailscaleStatus();
   await s.close();
 });
 
@@ -91,9 +96,13 @@ describe('no password on this PC', () => {
     expect(ok.status).toBe(200);
     const localCookie = cookieFrom(ok);
     expect(newestSession()).toMatchObject({ kind: 'local', remote: 0 });
-    const session = (await rawRequest(s.url, 'GET', '/api/session', { headers: { cookie: localCookie } })).json();
-    expect(session).toMatchObject({ authenticated: true, passwordless: true });
-    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: { cookie: localCookie } })).status).toBe(200);
+    // The cookie on its own is not enough (it may have leaked to another server on this computer).
+    expect((await rawRequest(s.url, 'GET', '/api/session', { headers: { cookie: localCookie } })).json()).toMatchObject({ authenticated: false });
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: { cookie: localCookie } })).status).toBe(401);
+    const token = ok.json().csrfToken as string;
+    const session = (await rawRequest(s.url, 'GET', '/api/session', { headers: { cookie: localCookie, 'x-csrf-token': token } })).json();
+    expect(session).toMatchObject({ authenticated: true, passwordless: true, csrfToken: null });
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: { cookie: localCookie, 'x-csrf-token': token } })).status).toBe(200);
   });
 
   it('a relayed request (proxy or Tailscale headers) with a loopback Host is refused outright', async () => {
@@ -221,7 +230,9 @@ describe('phone access through Tailscale', () => {
       }
     }
     expect((await rawRequest(s.url, 'PUT', '/api/settings', { body: { providers: { openai: { enabled: false } } }, headers: h })).status).toBe(403);
-    expect((await rawRequest(s.url, 'PUT', '/api/settings', { body: { monitoringEnabled: true }, headers: h })).status).toBe(200);
+    // Other devices are view-only until the owner allows changes on this PC.
+    expect((await rawRequest(s.url, 'PUT', '/api/settings', { body: { monitoringEnabled: true }, headers: h })).status).toBe(403);
+    expect((await rawRequest(s.url, 'POST', '/api/refresh', { body: {}, headers: h })).status).toBe(200);
     expect(getAccess(s.db).phone.enabled).toBe(true);
     const calls = readFileSync(tsLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[]);
     expect(calls.filter((a) => a.includes('off'))).toEqual([]);
@@ -266,14 +277,38 @@ describe('phone access through Tailscale', () => {
     expect(on.json().access.phone).toMatchObject({ scheme: 'http', host: `${PHONE_HOST}:${s.port}` });
   });
 
+  it('records the forward when the owner approves while Tailscale is still waiting, and tries plain HTTP only for certificate errors', async () => {
+    process.env.FAKE_TS_MODE = 'approved-quickly';
+    const c = await setupAndLogin(s, PASSWORD);
+    const on = await c.post('/api/access/phone', { enabled: true, currentPassword: PASSWORD });
+    expect(on.status).toBe(200);
+    expect(getAccess(s.db).phone).toMatchObject({ enabled: true, scheme: 'https', host: PHONE_HOST });
+    expect((await c.post('/api/access/phone', { enabled: false })).status).toBe(200);
+
+    // Another error whose message happens to contain a link is not a certificate problem.
+    process.env.FAKE_TS_MODE = 'other-error';
+    writeFileSync(tsLog, '');
+    const failed = await c.post('/api/access/phone', { enabled: true, currentPassword: PASSWORD });
+    expect(failed.status).toBe(400);
+    const serveCalls = readFileSync(tsLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]).filter((a) => a[0] === 'serve' && a[1] === '--bg');
+    expect(serveCalls.map((a) => a[2])).toEqual(['--https=443']);
+  }, 40000);
+
   it("explains how to turn on Serve, with Tailscale's own link, when it is off for the tailnet", async () => {
     process.env.FAKE_TS_MODE = 'serve-disabled';
+    const warned = vi.spyOn(log, 'warn');
     const c = await setupAndLogin(s, PASSWORD);
     const on = await c.post('/api/access/phone', { enabled: true, currentPassword: PASSWORD });
     expect(on.status).toBe(400);
     expect(on.json().enableUrl).toBe('https://login.tailscale.com/f/serve?node=TESTNODE');
     expect(getAccess(s.db).phone.enabled).toBe(false);
     expect(existsSync(tsLog)).toBe(true);
+    // The log (which people paste into bug reports) names the account only in part, and not the link.
+    const lines = warned.mock.calls.map((a) => String(a[0])).join('\n');
+    warned.mockRestore();
+    expect(lines).toMatch(/one-time approval for the account o…@example\.com/);
+    expect(lines).not.toMatch(/owner@example|TESTNODE/);
+    expect([maskAccount(null), maskAccount('someone@example.org'), maskAccount('someone@github'), maskAccount('x')]).toEqual(['unknown', 's…@example.org', 's…@github', 'x…']);
   }, 40000);
 
   it('keeps a cleanup pending when Tailscale cannot confirm removing its forward', async () => {
@@ -281,12 +316,14 @@ describe('phone access through Tailscale', () => {
     await enablePhone(c);
     process.env.ABM_TAILSCALE_PATH = path.join(FIXTURES_DIR, 'missing-tailscale.mjs');
     clearResolveCache();
+    invalidateTailscaleStatus();
     const off = await c.post('/api/access/phone', { enabled: false });
     expect(off.json().warning).toMatch(/could not be removed/);
     expect(getAccess(s.db).phone).toMatchObject({ enabled: false, cleanupPending: 'https' });
     expect((await c.post('/api/access/passwordless', { enabled: true, currentPassword: PASSWORD })).status).toBe(409);
     process.env.ABM_TAILSCALE_PATH = path.join(FIXTURES_DIR, 'fake-tailscale.mjs');
     clearResolveCache();
+    invalidateTailscaleStatus();
     await c.post('/api/access/phone', { enabled: false });
     expect(getAccess(s.db).phone.cleanupPending).toBeNull();
   });
@@ -294,9 +331,23 @@ describe('phone access through Tailscale', () => {
   it('reports Tailscale status', async () => {
     const c = await setupAndLogin(s, PASSWORD);
     const a = (await c.get('/api/access')).json();
-    expect(a.tailscale).toMatchObject({ installed: true, running: true, dnsName: PHONE_HOST, peerOses: ['iOS'] });
+    expect(a.tailscale).toMatchObject({ installed: true, running: true, dnsName: PHONE_HOST, peerOses: ['iOS'], httpsEnabled: true, account: 'owner@example.com' });
     expect(a.onThisPc).toBe(true);
   });
+
+  it('says whether HTTPS certificates are on for the tailnet, so the dashboard can wait for the approval', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    process.env.FAKE_TS_MODE = 'serve-disabled';
+    clearResolveCache();
+    invalidateTailscaleStatus();
+    expect((await c.get('/api/access')).json().tailscale).toMatchObject({ running: true, httpsEnabled: false });
+    // The owner approves it in Tailscale: the very next status shows it, and phone access can proceed.
+    process.env.FAKE_TS_MODE = 'ok';
+    clearResolveCache();
+    invalidateTailscaleStatus();
+    expect((await c.get('/api/access')).json().tailscale.httpsEnabled).toBe(true);
+    expect((await c.post('/api/access/phone', { enabled: true, currentPassword: PASSWORD })).status).toBe(200);
+  }, 40000);
 });
 
 describe('home Wi-Fi access (demo mode simulates the listener)', () => {
@@ -329,6 +380,44 @@ describe('home Wi-Fi access (demo mode simulates the listener)', () => {
     expect((await c.post('/api/access/wifi', { enabled: false })).status).toBe(200);
     expect((await rawRequest(s.url, 'GET', '/api/health', { headers: wifiHeaders })).status).toBe(403);
     expect(s.db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE remote = 1').get()).toEqual({ n: 0 });
+  });
+
+  it('the Wi-Fi listener serves only requests addressed to it, so a device there cannot pose as this PC or the phone', async () => {
+    const seen: string[] = [];
+    const inner = async (req: Request) => {
+      seen.push(req.headers.get('host') ?? '');
+      return new Response('ok');
+    };
+    const guarded = guardWifiFetch('192.168.1.20', 4843, () => inner);
+    const ask = (host: string) => guarded(new Request('https://192.168.1.20:4843/api/login', { method: 'POST', headers: { host } }), {});
+    // This PC's own address and the phone's tailnet name, sent to the Wi-Fi port: refused before the app sees them.
+    for (const host of ['127.0.0.1:4829', 'localhost:4829', '[::1]:4829', 'my-pc.example-tailnet.ts.net', '192.168.1.21:4843', '192.168.1.20:4829', '']) {
+      expect((await ask(host)).status).toBe(403);
+    }
+    expect(seen).toEqual([]);
+    expect((await ask('192.168.1.20:4843')).status).toBe(200);
+    expect(seen).toEqual(['192.168.1.20:4843']);
+
+    const server = createHttpServer();
+    limitWifiServer(server);
+    expect(server).toMatchObject({ headersTimeout: 10_000, requestTimeout: 30_000, keepAliveTimeout: 5_000, maxConnections: 64, timeout: 120_000 });
+  });
+
+  it('opens only on physical adapters, never on VPN or virtual ones whatever their names', () => {
+    const nic = (address: string) => [{ address, family: 'IPv4' as const, internal: false, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null }];
+    const interfaces = {
+      'Wi-Fi': nic('192.168.1.20'),
+      'Ethernet 3': nic('10.20.30.40'), // a corporate VPN client's adapter
+      NordLynx: nic('10.5.0.2'),
+      'wg-office': nic('10.8.0.2'),
+      Tailscale: nic('100.101.102.103'),
+      'vEthernet (WSL)': nic('172.20.0.1'),
+      Ethernet: nic('192.168.1.30'),
+    };
+    expect(lanAddresses(new Set(['wi-fi', 'ethernet']), interfaces)).toEqual(['192.168.1.20', '192.168.1.30']);
+    // If Windows can't list its physical adapters, the name check still drops the ones it recognises.
+    expect(lanAddresses(null, interfaces)).not.toContain('172.20.0.1');
+    expect(lanAddresses(null, interfaces)).not.toContain('100.101.102.103');
   });
 
   it('turns no-password mode off when it is turned on', async () => {

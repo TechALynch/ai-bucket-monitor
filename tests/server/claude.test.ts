@@ -5,6 +5,7 @@ import path from 'node:path';
 import { loadConfig, type AppConfig } from '../../server/config.ts';
 import { openDb } from '../../server/db.ts';
 import { clearResolveCache } from '../../server/lib/exec.ts';
+import { invalidateTailscaleStatus } from '../../server/access.ts';
 import { CLAUDE_USAGE_LATCH_KEY, claudeAdapter, clearClaudeAuthCache, clearClaudeUsageCache } from '../../server/providers/claude.ts';
 import { kvGet, kvSet } from '../../server/db.ts';
 import { BRIDGE_SCRIPT, getBridgeState, installBridge, uninstallBridge } from '../../server/providers/claudeBridge.ts';
@@ -19,6 +20,7 @@ beforeEach(() => {
   settingsFile = path.join(claudeDir, 'settings.json');
   process.env.ABM_CLAUDE_PATH = path.join(FIXTURES_DIR, 'fake-claude.mjs');
   clearResolveCache();
+  invalidateTailscaleStatus();
   clearClaudeAuthCache();
   clearClaudeUsageCache();
 });
@@ -28,6 +30,7 @@ afterEach(() => {
   delete process.env.FAKE_CLAUDE_USAGE;
   delete process.env.FAKE_CLAUDE_LOG;
   clearResolveCache();
+  invalidateTailscaleStatus();
   clearClaudeAuthCache();
   clearClaudeUsageCache();
 });
@@ -68,6 +71,8 @@ describe('status-line bridge installation', () => {
     const r = installBridge(config);
     expect(r.chained).toBe(true);
     expect(r.backup && existsSync(r.backup)).toBeTruthy();
+    // The backup never holds values that can be credentials.
+    expect(JSON.parse(readFileSync(r.backup!, 'utf8')).env).toEqual({ A: '[removed by AI Bucket Monitor]' });
     const s = JSON.parse(readFileSync(settingsFile, 'utf8'));
     expect(s.model).toBe('opus');
     expect(s.env).toEqual({ A: '1' });
@@ -239,6 +244,7 @@ describe('Claude adapter', () => {
     const saved = process.env.PATH;
     process.env.PATH = '';
     clearResolveCache();
+    invalidateTailscaleStatus();
     try {
       expect((await claudeAdapter.refresh(ctx())).connection).toBe('not_installed');
     } finally {

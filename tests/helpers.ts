@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,8 +15,35 @@ import type { ProviderAdapter } from '../server/providers/types.ts';
 export const TEST_LOCAL_TOKEN = 'TEST-LOCAL-TOKEN-abcdefghijklmnop';
 export const FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
+// Every folder a test makes is removed after its test file (tests/setup.ts), so runs don't pile up in TEMP.
+const made: string[] = [];
+
+export function removeTempDirs(): void {
+  for (const dir of made.splice(0)) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* still in use: Windows removes nothing that is open */
+    }
+  }
+}
+
 export function tempDir(prefix = 'abm-test-'): string {
-  return mkdtempSync(path.join(tmpdir(), prefix));
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+}
+
+/**
+ * A minimal built dashboard in a temporary folder, for tests of the static file server that must not
+ * depend on whether `npm run build` has run (CI runs the unit tests before the build).
+ */
+export function builtDist(): string {
+  const dist = path.join(tempDir('abm-dist-'), 'dist');
+  mkdirSync(path.join(dist, 'assets'), { recursive: true });
+  writeFileSync(path.join(dist, 'index.html'), '<!doctype html><title>built</title>');
+  writeFileSync(path.join(dist, 'assets', 'app.js'), 'console.log(1)');
+  return dist;
 }
 
 export interface TestServer {
@@ -31,11 +58,17 @@ export interface TestServer {
   close: () => Promise<void>;
 }
 
-export async function startTestServer(opts: { adapters?: ProviderAdapter[]; scenario?: string; dataDirPrivate?: boolean } = {}): Promise<TestServer> {
+/**
+ * `demo: false` makes the app behave as a real installation (no demo banner, desktop notifications
+ * enabled) while still reading the fixture adapters. Tests using it must not let the app start a
+ * real program.
+ */
+export async function startTestServer(opts: { adapters?: ProviderAdapter[]; scenario?: string; dataDirPrivate?: boolean; demo?: boolean; exportTimeoutMs?: number; distDir?: string } = {}): Promise<TestServer> {
   const dataDir = tempDir();
   // Port is unknown until listen; allow any localhost port via a permissive check below.
   const db = openDb(':memory:');
-  const placeholder = loadConfig({ dataDir, port: 1, fixtureScenario: opts.scenario ?? 'mixed', disableProviderProcesses: true });
+  const demo = opts.demo ?? true;
+  const placeholder = loadConfig({ dataDir, port: 1, fixtureScenario: demo ? (opts.scenario ?? 'mixed') : null, disableProviderProcesses: demo, ...(opts.distDir ? { distDir: opts.distDir } : {}) });
   const monitor = new Monitor(db, placeholder, opts.adapters ?? fixtureAdapters(opts.scenario ?? 'mixed'));
   let setupCode: string | null = 'TEST-SETUP-CODE-123456';
   const state = { shutdownCalls: 0 };
@@ -55,6 +88,7 @@ export async function startTestServer(opts: { adapters?: ProviderAdapter[]; scen
         shutdownToken: 'TEST-SHUTDOWN-TOKEN',
         localToken: TEST_LOCAL_TOKEN,
         dataDirPrivate: opts.dataDirPrivate ?? true,
+        exportTimeoutMs: opts.exportTimeoutMs,
         onShutdown: () => {
           state.shutdownCalls += 1;
         },
@@ -136,7 +170,8 @@ export function clientFrom(s: TestServer, cookie: string, csrf: string) {
   return {
     cookie,
     csrf,
-    get: (p: string) => rawRequest(s.url, 'GET', p, { headers: { cookie } }),
+    // Reads carry the token too: the server treats it as a second credential next to the cookie.
+    get: (p: string) => rawRequest(s.url, 'GET', p, { headers: h() }),
     post: (p: string, body: unknown = {}) => rawRequest(s.url, 'POST', p, { body, headers: h() }),
     put: (p: string, body: unknown = {}) => rawRequest(s.url, 'PUT', p, { body, headers: h() }),
     del: (p: string) => rawRequest(s.url, 'DELETE', p, { body: {}, headers: h() }),

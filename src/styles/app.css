@@ -2,9 +2,19 @@
 @import '@fontsource-variable/archivo/wdth.css';
 
 /*
-  AI Bucket Monitor — design tokens
+  AI Bucket Monitor: design tokens
+
   Dark "basin" palette by default; light theme via [data-theme='light'] or system preference.
-  Status colors (validated for colour-vision deficiency) always ship with an icon + label.
+  Status colours are only ever a second signal: every state also ships a text label and a shape
+  or pattern (icon, hatching, dashes), so nothing relies on colour alone.
+
+  Spacing scale: Tailwind steps 1, 2, 3, 4, 5, 6 and 8 only (the root font size is 15px, so a step
+  is 3.75px: gap-2 = 7.5px, gap-3 = 11px, p-5 = 19px, gap-6 = 22px). Cards pad with p-5, sections
+  sit gap-6 apart, related items gap-2 to gap-3 apart.
+  Touch targets are written in px (40px), never rem, so they stay 40px whatever the root size is.
+
+  Type roles (see the .t-* classes below): wordmark, headline, title, section, label, body, meta,
+  eyebrow, figure. Body copy never goes below 12.5px.
 */
 
 :root {
@@ -19,7 +29,7 @@
   --line-strong: rgb(148 170 200 / 0.2);
   --text: #e8edf4;
   --text-2: #a5b1c2;
-  --text-3: #8a97ac;
+  --text-3: #93a0b5;
   --focus: #8cc8f0;
 
   --ok: #3fa7e0;
@@ -52,7 +62,7 @@
   --line-strong: rgb(30 45 70 / 0.18);
   --text: #121a25;
   --text-2: #4a5668;
-  --text-3: #626e80;
+  --text-3: #5a6577;
   --focus: #1a7fc0;
 
   --ok: #1a7fc0;
@@ -79,7 +89,7 @@
     --line-strong: rgb(30 45 70 / 0.18);
     --text: #121a25;
     --text-2: #4a5668;
-    --text-3: #626e80;
+    --text-3: #5a6577;
     --focus: #1a7fc0;
     --ok: #1a7fc0;
     --ok-2: #3d9bd6;
@@ -123,6 +133,8 @@
     font-size: 15px;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    /* Never let a long word or a wide child push the page sideways on a phone. */
+    overflow-x: clip;
   }
   body {
     margin: 0;
@@ -132,6 +144,7 @@
     color: var(--text);
     font-feature-settings: 'tnum' 1, 'ss01' 1;
     line-height: 1.5;
+    overflow-x: clip;
   }
   :focus-visible {
     outline: 2px solid var(--focus);
@@ -150,7 +163,7 @@
 }
 
 @layer components {
-  /* Type roles. The width axis is the identity: expanded for the brand, condensed for numbers. */
+  /* ---------- Type roles. The width axis is the identity: expanded for the brand, condensed for numbers. ---------- */
   .t-wordmark {
     font-stretch: 116%;
     font-weight: 680;
@@ -172,6 +185,43 @@
   .t-num {
     font-variant-numeric: tabular-nums;
   }
+  .t-title {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+    color: var(--text);
+  }
+  .t-section {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    line-height: 1.35;
+    color: var(--text);
+  }
+  .t-label {
+    font-size: 14.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--text);
+  }
+  .t-body {
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--text-2);
+  }
+  .t-meta {
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--text-3);
+  }
+  .t-eyebrow {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
 
   .card {
     background: var(--surface);
@@ -179,8 +229,193 @@
     border-radius: var(--radius-card);
     box-shadow: var(--shadow);
   }
+  /* Grows a small control's tap area to about 40px without changing the layout around it. */
+  .hit {
+    position: relative;
+  }
+  .hit::after {
+    content: '';
+    position: absolute;
+    inset: -9px -6px;
+  }
+  /* An inset panel inside a card. */
+  .inset {
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
 
-  /* Meter: the fill is the bucket's water level; the tick marks how much of the window has passed. */
+  /* ---------- Application bar ----------
+     Phones and tablets: brand and actions on the first row, the view switcher full width below.
+     Wide screens: everything on one row. */
+  .appbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'brand refresh tools'
+      'nav nav nav';
+    align-items: center;
+    gap: 12px 4px;
+  }
+  .appbar-brand {
+    grid-area: brand;
+    margin-right: 8px;
+  }
+  .appbar-nav {
+    grid-area: nav;
+  }
+  .appbar-refresh {
+    grid-area: refresh;
+  }
+  .appbar-tools {
+    grid-area: tools;
+  }
+  @media (min-width: 640px) {
+    .appbar {
+      column-gap: 8px;
+    }
+    .appbar-nav {
+      justify-self: start;
+    }
+  }
+  @media (min-width: 1024px) {
+    .appbar {
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+      grid-template-areas: 'brand nav refresh tools';
+      column-gap: 12px;
+    }
+    .appbar-nav {
+      margin-left: 20px;
+    }
+  }
+
+  /* ---------- Segmented view switcher ---------- */
+  .seg {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface-2);
+  }
+  @media (min-width: 640px) {
+    .seg {
+      display: inline-flex;
+    }
+  }
+  .seg-item {
+    position: relative;
+    display: inline-flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 40px;
+    min-width: 0;
+    padding: 0 10px;
+    border-radius: 9px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-2);
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      background-color 160ms ease,
+      color 160ms ease;
+  }
+  @media (min-width: 640px) {
+    .seg-item {
+      flex: 0 0 auto;
+      min-height: 36px;
+      padding: 0 16px;
+    }
+  }
+  @media (pointer: coarse) {
+    .seg-item {
+      min-height: 40px;
+    }
+  }
+  .seg-item:hover {
+    color: var(--text);
+    background: color-mix(in oklab, var(--surface-3) 70%, transparent);
+  }
+  .seg-item[aria-current='page'] {
+    color: var(--text);
+    font-weight: 600;
+    background: var(--surface-3);
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / 0.12),
+      0 0 0 1px var(--line-strong);
+  }
+  /* A shape, not just a colour, marks the active view. */
+  .seg-item[aria-current='page']::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 3px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--ok);
+  }
+
+  /* ---------- Chips: the vocabulary for what kind of value this is ---------- */
+  .chip {
+    --chip: var(--idle);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 22px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in oklab, var(--chip) 38%, var(--line));
+    background: color-mix(in oklab, var(--chip) 11%, transparent);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .chip > svg {
+    color: var(--chip);
+    flex: none;
+  }
+  .chip[data-kind='live'] {
+    --chip: var(--ok);
+  }
+  .chip[data-kind='manual'] {
+    --chip: var(--manual);
+  }
+  .chip[data-kind='estimate'] {
+    --chip: var(--ok);
+    border-style: dashed;
+    background: transparent;
+  }
+  .chip[data-kind='stale'],
+  .chip[data-kind='unavailable'] {
+    --chip: var(--idle);
+  }
+  .chip[data-kind='demo'],
+  .chip[data-kind='warn'] {
+    --chip: var(--warn);
+  }
+  .chip[data-kind='crit'] {
+    --chip: var(--crit);
+  }
+  /* A chip that opens an explanation. */
+  button.chip {
+    cursor: pointer;
+  }
+  button.chip:hover {
+    border-color: var(--line-strong);
+    color: var(--text);
+  }
+  .chip-wrap {
+    white-space: normal;
+    text-align: left;
+  }
+
+  /* ---------- Meter: the fill is the bucket's water level; the tick marks how much of the window has passed. ---------- */
   .meter-track {
     position: relative;
     height: 10px;
@@ -225,6 +460,15 @@
     background: repeating-linear-gradient(135deg, var(--track) 0 6px, transparent 6px 10px);
     outline: 1px dashed var(--line-strong);
     outline-offset: -1px;
+  }
+  /* The pace estimate: a dotted continuation of the fill, never a solid one. */
+  .meter-proj {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background-image: radial-gradient(circle at center, color-mix(in oklab, var(--text) 62%, transparent) 1.3px, transparent 1.7px);
+    background-size: 7px 100%;
+    background-repeat: repeat-x;
   }
   .meter-tick {
     position: absolute;
@@ -295,6 +539,7 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -304,5 +549,11 @@
   }
   .meter-tick {
     background: CanvasText;
+  }
+  .meter-proj {
+    background: GrayText !important;
+  }
+  .seg-item[aria-current='page'] {
+    outline: 2px solid Highlight;
   }
 }

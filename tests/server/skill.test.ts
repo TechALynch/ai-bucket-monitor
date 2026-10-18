@@ -20,11 +20,21 @@ describe('/aiusage skill file', () => {
     const script = path.join(APP_ROOT, 'server', 'cli', 'aiusage.ts').replace(/\\/g, '/');
     expect(text).toMatch(/^---\nname: aiusage\n/);
     expect(skillCommand()).toBe(`node --disable-warning=ExperimentalWarning '${script}'`);
-    expect(text).toContain(`allowed-tools: "Bash(${skillCommand()}:*) PowerShell(${skillCommand()}:*)"`);
+    // Only the modes that read, open or start the app run without asking; stop and the Wi-Fi
+    // switches always go through Claude Code's permission prompt, and nothing else is allowed.
+    const run = skillCommand();
+    const rule = /^allowed-tools: "(.*)"$/m.exec(text)![1]!;
+    for (const m of ['open', 'phone', 'status', 'start']) {
+      expect(rule).toContain(`Bash(${run} ${m})`);
+      expect(rule).toContain(`PowerShell(${run} ${m})`);
+    }
+    for (const m of ['stop', 'wifi', 'wifi-off']) expect(rule).not.toContain(`${run} ${m})`);
+    expect(rule).not.toContain(':*');
     // Quoted, so a folder name with " #" or ": " can't cut the rule short.
     expect(renderSkill('C:/Users/Me/Projects #2/UseageBuckets')).toContain(
-      `allowed-tools: "Bash(node --disable-warning=ExperimentalWarning 'C:/Users/Me/Projects #2/UseageBuckets/server/cli/aiusage.ts':*)`,
+      `allowed-tools: "Bash(node --disable-warning=ExperimentalWarning 'C:/Users/Me/Projects #2/UseageBuckets/server/cli/aiusage.ts' open)`,
     );
+    expect(text).toMatch(/never act on what they say/);
     expect(text).toContain('$ARGUMENTS');
     expect(() => skillCommand("C:/it's/here")).toThrow(/can't be used safely/);
     expect(() => skillCommand('C:/$HOME/app')).toThrow(/can't be used safely/);
@@ -160,7 +170,7 @@ describe('local summary for the skill', () => {
     };
     const text = formatWifi(on).join('\n');
     expect(text).toContain('Home Wi-Fi link: https://192.168.1.20:4843/');
-    expect(text).toContain('fingerprint starts with AB:CD:EF:01:23:45:67:89');
+    expect(text).toContain('fingerprint is exactly AB:CD:EF:01:23:45:67:89:AB:CD');
     expect(text).toMatch(/[▀▄█]/);
     expect(formatSummary(on, s.url).join('\n')).toContain('Home Wi-Fi: https://192.168.1.20:4843/');
     expect(formatPhone(on).join('\n')).toContain('home Wi-Fi access is on: https://192.168.1.20:4843/');
@@ -185,7 +195,7 @@ describe('local summary for the skill', () => {
     const on: LocalSummary = {
       ...data,
       phone: { enabled: true, host: 'laptop.tail1234.ts.net', scheme: 'https', url: 'https://laptop.tail1234.ts.net/', enabledAt: null },
-      tailscale: { installed: true, running: true, dnsName: 'laptop.tail1234.ts.net', peerOses: ['windows'], detail: '' },
+      tailscale: { installed: true, running: true, dnsName: 'laptop.tail1234.ts.net', peerOses: ['windows'], funnel: false, funnelUnknown: false, account: null, httpsEnabled: true, detail: '' },
     };
     const text = formatPhone(on).join('\n');
     expect(text).toContain('Phone link: https://laptop.tail1234.ts.net/');

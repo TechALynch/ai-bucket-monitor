@@ -1,0 +1,65 @@
+name: Provider or integration request
+description: Ask for support for another AI service, tool or data source.
+title: '[Provider]: '
+labels:
+  - provider-request
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        AI Bucket Monitor only reads usage through a provider's **own official tool or a documented, supported interface**, signed in the way the provider intends. It does not call private endpoints, read credential files or browser cookies, or log in on your behalf. A request has to be possible within those rules.
+
+        This page is public. Do not paste tokens, session cookies or account details.
+
+  - type: input
+    id: provider
+    attributes:
+      label: Provider or service name
+      placeholder: Example Provider
+    validations:
+      required: true
+
+  - type: input
+    id: tool
+    attributes:
+      label: Official tool or documented interface
+      description: The command-line tool, app or API the provider documents for reading usage or limits.
+      placeholder: Name of the tool, and a link to its documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: data
+    attributes:
+      label: What usage or limit information does it expose?
+      description: For example a percentage used, a reset time, a plan name. Say how often the provider allows it to be read.
+    validations:
+      required: true
+
+  - type: textarea
+    id: signin
+    attributes:
+      label: How does sign-in work?
+      description: Does the tool keep its own sign-in? Does reading usage cost anything or start a model turn?
+    validations:
+      required: true
+
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample output (redacted)
+      description: What the tool prints for a usage or limits check. Remove names, e-mail addresses, account ids and tokens.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: The provider documents this tool or interface for this use, and I linked it above.
+          required: true
+        - label: Reading usage this way does not need scraping, private endpoints, credential files or browser cookies.
+          required: true
+        - label: I removed tokens, e-mail addresses and account details from everything I pasted.
+          required: true

@@ -58,6 +58,8 @@ export interface SessionRecord {
   csrfToken: string;
   createdAt: number;
   expiresAt: number;
+  /** Created through another device (Tailscale or home Wi-Fi). Such a session is never valid on this PC, and the reverse. */
+  remote: boolean;
   kind: 'password' | 'local';
 }
 
@@ -83,6 +85,12 @@ export function createSession(
   db.prepare(
     'INSERT INTO sessions (id_hash, csrf_token, created_at, last_seen_at, expires_at, idle_ms, kind, remote) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(sha256(token), csrfToken, now, now, expiresAt, idleMs, opts.kind ?? 'password', opts.remote ? 1 : 0);
+  if (opts.remote) {
+    // Other devices: keep the newest 20, so a device that signs in over and over can't pile them up.
+    db.prepare(
+      'DELETE FROM sessions WHERE remote = 1 AND id_hash NOT IN (SELECT id_hash FROM sessions WHERE remote = 1 ORDER BY created_at DESC, rowid DESC LIMIT 20)',
+    ).run();
+  }
   if (opts.kind === 'local') {
     // Keep at most a handful of no-password sessions (one per browser is the normal case).
     db.prepare(
@@ -92,20 +100,25 @@ export function createSession(
   return { token, csrfToken, expiresAt };
 }
 
-export function getSession(db: Db, token: string | undefined, now = Date.now()): SessionRecord | null {
+/**
+ * Looks a session up by its cookie token. `touch: false` leaves its idle timer alone: the caller
+ * touches it with touchSession() once the session's second credential (the CSRF token) has matched,
+ * so a cookie on its own can't keep a session alive.
+ */
+export function getSession(db: Db, token: string | undefined, now = Date.now(), opts: { touch?: boolean } = {}): SessionRecord | null {
   if (!token || token.length > 128) return null;
   const idHash = sha256(token);
   const row = db
-    .prepare('SELECT csrf_token, created_at, last_seen_at, expires_at, idle_ms, kind FROM sessions WHERE id_hash = ?')
+    .prepare('SELECT csrf_token, created_at, last_seen_at, expires_at, idle_ms, kind, remote FROM sessions WHERE id_hash = ?')
     .get(idHash) as
-    | { csrf_token: string; created_at: number; last_seen_at: number; expires_at: number; idle_ms: number; kind: string }
+    | { csrf_token: string; created_at: number; last_seen_at: number; expires_at: number; idle_ms: number; kind: string; remote: number }
     | undefined;
   if (!row) return null;
   if (now > row.expires_at || now - row.last_seen_at > row.idle_ms) {
     db.prepare('DELETE FROM sessions WHERE id_hash = ?').run(idHash);
     return null;
   }
-  if (now - row.last_seen_at > TOUCH_INTERVAL_MS) {
+  if (opts.touch !== false && now - row.last_seen_at > TOUCH_INTERVAL_MS) {
     db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id_hash = ?').run(now, idHash);
   }
   return {
@@ -113,7 +126,13 @@ export function getSession(db: Db, token: string | undefined, now = Date.now()):
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     kind: row.kind === 'local' ? 'local' : 'password',
+    remote: row.remote === 1,
   };
+}
+
+/** Records that a session was just used (at most once a minute). */
+export function touchSession(db: Db, token: string, now = Date.now()): void {
+  db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id_hash = ? AND last_seen_at < ?').run(now, sha256(token), now - TOUCH_INTERVAL_MS);
 }
 
 /** Signs out every session that was created through a relayed (phone) request. */
@@ -129,6 +148,41 @@ export function deleteLocalSessions(db: Db): void {
 export function deleteSession(db: Db, token: string | undefined): void {
   if (!token) return;
   db.prepare('DELETE FROM sessions WHERE id_hash = ?').run(sha256(token));
+}
+
+export interface SessionListing {
+  id: string;
+  kind: SessionKind;
+  remote: boolean;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  current: boolean;
+}
+
+/** Sessions that are still valid. The id is a short prefix of the stored hash: usable to revoke, useless as a credential. */
+export function listSessions(db: Db, currentToken: string | undefined, now = Date.now()): SessionListing[] {
+  const current = currentToken ? sha256(currentToken) : null;
+  const rows = db
+    .prepare('SELECT id_hash, kind, remote, created_at, last_seen_at, expires_at, idle_ms FROM sessions ORDER BY last_seen_at DESC')
+    .all() as { id_hash: string; kind: string; remote: number; created_at: number; last_seen_at: number; expires_at: number; idle_ms: number }[];
+  return rows
+    .filter((r) => now <= r.expires_at && now - r.last_seen_at <= r.idle_ms)
+    .map((r) => ({
+      id: r.id_hash.slice(0, 16),
+      kind: r.kind === 'local' ? ('local' as const) : ('password' as const),
+      remote: r.remote === 1,
+      createdAt: r.created_at,
+      lastSeenAt: r.last_seen_at,
+      expiresAt: r.expires_at,
+      current: r.id_hash === current,
+    }));
+}
+
+/** Revokes one session by its listing id. Returns whether one was removed. */
+export function revokeSessionById(db: Db, id: string): boolean {
+  if (!/^[0-9a-f]{16}$/.test(id)) return false;
+  return Number(db.prepare('DELETE FROM sessions WHERE substr(id_hash, 1, 16) = ?').run(id).changes) > 0;
 }
 
 export function deleteOtherSessions(db: Db, keepToken: string): void {
@@ -150,7 +204,7 @@ interface ThrottleRow {
  * Lockouts are counted per source: `local` (requests made on this PC) and `relayed` (requests
  * that came through Tailscale), so another device on the tailnet can't lock the owner out at the laptop.
  */
-export type ThrottleBucket = 'local' | 'relayed';
+export type ThrottleBucket = 'local' | 'relayed' | 'wifi';
 
 function getThrottle(db: Db, bucket: ThrottleBucket): ThrottleRow {
   const row = db

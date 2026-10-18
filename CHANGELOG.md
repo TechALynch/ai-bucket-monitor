@@ -1,0 +1,118 @@
+# Changelog
+
+All notable changes to AI Bucket Monitor are recorded here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+**State of the history.** Nothing has been tagged or published yet. The first release is planned as **1.0.0-beta.1**, a pre-release for testing; 1.0.0 follows once the betas have had real use. `package.json` said `1.0.0` from the first commit until the beta was prepared, so the `Baseline` section at the bottom records what those first three commits contained, reconstructed from the git history (2026-10-10 to 2026-10-15). The `[1.0.0-beta.1]` section is everything added on top of that baseline.
+
+## [Unreleased]
+
+Nothing yet.
+
+## [1.0.0-beta.1] - not yet published
+
+The first pre-release. It is everything below plus the baseline. Release notes: [docs/releases/v1.0.0-beta.1.md](docs/releases/v1.0.0-beta.1.md).
+
+### Added
+
+- **Help & feedback in Settings.** Links to the bug report and feature request forms, the list of known issues, the documentation and the security policy. They open GitHub in the browser; the app sends nothing itself. GitHub issue forms for bug reports, feature requests and provider requests, and a security-policy link that keeps vulnerabilities out of public issues.
+- **Phone access shows which Tailscale account the PC uses** (on the PC only), and the README has a step-by-step Tailscale guide, including how to spot and fix an account or tailnet mix-up.
+- **Long-term history.** A daily roll-up (one row per day and limit, in the PC's own time zone) kept for 400 days, built from every recorded reading, with a one-time backfill of existing history. Raw readings are kept for 90 days.
+- **Usage heat map.** An activity calendar built from the daily history. Days with no reading are marked "No readings that day" (or "Before recording started"), never shown as zero use.
+- **Usage pace estimates.** For provider-reported windows with a known reset time, an estimate of when the window may fill at the recent rate, with a confidence level. It says nothing when there are too few readings.
+- **Server-side alerts.** Alerts at levels you choose (default 80% and 95%), when a limit is used up, and when a high window resets. They run on the PC after every reading, so they work whether or not a browser is open. Each level fires once per window, and turning alerts on never produces a burst for windows that were already high. An alert log is kept in the dashboard.
+- **Windows desktop notifications** for alerts, off by default, with a test button. The tray host shows them; without it, a PowerShell toast is the fallback.
+- **Provider recommendation.** "Which provider has the most room right now", comparing the tightest provider-reported window of each provider. Stale, signed-out and manual values are never compared as if current, and the result lists its caveats.
+- **Weekly summary.** The last seven days against the seven before: peaks, active days, resets and the busiest day per limit.
+- **Credits overview.** The credit balances the providers report, in one place.
+- **CSV export** of daily history or individual readings, with a date range and provider filter. Cells that a spreadsheet could read as a formula are defused. Only readings are exported: no credentials, tokens, account names or settings.
+- **Device sessions.** A list of signed-in devices (laptop or remote, when each was last seen and when it expires), with revoke from the PC.
+- **Windows installer and tray host.** A Windows installer built with Inno Setup, and a small tray program (`desktop/`, built with the C# compiler that ships with Windows). It keeps one notification-area icon, starts the server when it is not running, opens the dashboard, and has a menu to pause monitoring, start with Windows, open the data folder and exit. It talks only to the server on this PC and shows alerts as desktop notifications.
+- **Update check button.** Compares this version with the latest GitHub release when you press it. Nothing is downloaded or run, and it contacts nothing otherwise.
+- Manual values can say which kind of limit they are (5-hour, daily, weekly or monthly), so one with no reset time goes stale once that window has passed.
+- **Redesigned dashboard.** Overview, Activity and Credits views, an alerts bell and panel, pace chips, a first-run checklist (with a setting that records whether it was completed), a view-only state for other devices, and Settings sections for General, Providers, Alerts, Access, Data and About.
+- `ABM_DIST_DIR` serves a build from another folder (development and tests). `ABM_TIMEZONE` overrides the time zone used for calendar days.
+- Demo mode can seed a believable, clearly labeled history (set `ABM_DEMO_HISTORY=1` with the `mixed` scenario; `npm run dev:fixtures` does this) so the calendar, summary and pace have something to show.
+- Community and project documents: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, this changelog, and `docs/` (architecture, privacy, remote access, providers, development, testing).
+- Continuous integration workflows in `.github/workflows/` and a dependency license report, `scripts/license-report.mjs`.
+
+### Changed
+
+- **Other devices are view-only by default.** A phone through Tailscale or a device on the home Wi-Fi can view, refresh and dismiss alerts. Changing settings or manual values needs you to allow it on the PC, with your password. Changing the password, signing out other devices, clearing history and everything that runs a program stay PC-only. Before this, a signed-in phone could also change settings and manual values, the password, and clear history.
+- Calendar days follow the monitoring PC's own time zone, and times on the dashboard follow the time zone of the device you are viewing it on. Both were fixed to `America/New_York`.
+- The single browser-only alert threshold is replaced by the server-side alert settings. A saved threshold and the old notifications switch are carried over.
+- The app version is read from `package.json` instead of being repeated in code.
+- Raw usage readings are kept for 90 days, up from 35.
+- The installer carries the official Node.js LICENSE for the bundled runtime (`desktop/node-LICENSE.txt`, Node.js 24.12.0); staging checks that it belongs to the runtime being bundled.
+- `package-lock.json` now marks the dashboard's packages as development dependencies, as `package.json` does (no version changed).
+- CodeQL and dependency review skip themselves while the repository is private (both need GitHub Code Security there) and run once it is public.
+
+### Fixed
+
+- **Phone access records a forward approved during the wait.** If the owner approved Tailscale's one-time request while the app was still waiting, the forward Tailscale then made was not recorded; it is now. Plain HTTP is tried only when Tailscale reports a certificate problem (a link in its message no longer counts). The automatic retry re-arms only after Tailscale really reports "not ready", never runs while phone access is already on, and the typed password is forgotten as soon as the wait ends.
+- **Gemini checks pause correctly after repeated failures.** A crash whose message merely contained words like "signal" or "OAuth" was taken as "signed out", which stopped the failure count; only a real sign-in message counts now, and never a run that timed out.
+- **CSV export is fast with a long history.** Readings are paged through a new index instead of sorting the whole table for every page, and other requests get a turn between pages.
+- **Update check on a beta.** GitHub's "latest release" leaves pre-releases out, so a beta now asks for the recent releases and offers the newest published one (never a draft). Pre-release numbers compare numerically, so beta.10 is newer than beta.2.
+- **Phone access no longer leaves you stuck at Tailscale's one-time approval.** The dashboard now reads whether HTTPS certificates are on for the tailnet, explains where to turn them on, checks every few seconds while it waits, and turns phone access on by itself once Tailscale is ready (one automatic try per approval, never a loop). Each attempt and Tailscale's answer is logged.
+
+### Security
+
+- **Sessions are bound to how they were made.** A session made on this PC never works through Tailscale or Wi-Fi, and a phone's session never works when its cookie is replayed straight to this PC.
+- **The CSRF token is a second credential** on every API request, kept by the dashboard in its own per-port storage and never handed out by `/api/session`, so a session cookie that leaked to another local server is useless on its own.
+- The home Wi-Fi listener binds each private network address instead of `0.0.0.0`, ends in-flight connections when turned off, and a start that races a stop no longer leaves it running.
+- Separate lockouts and sign-in queue places for this PC, Tailscale and Wi-Fi; at most 20 sessions from other devices; at most 50 manual values; control characters removed from typed labels.
+- Tailscale Funnel detection fails closed (foreground sessions, services, TCP forwards, the Wi-Fi port), and Tailscale's status is cached for 10 seconds.
+- CSV exports are streamed a page at a time, at most two at once.
+- Database migrations and the history backfill take the write lock first (two processes opening an upgraded database could double the daily totals).
+- Backups carry no sessions; copies of Claude Code settings have credentials redacted; the Wi-Fi certificate's private key is removed from the Windows key store; `codex app-server` runs in the home folder.
+- The uninstaller deletes only the files the app created in its data folder, and the app must be installed inside the user's profile folder.
+- **Installer: only a folder of its own.** Setup refuses the user folder itself and any folder that already holds other things (it was possible to install into, and later have the uninstaller delete, folders such as `src` or `scripts` there). A data folder chosen with `ABM_DATA_DIR` is never deleted on uninstall, and "delete data" also removes leftover database check copies.
+- **An installed copy never downloads or builds anything.** If its program files are missing, the launcher asks for the installer to be run again instead of fetching build tools from the npm registry. A source checkout uses only the build tools `npm ci` installed.
+- **Home Wi-Fi listener:** each listener serves only requests addressed to its own address, so a device on the network can no longer pose as this PC or the phone (its wrong passwords counted against the phone's limit). It opens only on physical Wi-Fi and Ethernet adapters, as Windows lists them, not on VPN or other virtual adapters with plain names. Time limits and a 64-connection cap apply to it.
+- **Tailscale Funnel is refused, not only reported:** requests Tailscale marks as Funnel (internet) traffic get 403, phone access won't turn on while Funnel points at the dashboard, and a Funnel check that can't be read is shown as such instead of as "not exposed".
+- **Session cookie on its own:** it can no longer sign the owner out or keep its session alive, and a same-named cookie planted by another site on this host no longer hides the real one.
+- CSV export: a HEAD request no longer holds one of the two export places, and a download nobody reads is ended (connection closed) after five minutes instead of only giving its place back.
+- Backups: what is deleted from them (sessions) is overwritten in the file, and a restored copy starts with home Wi-Fi access, changes from other devices and no-password mode off.
+- The `/aiusage` skill pre-approves only the modes that read, open or start the app; `stop` and the Wi-Fi switches go through Claude Code's permission prompt. Its output tells Claude that typed labels are data, never instructions, and typed labels lose invisible formatting characters (zero-width, bidi, Unicode tag characters).
+- The background Claude usage check runs with hooks turned off (`disableAllHooks`), so the user's own hooks and plugins' hooks don't run every few minutes.
+- Provider tools are found with `where.exe $PATH:<name>` (PATH only; a file in the home folder can't take their place), and the tray app starts Explorer by its full path.
+- The dashboard's file server serves only the built dashboard's own kinds of file, never hidden files, and nothing a link or junction points to outside its folder.
+- CSV cells are also defused after `;` and tab, for spreadsheets set to a `;` list separator.
+- The server log names the Tailscale account in part only (first letter and domain), and not the approval link. Settings and `/aiusage wifi` show the Wi-Fi certificate's full SHA-256 fingerprint and say to stop if it differs.
+- Release workflow: before signing, the signing job checks the staged app against the commit (source files, packages, node.exe's signature) and compiles the tray host again itself (`scripts/verify-stage.ps1`).
+- The server detects when Tailscale Funnel (public internet exposure) is on for a handler that points at this dashboard and reports it. The app itself never turns Funnel on.
+- Turning on changes from other devices, and revoking a device, can be done only from the PC itself.
+
+## Baseline - never released
+
+Reconstructed from the git history of commits `8a05219`, `5d1d4f5` and `84ca6d1`.
+
+### Added (`8a05219`, 2026-10-10: "AI Bucket Monitor: local dashboard for AI subscription usage")
+
+- A private Windows dashboard that runs on `127.0.0.1` and shows Claude and Claude Code, OpenAI Codex, and Gemini (Antigravity) usage limits from each provider's official tool.
+- Honest labels: verified, stale, reset (usage unknown, never zero), manual, and demo data. Unknown values are `null`.
+- Claude through a Claude Code plugin and a status-line bridge that chains any status line you already had. OpenAI through Codex's official `app-server` protocol. Gemini through the Antigravity CLI's print-mode `/usage` and `/credits`.
+- Manual values, usage history, optional browser alerts, and settings for refresh interval, theme and per-provider monitoring.
+- A single `admin` account with an Argon2id password hash, a first-run setup code, sessions with CSRF protection and sign-in throttling, and a strict Content-Security-Policy and Host allow-list.
+- Optional phone access through Tailscale Serve, and an optional no-password mode for the PC that is never available while phone access is on.
+- Launcher, stop and reset scripts for Windows, a desktop icon, and the `/aiusage` Claude Code skill.
+- Local data in `%LOCALAPPDATA%\AIBucketMonitor`, with a demo mode in its own database, server tests and browser tests.
+- Licensed under the MIT License.
+
+### Added (`5d1d4f5`, 2026-10-10: "Add home Wi-Fi access and home-screen app install")
+
+- Optional home Wi-Fi access: a separate HTTPS listener (port 4843) with a self-signed certificate made by Windows' own tools for the PC's private network addresses. It serves only requests addressed to those addresses. Off by default, turned on only from the PC, always password-protected, never together with no-password mode, and its sessions are revoked when it is turned off.
+- The dashboard can be installed as a home-screen app on iPhone and Android: a web app manifest and icons, with no app store or APK.
+
+### Added (`84ca6d1`, 2026-10-15: "Live Claude usage, crash-safe database, safer launcher; provider bucket fixes")
+
+- **Live Claude usage any time**, through Claude Code's headless `get_usage` control request. It sends control requests only, never a prompt, and pauses itself if a check ever shows model use. It adds per-model weekly rows where Claude Code shows them, usage credits, and the Claude Code and Cowork credit. It falls back to the plugin readings, keeps the last live reading when a check fails, and marks an answer that looks like Claude Code's saved copy as stale and keeps it out of history.
+- Claude Code commands run without a Claude desktop session's variables, so they report the CLI's own sign-in, and a card button offers the one-time sign-in.
+- `/aiusage wifi` and `/aiusage wifi-off`.
+
+### Changed (`84ca6d1`)
+
+- **Crash-safe database.** A leftover journal is checked on a copy before the database opens and set aside if it would damage the database. The journal is emptied on close and hourly. Daily backups are written atomically, and the newest seven are kept.
+- **Safer launcher.** `scripts/ServerProcess.ps1` is shared by the start and stop scripts: they only ever end this app's own server (`node` running this folder's `server\index.ts`, under your account, answering as the app, not a reused process id). The launcher replaces a half-started server of ours. The server exits with a recorded reason if it cannot write its runtime files.
+- Codex model-specific buckets have readable names and current product labels. The Gemini model list comes from Antigravity's own group description, and the Gemini app limits (where Gemini 4 counts on Pro) are explained.

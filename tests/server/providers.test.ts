@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import path from 'node:path';
 import { loadConfig } from '../../server/config.ts';
 import { openDb } from '../../server/db.ts';
-import { clearResolveCache } from '../../server/lib/exec.ts';
+import { clearResolveCache, resolveCli } from '../../server/lib/exec.ts';
+import { invalidateTailscaleStatus } from '../../server/access.ts';
 import { bucketDisplayName, mapCodexRateLimits, openaiAdapter } from '../../server/providers/openai.ts';
 import {
   geminiAdapter,
@@ -14,8 +15,8 @@ import {
   spentTurn,
   NO_ANSWER_KEY, TURN_LATCH_KEY,
 } from '../../server/providers/gemini.ts';
-import { kvGet } from '../../server/db.ts';
-import { readFileSync, existsSync } from 'node:fs';
+import { kvGet, kvSet } from '../../server/db.ts';
+import { copyFileSync, readFileSync, existsSync } from 'node:fs';
 import { applyTimeStatus, windowLabel, type ProviderAdapter } from '../../server/providers/types.ts';
 import { Monitor } from '../../server/monitor.ts';
 import type { Allowance } from '../../shared/types.ts';
@@ -88,11 +89,13 @@ describe('Codex adapter against a fake app-server', () => {
   beforeEach(() => {
     process.env.ABM_CODEX_PATH = path.join(FIXTURES_DIR, 'fake-codex.mjs');
     clearResolveCache();
+    invalidateTailscaleStatus();
   });
   afterEach(() => {
     delete process.env.ABM_CODEX_PATH;
     delete process.env.FAKE_CODEX_MODE;
     clearResolveCache();
+    invalidateTailscaleStatus();
   });
 
   it('reads multiple buckets, credits and plan using only read methods', async () => {
@@ -131,6 +134,7 @@ describe('Codex adapter against a fake app-server', () => {
     const savedPath = process.env.PATH;
     process.env.PATH = '';
     clearResolveCache();
+    invalidateTailscaleStatus();
     try {
       const r = await openaiAdapter.refresh({ config, db, manual: false, now: new Date() });
       expect(r.connection).toBe('not_installed');
@@ -175,6 +179,32 @@ describe('Antigravity CLI print-mode commands (agy 1.3.2 shapes)', () => {
     expect(rows[2]!.model).toBe('Claude and GPT models in Antigravity');
   });
 
+  it('names a separate model group (Gemini 4 Argon) by its own name, not as another "Gemini models" row', () => {
+    const rows = parseAgyUsageCommand(
+      {
+        num_turns: 0,
+        command: {
+          name: 'usage',
+          data: {
+            groups: [
+              { name: 'Gemini Models', description: 'Models within this group: Gemini Flash, Gemini Pro', buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '2026-10-23T19:10:44Z' }] },
+              {
+                name: 'Gemini 4 Argon',
+                description: 'For paid Pro plans, Argon quota is separate.',
+                buckets: [{ id: 'gemini-argon-wtu-weekly', name: 'Gemini 4 Argon Weekly Limit', window: 'weekly', remaining_fraction: 0.75, reset_time: '2026-10-23T19:10:44Z' }],
+              },
+            ],
+          },
+        },
+      },
+      NOW.toISOString(),
+    );
+    expect(rows.map((r) => [r.id, r.label, r.model, r.usedPercent])).toEqual([
+      ['gemini.gemini_weekly', 'Weekly', 'Gemini Flash, Gemini Pro', 0],
+      ['gemini.gemini_argon_wtu_weekly', 'Gemini 4 Argon · Weekly', 'Gemini 4 Argon', 25],
+    ]);
+  });
+
   it('names model-specific Codex buckets readably', () => {
     expect(bucketDisplayName('gpt-6-astra')).toBe('GPT-6 Astra');
     expect(bucketDisplayName('gpt-reserve')).toBe('Luna Reserve');
@@ -202,12 +232,14 @@ describe('Gemini adapter against a fake agy', () => {
     process.env.ABM_AGY_PATH = path.join(FIXTURES_DIR, 'fake-agy.mjs');
     process.env.FAKE_AGY_LOG = log;
     clearResolveCache();
+    invalidateTailscaleStatus();
   });
   afterEach(() => {
     delete process.env.ABM_AGY_PATH;
     delete process.env.FAKE_AGY_LOG;
     delete process.env.FAKE_AGY_MODE;
     clearResolveCache();
+    invalidateTailscaleStatus();
   });
 
   it('reads quotas and credits live, passing "/usage" through untouched', async () => {
@@ -252,6 +284,21 @@ describe('Gemini adapter against a fake agy', () => {
     const paused = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
     expect(paused.error).toMatch(/paused/);
     expect(readFileSync(log, 'utf8').trim().split('\n').length).toBe(3);
+  });
+
+  it('takes only a real sign-in message as signed out, so a crash trace still counts toward the pause', async () => {
+    const db = openDb(':memory:');
+    process.env.FAKE_AGY_MODE = 'abort-trace';
+    for (let i = 1; i <= 3; i++) {
+      const r = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+      expect(r.connection).toBe('error');
+      expect(kvGet(db, TURN_LATCH_KEY) !== null).toBe(i === 3);
+    }
+    kvSet(db, TURN_LATCH_KEY, null);
+    process.env.FAKE_AGY_MODE = 'signed-out';
+    const out = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
+    expect(out.connection).toBe('signed_out');
+    delete process.env.FAKE_AGY_MODE;
   });
 
   it('retries an error reply that shows no model turn, explains an empty failure, and resets the count when it pauses', async () => {
@@ -421,5 +468,24 @@ describe('monitor with a partly failed check', () => {
     expect(snap.error).toBe('paused after this check');
     expect(snap.allowances[0]!.usedPercent).toBe(90);
     expect(snap.allowances[0]!.status).toBe('ok');
+  });
+});
+
+describe('finding provider tools', () => {
+  it('finds a tool on PATH (and only searches PATH, never its working folder)', async () => {
+    const dir = tempDir('abm-path-');
+    // Any small program will do; only .exe files on PATH are taken as they are.
+    copyFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe'), path.join(dir, 'abm-path-probe.exe'));
+    const before = process.env.PATH;
+    process.env.PATH = `${dir}${path.delimiter}${before ?? ''}`;
+    try {
+      clearResolveCache();
+      const found = await resolveCli('abm-path-probe');
+      expect(found).not.toBeNull();
+      expect(found!.display.toLowerCase()).toContain(dir.toLowerCase());
+    } finally {
+      process.env.PATH = before;
+      clearResolveCache();
+    }
   });
 });

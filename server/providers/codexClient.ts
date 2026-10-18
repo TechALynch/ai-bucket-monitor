@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { homedir } from 'node:os';
 import { killTree, type ResolvedCommand } from '../lib/exec.ts';
 import { APP_VERSION } from '../config.ts';
 
@@ -54,7 +55,10 @@ export class CodexProtocolError extends Error {}
 export function readCodexUsage(cmd: ResolvedCommand, opts: { timeoutMs?: number; resetCreditDetails?: boolean } = {}): Promise<CodexReadResult> {
   const timeoutMs = opts.timeoutMs ?? 25000;
   return new Promise((resolve, reject) => {
+    // Like every other provider command, it starts in the home folder, never in the app folder
+    // (Windows looks in the current folder first, and the app folder may be synced).
     const child = spawn(cmd.file, [...cmd.prefixArgs, 'app-server'], {
+      cwd: homedir(),
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, NO_COLOR: '1' },

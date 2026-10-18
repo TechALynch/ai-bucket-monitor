@@ -2,7 +2,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { SHOTS, login, noHorizontalOverflow, setupViaLink, startServer, waitForCards, type RunningServer } from './harness.ts';
+import { SHOTS, csrfOf, login, noHorizontalOverflow, setupViaLink, startServer, waitForCards, type RunningServer } from './harness.ts';
 
 async function axe(page: Page, label: string) {
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
@@ -31,6 +31,9 @@ test.describe('mixed demo data', () => {
     await expect(page.getByTestId('meter-claude.five_hour')).toHaveAttribute('data-tone', 'ok');
     // Countdown and reset time are shown for timed windows.
     await expect(page.getByTestId('meter-openai.codex.300')).toContainText('Resets in');
+    // Times follow the viewing device's own zone (the test browser is set to New York), and say so.
+    await expect(page.getByRole('contentinfo')).toContainText("Times are shown in your device's time zone (America/New_York)");
+    await expect(page.getByText(/Updated .*E[SD]T/)).toBeVisible();
     await shoot(page, 'mixed-desktop-dark');
     await axe(page, 'dashboard');
 
@@ -98,6 +101,43 @@ test.describe('mixed demo data', () => {
     await page.getByRole('button', { name: 'Delete value' }).click();
     await expect(card.getByText('Weekly Opus')).toHaveCount(0);
   });
+
+  test('Gemini app limits: presets, and a plain explanation of where the number comes from', async ({ page }) => {
+    await login(page, s);
+    await waitForCards(page);
+    await page.getByRole('button', { name: 'Gemini options' }).click();
+    await page.getByRole('menuitem', { name: 'Add a manual value' }).click();
+    const dlg = page.getByRole('dialog', { name: /Add a manual value for Gemini/ });
+    await expect(dlg.getByRole('button', { name: 'Gemini app: 5-hour limit' })).toBeVisible();
+    await expect(dlg.getByRole('button', { name: 'Gemini app: weekly limit' })).toBeVisible();
+    await expect(dlg.getByTestId('gemini-app-help')).toHaveCount(0);
+
+    await dlg.getByRole('button', { name: 'Gemini app: weekly limit' }).click();
+    await expect(dlg.getByLabel('Allowance name')).toHaveValue('Gemini app: weekly limit');
+    await expect(dlg.getByLabel('Unit')).toHaveValue('percent');
+    const help = dlg.getByTestId('gemini-app-help');
+    await expect(help).toContainText('Settings > Usage limits');
+    await expect(help).toContainText('marks itself out of date');
+    await expect(help.getByRole('link')).toHaveAttribute('href', 'https://support.google.com/gemini/answer/16275805');
+    await expect(help.getByRole('link')).toHaveAttribute('rel', /noopener/);
+    await page.screenshot({ path: path.join(SHOTS, 'manual-dialog-gemini.png') });
+    await axe(page, 'manual-dialog-gemini');
+
+    await dlg.getByLabel('Used (%)').fill('44');
+    await dlg.getByRole('button', { name: 'Add value' }).click();
+    const card = page.getByTestId('card-gemini');
+    const meter = card.getByTestId(/meter-manual\./);
+    await expect(meter).toContainText('Gemini app: weekly limit');
+    await expect(meter).toContainText('44%');
+    await expect(meter).toContainText('Manual');
+    // The kind of limit was saved, so the server can age the value out by itself.
+    const saved = (await (await page.request.get(`${s.url}/api/manual`, { headers: { 'X-CSRF-Token': await csrfOf(page) } })).json()) as { entries: { label: string; windowType: string | null }[] };
+    expect(saved.entries.find((e) => e.label === 'Gemini app: weekly limit')?.windowType).toBe('weekly');
+
+    await card.getByRole('button', { name: 'Edit manual value Gemini app: weekly limit' }).click();
+    await page.getByRole('button', { name: 'Delete value' }).click();
+    await expect(card.getByText('Gemini app: weekly limit')).toHaveCount(0);
+  });
 });
 
 test.describe('usage history', () => {
@@ -133,9 +173,23 @@ test.describe('usage history', () => {
     await expect(section.getByTestId('history-claude.seven_day')).toContainText('%');
     await section.scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(SHOTS, 'history-dark.png'), fullPage: true });
+
+    // Raw readings are kept for 90 days, so the ranges go up to that.
+    for (const label of ['24 hours', '7 days', '14 days', '30 days', '90 days']) {
+      await expect(section.getByRole('radio', { name: label })).toBeVisible();
+    }
+    const asked = page.waitForRequest((r) => r.url().includes('/api/history?days=90'));
+    await section.getByRole('radio', { name: '90 days' }).click();
+    await asked;
+    await expect(section).toContainText('the last 90 days');
+    await expect(section.getByTestId('history-claude.seven_day')).toBeVisible();
+    await section.getByRole('radio', { name: '14 days' }).click();
+    await expect(section).toContainText('the last 14 days');
+
     await section.getByRole('button', { name: 'Show table' }).click();
     await expect(section.getByRole('table')).toBeVisible();
     await expect(section.getByRole('row')).not.toHaveCount(0);
+    await expect(section.getByRole('columnheader', { name: /Time \(America\/New_York\)/ })).toBeVisible();
     await axe(page, 'history');
   });
 });

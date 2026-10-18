@@ -1,5 +1,5 @@
-import { forwardRef, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
-import { Tooltip as RTooltip } from 'radix-ui';
+import { forwardRef, useId, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactElement, type ReactNode } from 'react';
+import { Popover, Switch, Tooltip as RTooltip } from 'radix-ui';
 import { LoaderCircle } from 'lucide-react';
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -23,6 +23,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: ReactNode;
 }
 
+// Touch layouts (narrow screens and coarse pointers) get 40px tap targets.
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'secondary', size = 'md', busy, icon, className, children, disabled, ...rest },
   ref,
@@ -35,7 +36,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       aria-busy={busy || undefined}
       className={cx(
         'inline-flex items-center justify-center gap-2 rounded-[var(--radius-ctl)] font-medium whitespace-nowrap transition-colors',
-        size === 'sm' ? 'h-8 px-3 text-[13px]' : 'h-9 px-3.5 text-sm',
+        size === 'sm' ? 'h-[40px] px-3 text-[13px] sm:h-8 [@media(pointer:coarse)]:h-[40px]' : 'h-[40px] px-3.5 text-sm sm:h-[36px] [@media(pointer:coarse)]:h-[40px]',
         VARIANTS[variant],
         className,
       )}
@@ -55,7 +56,7 @@ export const IconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
         type="button"
         aria-label={label}
         className={cx(
-          'inline-flex size-9 items-center justify-center rounded-[var(--radius-ctl)] text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink disabled:opacity-50',
+          'inline-flex size-[40px] items-center justify-center rounded-[var(--radius-ctl)] text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink disabled:opacity-50 sm:size-[36px] [@media(pointer:coarse)]:size-[40px]',
           className,
         )}
         {...rest}
@@ -85,6 +86,64 @@ export function Tip({ content, children, side = 'top' }: { content: ReactNode; c
   );
 }
 
+/**
+ * An explanation that opens on click, tap or Enter, so it works on a phone as well as with a
+ * mouse. Use it (not a tooltip) for anything the person may genuinely need to read.
+ */
+export function InfoPopover({
+  trigger,
+  children,
+  label,
+  side = 'bottom',
+  align = 'start',
+  width = 320,
+}: {
+  trigger: ReactElement;
+  children: ReactNode;
+  /** Accessible name of the popup. */
+  label: string;
+  side?: 'top' | 'bottom' | 'left' | 'right';
+  align?: 'start' | 'center' | 'end';
+  width?: number;
+}) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side={side}
+          align={align}
+          sideOffset={6}
+          collisionPadding={12}
+          aria-label={label}
+          style={{ width: `min(${width}px, calc(100vw - 24px))` }}
+          className="z-50 rounded-xl border border-line-strong bg-surface-3 p-3.5 text-[13px] leading-snug text-ink shadow-xl focus:outline-none"
+        >
+          {children}
+          <Popover.Arrow className="fill-[var(--surface-3)]" />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+export type ChipKind = 'neutral' | 'live' | 'manual' | 'estimate' | 'stale' | 'unavailable' | 'demo' | 'warn' | 'crit';
+
+/**
+ * A small labelled badge. The label is always text; the kind adds a colour and (for estimates)
+ * a dashed outline, so the meaning never depends on colour alone.
+ */
+export const Chip = forwardRef<HTMLSpanElement, HTMLAttributes<HTMLSpanElement> & { kind?: ChipKind; icon?: ReactNode; wrap?: boolean }>(
+  function Chip({ kind = 'neutral', icon, wrap, className, children, ...rest }, ref) {
+    return (
+      <span ref={ref} data-kind={kind} className={cx('chip', wrap && 'chip-wrap', className)} {...rest}>
+        {icon}
+        {children}
+      </span>
+    );
+  },
+);
+
 export function Spinner({ className }: { className?: string }) {
   return <LoaderCircle aria-hidden className={cx('size-4 animate-spin-slow', className)} />;
 }
@@ -94,7 +153,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
     <input
       ref={ref}
       className={cx(
-        'h-10 w-full rounded-[var(--radius-ctl)] border border-line-strong bg-surface-2 px-3 text-sm text-ink placeholder:text-ink-3',
+        'h-[40px] w-full rounded-[var(--radius-ctl)] border border-line-strong bg-surface-2 px-3 text-sm text-ink placeholder:text-ink-3',
         'focus:border-[var(--focus)] focus:outline-none aria-[invalid=true]:border-crit',
         className,
       )}
@@ -143,6 +202,45 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'error' | 
       )}
     >
       {children}
+    </div>
+  );
+}
+
+/** An on/off switch with its label and a one-line explanation. */
+export function Toggle({
+  label,
+  description,
+  checked,
+  onChange,
+  disabled,
+  testId,
+}: {
+  label: string;
+  description?: ReactNode;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  disabled?: boolean;
+  testId?: string;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <label htmlFor={id} className="text-[14px] font-medium text-ink">
+          {label}
+        </label>
+        {description && <p className="mt-0.5 text-[13px] leading-snug text-ink-3">{description}</p>}
+      </div>
+      <Switch.Root
+        id={id}
+        data-testid={testId}
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onChange}
+        className="relative mt-0.5 h-6 w-11 shrink-0 rounded-full border border-line-strong bg-surface-3 transition-colors disabled:opacity-50 data-[state=checked]:border-transparent data-[state=checked]:bg-ok"
+      >
+        <Switch.Thumb className="block size-[18px] translate-x-[2px] rounded-full bg-[var(--text)] shadow transition-transform data-[state=checked]:translate-x-[22px] data-[state=checked]:bg-white" />
+      </Switch.Root>
     </div>
   );
 }

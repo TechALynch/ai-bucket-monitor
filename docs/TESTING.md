@@ -1,0 +1,182 @@
+# Testing
+
+What is tested automatically, how to run it, and what is not automated (with a manual checklist for those parts). For setup see [DEVELOPMENT.md](DEVELOPMENT.md).
+
+Items marked **(in this release)** are part of the 1.0 release work.
+
+## Layers
+
+| Layer | Tool | Where | What it proves |
+|---|---|---|---|
+| Types | `tsc` | `tsconfig.app.json`, `tsconfig.server.json`, `tsconfig.e2e.json` | The dashboard, server, shared types and test code agree. |
+| Server unit and integration | Vitest | `tests/server/*.test.ts` | Authentication, request rules, access modes, adapters against fake provider tools, the monitor, the database, the skill and bridge. |
+| Claude Code plugin | `claude plugin test` | `claude-plugin/ai-bucket-monitor-usage/hooks/register.test.ts` | The plugin records exactly the documented figures in the dashboard's file format. |
+| Browser | Playwright (Edge) with axe-core | `e2e/*.spec.ts` | The real server and the real dashboard together: setup, sign-in, layouts, honest labels, access panels, accessibility scans. |
+| Real-account smoke | Manual script | `scripts/adapter-smoke.ts` | The real provider tools still answer in the shape the adapters expect. |
+| Everything else | You | [Manual checklist](#manual-checklist) | Physical devices, tray menus, real tailnets, installer on a clean PC. |
+
+## Running
+
+```
+npm run typecheck
+npm test
+npm run build          # the browser tests serve dist/
+npm run test:e2e
+```
+
+Plugin tests need Claude Code's early-access hook modules turned on:
+
+```
+set CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1
+claude plugin test claude-plugin/ai-bucket-monitor-usage
+```
+
+(PowerShell: `$env:CLAUDE_CODE_ENABLE_FUNCTION_HOOKS = '1'`.) Without the variable, `claude plugin test` prints that hooks modules are not turned on in this build yet, and does not run the tests. The test file uses a mocked filesystem, clock and environment from `claude-code/testing`, so it never touches your real data folder.
+
+### Running next to a real install
+
+The automated tests use throwaway folders and ports. If you also have the real app installed, make that explicit anyway:
+
+```
+set ABM_DATA_DIR=%TEMP%\abm-test-data
+set ABM_CLAUDE_CONFIG_DIR=%TEMP%\abm-test-claude
+npm test
+```
+
+Never run the tests against the folder of a running real app, and never point them at your real Claude Code configuration folder.
+
+## Server tests (Vitest)
+
+`vitest.config.ts` runs `tests/**/*.test.ts` in forked processes with a 30 second timeout and `ABM_QUIET=1`.
+
+**How they are built.** `tests/helpers.ts` has `startTestServer`, which creates an in-memory database and the real Hono app on an ephemeral loopback port with fixture adapters, plus helpers to send raw requests with exact `Host`, `Origin` and cookie headers. Adapter tests use temporary data folders and call the adapter's `refresh` directly.
+
+**Fake provider tools.** `tests/fixtures/` holds small Node scripts that stand in for the real tools. A test points the app at one with an environment variable, and selects behaviour with a `FAKE_*` variable. Several write each invocation to a log file named by another variable, so a test can assert exactly what was run.
+
+| Fake | Selected with | Modes |
+|---|---|---|
+| `fake-claude.mjs` (`ABM_CLAUDE_PATH`) | `FAKE_CLAUDE_MODE`, `FAKE_CLAUDE_USAGE`, `FAKE_CLAUDE_PLAN`, `FAKE_CLAUDE_LOG` | Sign-in: `ok`, `signed_out`, `api_key`. Live check: `none`, `ok`, `saved`, `unavailable`, `spent`, `assistant`, `late-result` |
+| `fake-codex.mjs` (`ABM_CODEX_PATH`) | `FAKE_CODEX_MODE` | `ok`, `signed_out`, `api_key`, `limits_error`, `hang`, `crash` |
+| `fake-agy.mjs` (`ABM_AGY_PATH`) | `FAKE_AGY_MODE`, `FAKE_AGY_LOG` | `ok`, `turn`, `fail`, `silent`, `json-error`, `credits-turn` |
+| `fake-tailscale.mjs` (`ABM_TAILSCALE_PATH`) | `FAKE_TS_MODE`, `FAKE_TS_LOG`, `FAKE_TS_PORT` | `ok`, `serve-disabled`, `no-https`, `stopped`, `funnel` |
+
+**What each file covers.**
+
+| File | Covers |
+|---|---|
+| `access.test.ts` | Keep-me-signed-in cookies, no-password mode, sign-in throttling and parallel guesses, phone access through the fake Tailscale (host allow-list, relayed requests, off-switch, cleanup pending), home Wi-Fi (demo listener), launcher links and health proof, configuration guards |
+| `app.test.ts` | First-time setup, sessions, lockouts, CSRF, Host and Origin rules, security headers, static path traversal, settings, manual entries |
+| `claude.test.ts` | Status-line bridge install and removal, chained status lines, the bridge script, plugin detection, the live `get_usage` check and its pauses, adapter states |
+| `providers.test.ts` | Codex mapping and adapter, Antigravity parsing and adapter, safety latches, time-based status, manual entries, a partly failed check |
+| `monitor-auth.test.ts` | Argon2id, session lifetimes, lockout escalation, one in-flight refresh, stale-not-zero on failure, history recording |
+| `db.test.ts` | Journal checks on copies, setting a damaged journal aside, refusing a damaged database, checkpoint, daily backups |
+| `skill.test.ts` | The `/aiusage` skill file, never overwriting someone else's skill, following a moved app folder, the local summary and its honest text |
+| `insights.test.ts` **(in this release)** | Local days, daily history and backfill, pace, alerts, recommendation, weekly summary, CSV export |
+| `remote-policy.test.ts` **(in this release)** | View-only remote devices and the opt-in, device list and revoke, Funnel detection, tray endpoints, export and alert endpoints, the update check |
+
+### Fixture (demo) scenarios
+
+`server/providers/fixtures.ts` produces deterministic data in five scenarios, used by development, the browser tests and screenshots. Every value is marked `fixture`.
+
+| Scenario | What it shows |
+|---|---|
+| `mixed` | Normal use: Claude 34% and 81%, OpenAI 96% and 58% with credits and banked resets, Gemini 22% and 61% with AI credits |
+| `states` | Claude readings that are stale or past their reset, OpenAI refresh failing, Gemini manual-only |
+| `empty` | Nothing connected: Claude needs setup, OpenAI signed out, Gemini manual-only |
+| `exhausted` | Every limit at 100% |
+| `flaky` | Claude and OpenAI answer the first refresh, then fail on every later one |
+
+## Browser tests (Playwright)
+
+- `playwright.config.ts` uses the Microsoft Edge that ships with Windows 11 (`PW_CHANNEL=chromium` for Playwright's Chromium, after `npx playwright install chromium`), one worker, 1440 by 1000 viewport, dark colour scheme, time zone `America/New_York`, and keeps a trace on failure.
+- `e2e/harness.ts` starts the real server (`node server/index.ts`) on a free port, with a throwaway data folder under the OS temp folder and `ABM_QUIET=1`, and stops it afterwards. It serves `dist/`, so build first.
+- Tests sign in with the test-only passwords in `e2e/test-credentials.ts`. They exist only for these throwaway instances.
+- `axe-core` scans check the WCAG 2.0 A and AA rules and the WCAG 2.1 AA rules (tags `wcag2a`, `wcag2aa`, `wcag21aa`) on key screens; add `wcag21a` to the tag lists to cover the WCAG 2.1 A rules too. Screenshots go to `test-results/screens/` (ignored by git).
+- Specs: `auth.spec.ts` (setup with the setup code, sign-out, wrong password, password change, the reset command), `access.spec.ts` (keep-me-signed-in, no-password mode from the launcher link, phone and Wi-Fi panels, home-screen manifest), `dashboard.spec.ts` (desktop, phone and light layouts, honest labels, settings, manual values, history, stale and failed states, onboarding, limits reached), `live-mode.spec.ts` (real mode shows no demo banner and no invented numbers), `activity.spec.ts` (activity calendar, day table, export, with axe scans), `credits.spec.ts` (credits view, with axe scans), `settings.spec.ts` (the settings sheet: alerts, signed-in devices, changes from other devices, Funnel warning, update check, export and history deletion, with axe scans) and `shell.spec.ts` (navigation, recommendation and pace, alerts, view-only devices, first-run checklist, time zones, layout, with axe scans).
+
+## Plugin tests
+
+`register.test.ts` is run by `claude plugin test`. It checks that 5-hour and weekly figures are written in the dashboard's file format with the source marked as the plugin, that a window missing from the latest reading keeps its previous value, that `ABM_DATA_DIR` is honoured, and that nothing is written when no data folder can be found.
+
+## What is not automated
+
+| Not automated | Why | What the automated tests do instead |
+|---|---|---|
+| Physical phones (iPhone Safari, Android Chrome): certificate warning flow, Add to Home Screen, QR scanning | Needs real devices | The access panels and manifest are checked in a desktop browser. |
+| Tailscale on a real tailnet: Serve not enabled, HTTPS certificates off, first-time approval, phone reaching the PC, forward removal | Needs a real account and devices | A fake `tailscale` reproduces its outputs and the app's handling. |
+| Home Wi-Fi: real certificate creation with `New-SelfSignedCertificate`, Windows Firewall prompt, router isolation | Needs Windows policy and a real network | Demo mode simulates the listener. |
+| Real provider tools and accounts | Needs your accounts and could change as providers update | Fakes replay shapes captured from real tools. `scripts/adapter-smoke.ts` is the manual check. |
+| Folder permissions against another Windows account | Needs a second account | The server's behaviour when the folder cannot be made private is tested with a flag. |
+| Tray icon and menus **(in this release)** | Native Windows UI | The server endpoints the tray uses are tested. |
+| The installer on a clean machine **(in this release)** | Needs a clean machine | Nothing. |
+| Desktop notifications appearing on screen **(in this release)** | Windows decides (Focus assist and per-app settings) | The server's queue and fallback are tested; display is not. |
+| Visual design and screen readers | Human judgement | axe scans catch rule violations only. |
+
+## Manual checklist
+
+Run this before publishing a build, on a Windows 11 PC. Use a throwaway data folder (`ABM_DATA_DIR`) unless a step says otherwise. Tick what you did and write down what you saw.
+
+### Clean start
+
+- [ ] On a PC or account with no previous data folder, start the app. The first-time setup screen asks for the setup code, and the code is also in `setup-code.txt`.
+- [ ] Create a password. `setup-code.txt` is removed. Sign out and in again. Five wrong passwords lock sign-in for a minute.
+- [ ] `Reset Admin Password.cmd` sets a new password and signs out the open browser.
+- [ ] `Stop AI Bucket Monitor.cmd` stops the server and the `runtime` files disappear. Start again; the dashboard returns with its data.
+- [ ] Kill the server abruptly (Task Manager, End task), then start it. It opens, and `logs\server.log` explains anything it set aside.
+
+### Providers (real accounts)
+
+- [ ] Claude: press Connect. After a reply in a new Claude Code session (desktop app and terminal) numbers appear. Sign in to Claude Code from the card; per-model rows and extra usage appear within about 5 minutes. Disconnect restores your previous status line and removes the plugin.
+- [ ] Claude: sign the `claude` command out. The card falls back to plugin readings and says so; nothing turns into 0%.
+- [ ] OpenAI: signed in with ChatGPT shows windows, credits and banked resets. Signed out and API-key sign-in show the right message.
+- [ ] Gemini: without `agy`, the card is manual-only with the setup button. After setup, quotas and credits appear. The numbers match `/usage` in `agy`.
+- [ ] Manual value: add, edit, delete. It is striped and labeled, and never mixed with verified values.
+- [ ] Unplug the network, press Refresh on each card. Last readings stay, labeled stale, with the reason.
+- [ ] Run `node --disable-warning=ExperimentalWarning scripts/adapter-smoke.ts` and compare with each provider's own page.
+
+### Phone through Tailscale (real tailnet)
+
+- [ ] Tailscale on the PC and the phone. Turn on phone access with the password. Open the address on the phone and sign in.
+- [ ] With Serve disabled for the tailnet, the dashboard shows Tailscale's own link. After approving, the next try works.
+- [ ] With HTTPS certificates off for the tailnet, the `http://...:4829` fallback works.
+- [ ] **(in this release)** The phone is view-only: it cannot change settings or manual values, and cannot connect providers or turn access on or off. Allowing changes on the PC makes settings and manual values editable, and only those.
+- [ ] Turn phone access off. The phone is signed out at once, `tailscale serve status` shows no forward for the dashboard, and the address no longer loads.
+- [ ] Sleep the PC. The phone cannot reach it. Wake it. The address works again.
+- [ ] `tailscale serve status` and the dashboard Access panel show no Funnel. **(in this release)** Turn Funnel on yourself for the dashboard's port and confirm the panel warns; turn it off again.
+- [ ] Stop the app with phone access on, start it, and confirm the phone works again without turning it on again.
+
+### Home Wi-Fi
+
+- [ ] Turn on Wi-Fi access with the password. Accept the Windows Firewall prompt for Private networks.
+- [ ] On an iPhone and an Android phone, open the address, compare the fingerprint, continue, sign in.
+- [ ] Add to Home Screen on both. It opens full screen and signs in.
+- [ ] Reconnect the PC to a different network (or change its address). The address and fingerprint change, and the page says so.
+- [ ] Turn it off. Phones are signed out, and the port stops answering.
+- [ ] A guest network with client isolation: confirm the failure is understandable.
+
+### Installer and tray (in this release)
+
+- [ ] On a clean Windows 11 install or account, run the installer. The app starts without Node.js installed separately (the tray host prefers a bundled `node\node.exe` next to it).
+- [ ] Every tray menu entry does what it says: Open dashboard, Pause monitoring, Start with Windows, Open data folder, About, Exit.
+- [ ] Start with Windows: restart and confirm the app starts quietly; turn it off and confirm it does not.
+- [ ] Exit stops the server. Running the tray program again starts it.
+- [ ] Install over an existing install. Data and settings are kept.
+- [ ] Uninstall. Confirm the data folder is kept unless you choose to delete it (as `installer/what-this-app-does.txt` says), that what is removed matches what the uninstaller says, and that nothing (plugin, status line, Tailscale forward) is left behind unannounced.
+
+### Alerts and updates (in this release)
+
+- [ ] Turn on desktop notifications and press the test button. A notification appears (check Focus assist).
+- [ ] Use fixture data to cross a threshold, hit 100%, and reset. Each fires once.
+- [ ] Update check: offline gives a clear error; online with no published release says so; with a newer release it links to the release page. Confirm nothing is downloaded.
+
+### Data and privacy
+
+- [ ] Follow "How to delete it" in [PRIVACY.md](PRIVACY.md) on a test machine and confirm nothing is left in the data folder, Claude Code settings or Tailscale.
+- [ ] With a network monitor, run the app for a few minutes with only a local browser: the app's own process makes no outbound connections. (Provider tools will, to their own providers.)
+- [ ] CSV export opens in a spreadsheet, and a label that starts with `=` shows as text.
+
+### Time and accessibility
+
+- [ ] Change the Windows time zone and restart. Calendar days follow it. **(in this release)**
+- [ ] Keyboard only: every control is reachable and visible. With a screen reader, meters and statuses have text equivalents.
+- [ ] 200% zoom and a 360 px wide window: no horizontal scrolling, nothing clipped.

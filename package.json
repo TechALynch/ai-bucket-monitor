@@ -1,6 +1,6 @@
 {
   "name": "ai-bucket-monitor",
-  "version": "1.0.0",
+  "version": "1.0.0-beta.1",
   "private": true,
   "description": "Local, private dashboard for Claude, OpenAI Codex and Gemini subscription usage.",
   "type": "module",
@@ -18,26 +18,28 @@
     "reset-password": "node --disable-warning=ExperimentalWarning server/cli/reset-password.ts",
     "backup": "node --disable-warning=ExperimentalWarning server/cli/backup.ts",
     "aiusage": "node --disable-warning=ExperimentalWarning server/cli/aiusage.ts",
-    "install-skill": "node --disable-warning=ExperimentalWarning server/cli/install-skill.ts"
+    "install-skill": "node --disable-warning=ExperimentalWarning server/cli/install-skill.ts",
+    "package": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1",
+    "package:stage": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stage-release.ps1"
   },
   "dependencies": {
-    "@fontsource-variable/archivo": "^5.3.0",
     "@hono/node-server": "^2.1.4",
     "hono": "^4.13.13",
-    "lucide-react": "^1.53.0",
-    "radix-ui": "^1.7.0",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
     "uqr": "^0.1.3"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
+    "@fontsource-variable/archivo": "^5.3.0",
     "@playwright/test": "^1.64.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^26.6.4",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "lucide-react": "^1.53.0",
+    "radix-ui": "^1.7.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
     "simple-icons": "^16.34.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
@@ -45,5 +47,13 @@
     "vitest": "^5.0.3"
   },
   "license": "MIT",
-  "author": "AJace Holdings"
+  "author": "AJACE Holdings LLC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TechALynch/ai-bucket-monitor.git"
+  },
+  "homepage": "https://github.com/TechALynch/ai-bucket-monitor#readme",
+  "bugs": {
+    "url": "https://github.com/TechALynch/ai-bucket-monitor/issues"
+  }
 }

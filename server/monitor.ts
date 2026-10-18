@@ -3,14 +3,27 @@ import { PROVIDER_IDS } from '../shared/types.ts';
 import type { AppConfig } from './config.ts';
 import { DISPLAY_TIMEZONE } from './config.ts';
 import type { Db } from './db.ts';
+import { evaluateAlerts } from './alerts.ts';
+import { pruneDaily, RAW_RETENTION_DAYS, rollupSample } from './history.ts';
 import { log } from './lib/log.ts';
+import { desktopToast } from './lib/toast.ts';
+import { localDay } from './lib/time.ts';
+import { computePace } from './pace.ts';
 import { applyTimeStatus, type AdapterResult, type ProviderAdapter } from './providers/types.ts';
-import { getSettings, listManualEntries, manualToAllowance } from './settings.ts';
+import { recommend } from './recommend.ts';
+import { getSettings, listManualEntries, manualToAllowance, updateSettings } from './settings.ts';
 
 const TICK_MS = 30 * 1000;
 const MANUAL_COOLDOWN_MS = 10 * 1000;
 const HISTORY_MIN_GAP_MS = 15 * 60 * 1000;
-const HISTORY_RETENTION_DAYS = 35;
+/** The tray app collects desktop notifications while it is polling; otherwise they are shown directly. */
+const TRAY_POLL_FRESH_MS = 90 * 1000;
+const TOAST_FALLBACK_MS = 30 * 1000;
+
+export interface DesktopNotice {
+  title: string;
+  body: string;
+}
 
 interface ProviderRuntime {
   adapter: ProviderAdapter;
@@ -34,6 +47,8 @@ export class Monitor {
   private lastPrune = 0;
   private db: Db;
   private config: AppConfig;
+  private pendingDesktop: DesktopNotice[] = [];
+  private lastTrayPoll = 0;
 
   constructor(db: Db, config: AppConfig, adapters: ProviderAdapter[]) {
     this.db = db;
@@ -111,6 +126,7 @@ export class Monitor {
           rt.last = { ...result, lastSuccessAt: new Date(rt.lastSuccessAt).toISOString() };
           this.persist(id);
           this.recordHistory(result);
+          this.raiseAlerts();
         }
       } catch (err) {
         this.onFailure(rt, null, (err as Error).message);
@@ -137,6 +153,7 @@ export class Monitor {
       rt.last = { ...result, lastSuccessAt: rt.last?.lastSuccessAt ?? null };
       this.persist(rt.adapter.id);
       this.recordHistory(result);
+      this.raiseAlerts();
     } else if (rt.last && rt.last.allowances.length > 0) {
       // Keep the last known allowances; they are marked stale when the snapshot is built.
       rt.last = {
@@ -213,13 +230,80 @@ export class Monitor {
   dashboard(): DashboardPayload {
     const settings = getSettings(this.db);
     const now = new Date();
+    const providers = PROVIDER_IDS.filter((id) => this.runtimes.has(id)).map((id) => this.snapshot(id, now));
+    // Pace estimates ride on each provider-reported allowance; they are estimates, labelled as such in the UI.
+    for (const p of providers) {
+      p.allowances = p.allowances.map((a) => {
+        try {
+          return { ...a, pace: computePace(this.db, a, now) };
+        } catch {
+          return a;
+        }
+      });
+    }
     return {
       generatedAt: now.toISOString(),
       timezone: DISPLAY_TIMEZONE,
       fixtureMode: Boolean(this.config.fixtureScenario),
       monitoring: { enabled: settings.monitoringEnabled, intervalMinutes: settings.refreshIntervalMinutes },
-      providers: PROVIDER_IDS.filter((id) => this.runtimes.has(id)).map((id) => this.snapshot(id, now)),
+      providers,
+      recommendation: recommend(providers, now),
     };
+  }
+
+  /** Evaluates alert rules against the current readings, and routes desktop notifications. */
+  private raiseAlerts(): void {
+    try {
+      const settings = getSettings(this.db);
+      const snaps = PROVIDER_IDS.filter((id) => this.runtimes.has(id)).map((id) => this.snapshot(id));
+      const fresh = evaluateAlerts(this.db, snaps, settings.alerts);
+      if (!fresh.length || !settings.alerts.desktop) return;
+      if (this.config.fixtureScenario || this.config.disableProviderProcesses) return;
+      for (const n of fresh) this.pendingDesktop.push({ title: n.title, body: n.body });
+      // If the tray app doesn't collect them soon, show them directly.
+      const timer = setTimeout(() => void this.flushDesktopFallback(), TOAST_FALLBACK_MS);
+      timer.unref();
+    } catch (err) {
+      log.warn(`alert check failed: ${(err as Error).message}`);
+    }
+  }
+
+  private async flushDesktopFallback(): Promise<void> {
+    if (Date.now() - this.lastTrayPoll < TRAY_POLL_FRESH_MS) return;
+    const items = this.pendingDesktop.splice(0);
+    if (items.length === 0) return;
+    // One notification for a burst, so a refresh can never produce a flurry.
+    if (items.length > 2) await desktopToast(`${items.length} usage alerts`, items.map((i) => i.title).join('\n'));
+    else for (const i of items) await desktopToast(i.title, i.body);
+  }
+
+  /** True while the tray app is collecting notifications, so anything queued is shown by it. */
+  trayActive(): boolean {
+    return Date.now() - this.lastTrayPoll < TRAY_POLL_FRESH_MS;
+  }
+
+  /**
+   * Hands one notification to the tray app (the test button uses this, so the test takes the same
+   * path as real alerts). If the tray stops collecting, the usual PowerShell fallback shows it.
+   */
+  queueDesktopNotice(notice: DesktopNotice): void {
+    this.pendingDesktop.push(notice);
+    const timer = setTimeout(() => void this.flushDesktopFallback(), TOAST_FALLBACK_MS);
+    timer.unref();
+  }
+
+  /** Desktop notifications waiting for the tray app. Calling this marks the tray app as active. */
+  takePendingDesktopNotices(): DesktopNotice[] {
+    this.lastTrayPoll = Date.now();
+    return this.pendingDesktop.splice(0);
+  }
+
+  /** Pause or resume automatic monitoring (used by the tray app). */
+  setMonitoring(enabled: boolean): void {
+    const settings = getSettings(this.db);
+    if (settings.monitoringEnabled === enabled) return;
+    updateSettings(this.db, { monitoringEnabled: enabled });
+    if (enabled) void this.refreshAll(false);
   }
 
   sourceDetails(id: ProviderId) {
@@ -275,6 +359,15 @@ export class Monitor {
         if (!changed && now - Date.parse(prev.recorded_at) < HISTORY_MIN_GAP_MS) continue;
       }
       insert.run(a.provider, a.id, a.label, a.usedPercent, a.observedAt, new Date(now).toISOString());
+      try {
+        rollupSample(
+          this.db,
+          { provider: a.provider, allowanceId: a.id, label: a.label, windowType: a.windowType, used: a.usedPercent, observedAt: a.observedAt, prevUsed: prev ? prev.used_percent : null },
+          DISPLAY_TIMEZONE,
+        );
+      } catch (err) {
+        log.warn(`history roll-up failed: ${(err as Error).message}`);
+      }
     }
   }
 
@@ -298,13 +391,18 @@ export class Monitor {
     return [...byId.values()].filter((s) => s.points.length >= 2);
   }
 
+  /** Deletes all recorded history: the readings, the daily history and the alert log. */
   clearHistory(): number {
-    return Number(this.db.prepare('DELETE FROM usage_samples').run().changes);
+    const n = Number(this.db.prepare('DELETE FROM usage_samples').run().changes);
+    this.db.prepare('DELETE FROM usage_daily').run();
+    this.db.prepare('DELETE FROM alert_events').run();
+    return n;
   }
 
   private prune(): void {
     this.lastPrune = Date.now();
-    const cutoff = new Date(Date.now() - HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    const cutoff = new Date(Date.now() - RAW_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
     this.db.prepare('DELETE FROM usage_samples WHERE observed_at < ?').run(cutoff);
+    pruneDaily(this.db, localDay(new Date(), DISPLAY_TIMEZONE));
   }
 }

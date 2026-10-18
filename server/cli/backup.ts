@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { dataPaths, ensureDir, loadConfig } from '../config.ts';
-import { openDbForTool } from '../db.ts';
+import { openDbForTool, scrubBackup } from '../db.ts';
 
 const config = loadConfig();
 const paths = dataPaths(config.dataDir);
@@ -17,5 +17,7 @@ const dest = path.join(dir, `monitor-${stamp}.db`);
 const db = openDbForTool(paths.db, paths.pidFile, path.join(paths.logsDir, 'server.log'));
 db.prepare('VACUUM INTO ?').run(dest);
 db.close();
+scrubBackup(dest);
 console.log(`Backup written to ${dest}`);
-console.log(`To restore: stop the app, then replace ${paths.db} with the backup file.`);
+console.log(`To restore: stop the app, replace ${paths.db} with the backup file, and delete monitor.db-wal and monitor.db-shm if they exist.`);
+console.log('Every device will need to sign in again, and the password will be the one that was set when this backup was made.');

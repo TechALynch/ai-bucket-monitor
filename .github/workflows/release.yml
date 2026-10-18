@@ -1,0 +1,452 @@
+# Builds the Windows installer for a version tag and prepares a DRAFT GitHub release.
+# Copyright (c) 2026 AJACE Holdings LLC. MIT License (see LICENSE).
+#
+# Nothing here ever publishes a release. The last step creates a draft that only a person can
+# publish after reading it. See docs/RELEASING.md for the full procedure.
+#
+# Triggers
+#   * pushing a tag that looks like v1.2.3 (or v1.2.3-rc.1)
+#   * manual run ("Run workflow") from a TAG, with the tag name typed again as a confirmation
+#
+# Jobs
+#   preflight  Checks the tag, the package.json version, that the commit is on the default branch
+#              and that CI passed on it.
+#   build      Runs the tests, then 'npm run package:stage' (typecheck, dashboard build, tray host,
+#              notices, a verified program folder), then writes an SBOM. All third-party npm code
+#              runs here, and this job has NO access to any secret.
+#   package    First checks the staged folder against this commit (scripts/verify-stage.ps1: source
+#              files byte-for-byte, packages against a fresh `npm ci --ignore-scripts`, node.exe's
+#              signature, and a tray host compiled again here). Then compiles the installer with
+#              scripts/build-installer.ps1 and signs it IF the signing secrets exist. It runs no
+#              dependency code, only npm's installer (with scripts off), the repository's own
+#              PowerShell and Inno Setup. It is the only job that can read the signing secrets, and
+#              on a fork it never signs.
+#   publish    Checks the checksums, creates build-provenance and SBOM attestations, and creates
+#              the draft release.
+#
+# Settings this workflow uses (all optional)
+#   Secrets      ABM_SIGN_PFX_BASE64    base64 of the .pfx code-signing certificate
+#                ABM_SIGN_PFX_PASSWORD  the password of that .pfx
+#   Variable     ABM_SIGN_TIMESTAMP_URL RFC 3161 timestamp server (default: DigiCert's)
+#   Environment  "release-signing" (recommended): keep the two secrets there and require a
+#                reviewer, so a signing run needs a human click.
+# build-installer.ps1 reads ABM_SIGN_PFX (the file the 'Prepare the signing certificate' step writes
+# from ABM_SIGN_PFX_BASE64), ABM_SIGN_PFX_PASSWORD and ABM_SIGN_TIMESTAMP_URL from its environment.
+#
+# Note on certificates: publicly trusted code-signing keys are now normally issued on hardware or
+# in a cloud HSM and cannot be exported as a .pfx. The .pfx path below suits a certificate from a
+# public code-signing authority that you hold as a file. A self-signed test certificate does not
+# work here: build-installer.ps1 runs 'signtool verify /pa' and stops the build when Windows does
+# not trust the signature. For a cloud-held key, replace the two signing steps in the "package"
+# job with the provider's own signing step (see docs/RELEASING.md).
+#
+# Artifact attestations are free for public repositories. Private repositories need GitHub
+# Enterprise Cloud for them, so the attestation steps are skipped (with a warning) while this
+# repository is private.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type the tag name you are releasing, for example v1.0.0. Run this workflow from that tag, not from a branch.'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NO_UPDATE_NOTIFIER: '1'
+  npm_config_fund: 'false'
+
+jobs:
+  preflight:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      # Full history so the ancestry check below can see the default branch.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate tag, version, branch and CI
+        id: check
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          CONFIRM: ${{ inputs.confirm }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          [ "$REF_TYPE" = "tag" ] || fail "Run this workflow from a version tag (for example v1.0.0), not from the branch '$TAG'."
+
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            fail "Tag '$TAG' is not a version tag such as v1.2.3 or v1.2.3-rc.1."
+          fi
+
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$CONFIRM" != "$TAG" ]; then
+            fail "The confirmation '$CONFIRM' does not match the tag '$TAG'. Type the tag name exactly."
+          fi
+
+          VERSION="${TAG#v}"
+          PKG_VERSION="$(node -e "console.log(JSON.parse(require('fs').readFileSync('package.json','utf8')).version)")"
+          [ "$PKG_VERSION" = "$VERSION" ] || fail "package.json says version $PKG_VERSION but the tag is $TAG. Bump package.json, commit, and tag again."
+
+          git merge-base --is-ancestor "$SHA" "origin/$DEFAULT_BRANCH" \
+            || fail "The tagged commit is not on '$DEFAULT_BRANCH'. Releases are only built from commits that were merged."
+
+          passed="$(gh run list --repo "$REPO" --workflow ci.yml --commit "$SHA" --status success --limit 5 --json databaseId --jq 'length')"
+          [ "$passed" -ge 1 ] || fail "There is no successful CI run for commit $SHA. Wait for CI on '$DEFAULT_BRANCH' to pass, then run this again."
+
+          {
+            echo "version=$VERSION"
+            case "$VERSION" in
+              *-*) echo "prerelease=true" ;;
+              *) echo "prerelease=false" ;;
+            esac
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $TAG (version $VERSION) from commit $SHA."
+
+  build:
+    name: Build and stage the app
+    needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No dependency cache in a release build: nothing restored from a cache may end up in the
+      # installer. The node.exe on the PATH is the runtime that gets bundled into the installer,
+      # so ask for the newest 24.x patch release (security fixes) and record which one it was.
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.x
+          check-latest: true
+          package-manager-cache: false
+
+      - name: Record the bundled Node.js version
+        shell: bash
+        run: |
+          echo "Node.js $(node --version) will be bundled into the installer."
+          echo "Bundled Node.js runtime: $(node --version)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Unit and integration tests
+        run: npm test
+
+      # The installer carries the official Node.js LICENSE next to node.exe. scripts/stage-release.ps1
+      # looks for it beside node.exe, then at desktop/node-LICENSE.txt. A release must not fall back
+      # to the "pointer" text the script writes when it finds neither.
+      - name: Check that the Node.js license file is available
+        shell: pwsh
+        run: |
+          $nodeExe = (Get-Command node).Source
+          $beside = Join-Path (Split-Path -Parent $nodeExe) 'LICENSE'
+          $inRepo = Join-Path $env:GITHUB_WORKSPACE 'desktop\node-LICENSE.txt'
+          $found = @($beside, $inRepo) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (-not $found) {
+            throw "The official Node.js LICENSE was not found beside node.exe or at desktop\node-LICENSE.txt. Add it to the repository before releasing."
+          }
+          Write-Host "Node.js license file: $found"
+          Add-Content -Path $env:GITHUB_ENV -Value "ABM_NODE_LICENSE=$found"
+
+      # Typechecks, builds the dashboard, compiles the tray host, writes the third-party notices,
+      # and verifies the program folder (release/stage). It does not compile the installer.
+      - name: Stage the app
+        run: npm run package:stage
+        env:
+          # A release refuses a Node.js LICENSE that belongs to another Node.js version than the bundled one.
+          ABM_STRICT_NODE_LICENSE: '1'
+
+      # npm writes an SPDX software bill of materials of the dependency tree that 'npm ci' installed
+      # on this runner, so no third-party SBOM action (and no extra tool download) is needed.
+      # It describes what 'npm ci' actually installed here, not only what the lockfile names.
+      # Scope: the WHOLE dependency tree the build used, development tools included. That is
+      # deliberate. The dashboard's UI packages are bundled into dist/ even when package.json lists
+      # them under devDependencies, so "--omit dev" could silently drop shipped code.
+      # The Node.js runtime bundled into the installer is not an npm package and is documented in
+      # docs/LICENSING.md instead.
+      - name: Generate SBOM (SPDX)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p sbom
+          SBOM="sbom/AIBucketMonitor-${VERSION}.sbom.spdx.json"
+          npm sbom --sbom-format spdx > "$SBOM"
+          node -e "const j=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); if(!Array.isArray(j.packages)||j.packages.length<2) process.exit(1); console.log('SBOM packages:', j.packages.length)" "$SBOM"
+
+      # include-hidden-files: the program folder has dot-folders that must survive the transfer
+      # (claude-plugin/.claude-plugin/).
+      - name: Upload the staged app
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-stage
+          path: release/stage/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-sbom
+          path: sbom/
+          retention-days: 14
+          if-no-files-found: error
+
+  package:
+    name: Build the installer (signed if a certificate is configured)
+    needs: [preflight, build]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # Holds the signing secrets when they are kept in an environment. Recommended: add a required
+    # reviewer to this environment in the repository settings.
+    environment: release-signing
+    permissions:
+      contents: read
+    outputs:
+      signed: ${{ steps.verify.outputs.signed }}
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      # A true/false flag only. The secret values are given to single steps below. Never true on a fork.
+      SIGNING_REQUESTED: ${{ !github.event.repository.fork && secrets.ABM_SIGN_PFX_BASE64 != '' && secrets.ABM_SIGN_PFX_PASSWORD != '' }}
+    steps:
+      # Only the repository's own scripts and installer definition are used here.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the staged app
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-stage
+          path: release/stage
+
+      # npm only, to check the staged packages below (no package's install scripts run here).
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.x
+          package-manager-cache: false
+
+      # The build job ran third-party npm code (tests, the dashboard build), so nothing it staged is
+      # signed unchecked: the source files must match this commit, the packages must match a fresh
+      # install of the lockfile, node.exe must be signed by the OpenJS Foundation, and the tray host
+      # is compiled again here. The built dashboard (dist/) is the part this can't check.
+      - name: Verify the staged app against this commit
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-stage.ps1 -StageDir release/stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Artifact transfer changes file times. The launcher decides whether to rebuild the dashboard
+      # by comparing file times, so give every staged file the same time, as stage-release.ps1 does.
+      - name: Give every staged file the same timestamp
+        shell: pwsh
+        run: |
+          $stage = (Resolve-Path -LiteralPath 'release\stage').Path
+          $now = [DateTime]::UtcNow
+          $stamp = New-Object DateTime ($now.Year, $now.Month, $now.Day, $now.Hour, $now.Minute, ($now.Second - ($now.Second % 2)), [DateTimeKind]::Utc)
+          Get-ChildItem -LiteralPath $stage -Recurse -Force | ForEach-Object { $_.LastWriteTimeUtc = $stamp }
+          (Get-Item -LiteralPath $stage).LastWriteTimeUtc = $stamp
+          Write-Host "Staged files stamped $($stamp.ToString('o'))"
+
+      - name: Check that the staged app is complete
+        shell: pwsh
+        run: |
+          $stage = 'release\stage'
+          $required = @('AIBucketMonitor.exe', 'node\node.exe', 'dist\index.html', 'LICENSE', 'node-LICENSE.txt',
+            'THIRD-PARTY-NOTICES.txt', 'claude-plugin\.claude-plugin\marketplace.json')
+          $missing = $required | Where-Object { -not (Test-Path -LiteralPath (Join-Path $stage $_)) }
+          if ($missing) { throw "The staged app is missing: $($missing -join ', ')" }
+          Write-Host 'Staged app looks complete.'
+
+      # The certificate file lives only in RUNNER_TEMP, only for the next step, and is deleted
+      # afterwards. Its path (not its password) goes into the environment for later steps.
+      - name: Prepare the signing certificate
+        if: ${{ env.SIGNING_REQUESTED == 'true' }}
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.ABM_SIGN_PFX_BASE64 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'abm-signing-cert.pfx'
+          [System.IO.File]::WriteAllBytes($pfx, [System.Convert]::FromBase64String($env:PFX_BASE64))
+          Add-Content -Path $env:GITHUB_ENV -Value "ABM_SIGN_PFX=$pfx"
+          Write-Host 'Signing certificate prepared.'
+
+      # scripts/build-installer.ps1 reuses the staged folder, signs the tray host and the installer
+      # when ABM_SIGN_PFX is set, compiles with Inno Setup 6 and writes release/SHA256SUMS.txt.
+      # It discards signtool's output so nothing secret can reach the log.
+      - name: Build the installer
+        shell: pwsh
+        env:
+          ABM_SIGN_PFX_PASSWORD: ${{ secrets.ABM_SIGN_PFX_PASSWORD }}
+          ABM_SIGN_TIMESTAMP_URL: ${{ vars.ABM_SIGN_TIMESTAMP_URL }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -SkipStage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Remove the signing certificate
+        if: ${{ always() && env.SIGNING_REQUESTED == 'true' }}
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'abm-signing-cert.pfx'
+          if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx -Force }
+
+      # build-installer.ps1 falls back to an unsigned build with only a warning if it cannot find
+      # signtool. When signing was requested, that must be a failure, not a silent downgrade.
+      - name: Verify the result
+        id: verify
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path 'release' "AIBucketMonitor-Setup-$($env:VERSION).exe"
+          if (-not (Test-Path -LiteralPath $setup)) { throw "$setup was not produced." }
+          if (-not (Test-Path -LiteralPath 'release\SHA256SUMS.txt')) { throw 'release\SHA256SUMS.txt was not produced.' }
+          $installerSig = Get-AuthenticodeSignature -FilePath $setup
+          $trayHostSig = Get-AuthenticodeSignature -FilePath 'release\stage\AIBucketMonitor.exe'
+          if ($env:SIGNING_REQUESTED -eq 'true') {
+            if ($installerSig.Status -ne 'Valid') { throw "The installer signature status is '$($installerSig.Status)', expected 'Valid'." }
+            if ($trayHostSig.Status -ne 'Valid') { throw "The tray host signature status is '$($trayHostSig.Status)', expected 'Valid'." }
+            Write-Host "Installer signed by: $($installerSig.SignerCertificate.Subject)"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'signed=true'
+          } else {
+            Write-Host '::notice::No signing certificate is configured (secrets ABM_SIGN_PFX_BASE64 and ABM_SIGN_PFX_PASSWORD). The installer is unsigned.'
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'signed=false'
+          }
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-installer
+          path: |
+            release/AIBucketMonitor-Setup-${{ env.VERSION }}.exe
+            release/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Attest and create the draft release
+    needs: [preflight, package, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write      # create the draft release
+      id-token: write      # keyless signing of attestations
+      attestations: write  # store the attestations
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.preflight.outputs.version }}
+      PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
+      SIGNED: ${{ needs.package.outputs.signed }}
+    steps:
+      - name: Download the installer
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-installer
+          path: out
+
+      - name: Download the SBOM
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-sbom
+          path: out
+
+      # The checksum file written by the packaging script must describe the installer that was
+      # transferred between jobs. Then one final checksum file covers every release file.
+      - name: Check and assemble the release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd out
+          tr -d '\r' < SHA256SUMS.txt | sha256sum -c -
+          rm -f SHA256SUMS.txt
+          sha256sum "AIBucketMonitor-Setup-${VERSION}.exe" "AIBucketMonitor-${VERSION}.sbom.spdx.json" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          if [ "$SIGNED" != "true" ]; then
+            echo "::warning::This installer is NOT code-signed. Windows SmartScreen will warn users."
+          fi
+          {
+            echo "### Release files for ${TAG}"
+            echo
+            echo "Code-signed: ${SIGNED:-false}"
+            echo
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Note that attestations are skipped for a private repository
+        if: ${{ github.event.repository.private == true }}
+        run: echo "::warning::Build-provenance and SBOM attestations were skipped because this repository is private. Re-run from a tag after the repository is public."
+
+      - name: Attest build provenance
+        if: ${{ github.event.repository.private == false }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            out/AIBucketMonitor-Setup-${{ env.VERSION }}.exe
+            out/AIBucketMonitor-${{ env.VERSION }}.sbom.spdx.json
+
+      # actions/attest-sbom is deprecated in favour of actions/attest with sbom-path.
+      - name: Attest SBOM
+        if: ${{ github.event.repository.private == false }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/AIBucketMonitor-Setup-${{ env.VERSION }}.exe
+          sbom-path: out/AIBucketMonitor-${{ env.VERSION }}.sbom.spdx.json
+
+      # Always a draft. Publishing is a deliberate human step in the GitHub web page.
+      - name: Create the draft release
+        shell: bash
+        run: |
+          set -euo pipefail
+          existing="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '[.[] | select(.tagName == env.TAG)] | length')"
+          if [ "$existing" != "0" ]; then
+            echo "::error::A release (or draft) for $TAG already exists. Delete it, or use a new tag."
+            exit 1
+          fi
+          args=(--repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "AI Bucket Monitor ${VERSION}" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
+          gh release create "$TAG" "${args[@]}" \
+            "out/AIBucketMonitor-Setup-${VERSION}.exe" \
+            "out/AIBucketMonitor-${VERSION}.sbom.spdx.json" \
+            "out/SHA256SUMS.txt"
+          echo "Draft release created for $TAG. Review it, then publish it by hand."

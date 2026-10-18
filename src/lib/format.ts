@@ -1,11 +1,22 @@
 import type { Allowance, ConnectionState, ProviderSnapshot } from '../../shared/types.ts';
 
-export const TZ = 'America/New_York';
+// Everything here is pure (no DOM), because the aiusage command-line tool imports it too.
 
-const timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
-const dayTimeFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', hour: 'numeric', minute: '2-digit' });
+/**
+ * The time zone of the device that is looking at the dashboard. Times are always shown in it, so a
+ * phone in another city shows its own local times, not the monitoring computer's.
+ */
+export const TZ: string = (() => {
+  try {
+    return new Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+})();
+
+const timeFmt = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const dayTimeFmt = new Intl.DateTimeFormat('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const dateTimeFmt = new Intl.DateTimeFormat('en-US', {
-  timeZone: TZ,
   weekday: 'short',
   month: 'short',
   day: 'numeric',
@@ -13,7 +24,6 @@ const dateTimeFmt = new Intl.DateTimeFormat('en-US', {
   minute: '2-digit',
 });
 const fullFmt = new Intl.DateTimeFormat('en-US', {
-  timeZone: TZ,
   weekday: 'long',
   month: 'long',
   day: 'numeric',
@@ -22,10 +32,16 @@ const fullFmt = new Intl.DateTimeFormat('en-US', {
   minute: '2-digit',
   timeZoneName: 'short',
 });
-const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const zonedTimeFmt = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+const dayKey = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' });
 
 export function formatTime(iso: string): string {
   return timeFmt.format(new Date(iso));
+}
+
+/** "4:55 PM EDT": a clock time that says which zone it is in. */
+export function formatTimeWithZone(iso: string): string {
+  return zonedTimeFmt.format(new Date(iso));
 }
 
 export function formatFull(iso: string): string {
@@ -132,7 +148,7 @@ export function connectionTone(p: ProviderSnapshot): ConnectionTone {
   }
 }
 
-/** Fraction (0–1) of a rolling window that has elapsed, or null when unknown. */
+/** Fraction (0-1) of a rolling window that has elapsed, or null when unknown. */
 export function windowElapsed(a: Allowance, now: Date): number | null {
   if (!a.windowMinutes || !a.resetsAt || a.status === 'expired') return null;
   const end = new Date(a.resetsAt).getTime();
@@ -140,4 +156,25 @@ export function windowElapsed(a: Allowance, now: Date): number | null {
   const start = end - len;
   const f = (now.getTime() - start) / len;
   return f >= 0 && f <= 1 ? f : null;
+}
+
+/**
+ * What a provider's card can offer to improve its readings, if anything. The same rules decide
+ * the buttons on the card and the steps in the first-run checklist.
+ */
+export type NextStep =
+  | { kind: 'connect'; label: string }
+  | { kind: 'signIn'; label: string }
+  | { kind: 'turnOn'; label: string }
+  | null;
+
+export function nextStepFor(p: ProviderSnapshot): NextStep {
+  if (p.connection === 'disabled') return { kind: 'turnOn', label: 'Turn on monitoring' };
+  if (p.connection === 'needs_setup' && p.provider === 'claude') return { kind: 'connect', label: 'Connect Claude Code' };
+  if (p.connection === 'signed_out' && (p.provider === 'claude' || p.provider === 'openai')) {
+    return { kind: 'signIn', label: `Sign in with ${p.provider === 'claude' ? 'Claude' : 'ChatGPT'}` };
+  }
+  if (p.provider === 'gemini' && p.connection === 'signed_out') return { kind: 'signIn', label: 'Sign in to Antigravity CLI' };
+  if (p.provider === 'gemini' && p.connection === 'manual_only' && !p.liveCapable) return { kind: 'signIn', label: 'Set up live Gemini quotas' };
+  return null;
 }

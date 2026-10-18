@@ -1,4 +1,4 @@
-import { CircleAlert, CircleDashed, Hourglass, OctagonX, PencilLine, TriangleAlert, FlaskConical } from 'lucide-react';
+import { CircleAlert, CircleDashed, FlaskConical, Hourglass, OctagonX, PencilLine, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Allowance } from '../../shared/types.ts';
 import {
@@ -13,63 +13,71 @@ import {
   windowElapsed,
   type Tone,
 } from '../lib/format.ts';
-import { Tip, cx } from './ui.tsx';
+import { PaceChip, paceSummary } from './PaceChip.tsx';
+import { Chip, InfoPopover, Tip, cx } from './ui.tsx';
 
-function Tag({ icon, children, color }: { icon: ReactNode; children: ReactNode; color: string }) {
-  return (
-    <span
-      className="inline-flex h-[22px] items-center gap-1 rounded-full border border-line px-2 text-[12px] font-medium text-ink-2"
-      style={{ background: `color-mix(in oklab, ${color} 12%, transparent)` }}
-    >
-      <span style={{ color }} className="inline-flex">
-        {icon}
-      </span>
-      {children}
-    </span>
-  );
-}
-
-function statusTag(a: Allowance, tone: Tone): ReactNode {
+function statusChip(a: Allowance, tone: Tone): ReactNode {
   const s = 'size-3.5';
-  if (a.status === 'expired') return <Tag icon={<Hourglass className={s} />} color="var(--idle)">Reset</Tag>;
-  if (tone === 'manual') return <Tag icon={<PencilLine className={s} />} color="var(--manual)">Manual</Tag>;
-  if (tone === 'exhausted') return <Tag icon={<OctagonX className={s} />} color="var(--crit)">Limit reached</Tag>;
-  if (tone === 'crit') return <Tag icon={<CircleAlert className={s} />} color="var(--crit)">Almost out</Tag>;
-  if (tone === 'warn') return <Tag icon={<TriangleAlert className={s} />} color="var(--warn)">Nearing limit</Tag>;
+  if (a.status === 'expired') return <Chip kind="unavailable" icon={<Hourglass className={s} aria-hidden />}>Reset</Chip>;
+  if (tone === 'manual') return <Chip kind="manual" icon={<PencilLine className={s} aria-hidden />}>Manual</Chip>;
+  if (tone === 'exhausted') return <Chip kind="crit" icon={<OctagonX className={s} aria-hidden />}>Limit reached</Chip>;
+  if (tone === 'crit') return <Chip kind="crit" icon={<CircleAlert className={s} aria-hidden />}>Almost out</Chip>;
+  if (tone === 'warn') return <Chip kind="warn" icon={<TriangleAlert className={s} aria-hidden />}>Nearing limit</Chip>;
   return null;
 }
 
-function FreshnessChip({ a, now }: { a: Allowance; now: Date }) {
+/** How fresh the number is, and where it came from, in words. Opens a short explanation on tap. */
+function SourceNote({ a, now }: { a: Allowance; now: Date }) {
+  const ago = a.observedAt ? formatAgo(a.observedAt, now) : null;
+  const isManual = a.verification === 'manual';
+  const isDemo = a.verification === 'fixture';
+  const label = isManual
+    ? ago
+      ? `Entered by hand · ${ago}`
+      : 'Entered by hand'
+    : isDemo
+      ? `Demo · ${ago ?? 'no reading'}`
+      : a.status === 'stale'
+        ? `Last reading ${ago ?? 'unknown'}`
+        : a.status === 'ok' && ago
+          ? `Updated ${ago}`
+          : ago
+            ? `Reading ${ago}`
+            : 'No reading yet';
   const fresh = a.status === 'ok';
-  const isFixture = a.verification === 'fixture';
-  const label = a.observedAt ? formatAgo(a.observedAt, now) : 'no reading';
   return (
-    <Tip
-      content={
-        <div className="space-y-1">
-          <div className="font-medium">{a.source.name}</div>
-          <div className="text-ink-2">{a.source.detail}</div>
-          {a.observedAt && <div className="text-ink-3">Reading from {formatFull(a.observedAt)}</div>}
-        </div>
+    <InfoPopover
+      label={`Where ${a.label} comes from`}
+      trigger={
+        <button
+          type="button"
+          className="hit inline-flex items-center gap-1.5 rounded-md text-[12.5px] text-ink-3 underline decoration-dotted underline-offset-4 hover:text-ink-2"
+          aria-label={`Source: ${a.source.name}. ${label}.`}
+        >
+          {isDemo ? (
+            <FlaskConical className="size-3.5" aria-hidden />
+          ) : isManual ? (
+            <PencilLine className="size-3.5" aria-hidden />
+          ) : (
+            <span aria-hidden className="size-1.5 rounded-full" style={{ background: fresh ? 'var(--ok)' : 'var(--idle)' }} />
+          )}
+          {label}
+        </button>
       }
     >
-      <button
-        type="button"
-        className="inline-flex items-center gap-1.5 rounded-md px-1 text-[12px] text-ink-3 hover:text-ink-2"
-        aria-label={`Source: ${a.source.name}. Reading ${label}.`}
-      >
-        {isFixture ? (
-          <FlaskConical className="size-3.5" aria-hidden />
-        ) : (
-          <span
-            aria-hidden
-            className="size-1.5 rounded-full"
-            style={{ background: fresh ? 'var(--ok)' : 'var(--idle)' }}
-          />
+      <div className="space-y-1.5">
+        <div className="font-semibold">{a.source.name}</div>
+        <p className="text-ink-2">{a.source.detail}</p>
+        {a.observedAt && <p className="text-ink-3">Reading from {formatFull(a.observedAt)}</p>}
+        {isManual && (
+          <p className="text-ink-3">You typed this number in. Nothing reads it automatically, so it can be out of date.</p>
         )}
-        {label}
-      </button>
-    </Tip>
+        {isDemo && <p className="text-ink-3">Demo data: made-up numbers for trying the dashboard, not your accounts.</p>}
+        {a.status === 'stale' && (
+          <p className="text-ink-3">This is the last reading received. It is older than expected, so the real number may be different now.</p>
+        )}
+      </div>
+    </InfoPopover>
   );
 }
 
@@ -80,24 +88,34 @@ export function Meter({ a, now, action }: { a: Allowance; now: Date; action?: Re
   const resetMs = a.resetsAt ? new Date(a.resetsAt).getTime() - now.getTime() : null;
   const fill = a.usedPercent === null ? 0 : Math.min(100, Math.max(a.usedPercent, a.usedPercent > 0 ? 1.5 : 0));
   const meterLabel = `${a.label}: ${a.usedPercent === null ? 'usage unknown' : `${formatPercent(a.usedPercent)} used`}`;
+  const pace = paceSummary(a, now);
+  const projectedTo =
+    pace && a.pace && a.usedPercent !== null
+      ? pace.state === 'may_reach'
+        ? 100
+        : Math.min(99, Math.round(a.pace.projectedAtReset ?? a.usedPercent))
+      : null;
+  const showProjection = projectedTo !== null && a.usedPercent !== null && projectedTo > fill + 1;
+  const windowStart =
+    elapsed !== null && a.windowMinutes && a.resetsAt ? new Date(new Date(a.resetsAt).getTime() - a.windowMinutes * 60000).toISOString() : null;
 
   return (
     <div className="py-4 first:pt-1" data-testid={`meter-${a.id}`} data-tone={tone} data-status={a.status}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <h4 className="text-[14.5px] font-semibold text-ink">{a.label}</h4>
+            <h4 className="t-label">{a.label}</h4>
             {a.status === 'stale' && (
-              <Tag icon={<CircleDashed className="size-3.5" />} color="var(--idle)">
+              <Chip kind="stale" icon={<CircleDashed className="size-3.5" aria-hidden />}>
                 Stale
-              </Tag>
+              </Chip>
             )}
-            {statusTag(a, tone)}
+            {statusChip(a, tone)}
             {action}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12.5px] text-ink-3">
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-ink-3">
             {a.model && a.model !== a.label && <span>{a.model}</span>}
-            <FreshnessChip a={a} now={now} />
+            <SourceNote a={a} now={now} />
           </div>
         </div>
         <div className="shrink-0 text-right">
@@ -108,9 +126,7 @@ export function Meter({ a, now, action }: { a: Allowance; now: Date; action?: Re
             </>
           ) : (
             <>
-              <div className={cx('t-figure text-[30px]', a.usedPercent === null ? 'text-ink-3' : 'text-ink')}>
-                {formatPercent(a.usedPercent)}
-              </div>
+              <div className={cx('t-figure text-[30px]', a.usedPercent === null ? 'text-ink-3' : 'text-ink')}>{formatPercent(a.usedPercent)}</div>
               <div className="mt-1 text-[12px] text-ink-3">used</div>
             </>
           )}
@@ -122,10 +138,9 @@ export function Meter({ a, now, action }: { a: Allowance; now: Date; action?: Re
           content={
             <div className="space-y-0.5">
               <div>{meterLabel}</div>
-              {elapsed !== null && a.windowMinutes && (
+              {windowStart && elapsed !== null && (
                 <div className="text-ink-2">
-                  {Math.round(elapsed * 100)}% of this window has passed (started{' '}
-                  {formatTime(new Date(new Date(a.resetsAt!).getTime() - a.windowMinutes * 60000).toISOString())}).
+                  {Math.round(elapsed * 100)}% of this window has passed (started {formatTime(windowStart)}).
                 </div>
               )}
             </div>
@@ -139,10 +154,22 @@ export function Meter({ a, now, action }: { a: Allowance; now: Date; action?: Re
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={a.usedPercent ?? undefined}
-            aria-valuetext={a.usedPercent === null ? 'Unknown' : `${formatPercent(a.usedPercent)} used`}
+            aria-valuetext={
+              a.usedPercent === null
+                ? 'Unknown'
+                : `${formatPercent(a.usedPercent)} used${elapsed !== null ? `, ${Math.round(elapsed * 100)}% of the window has passed` : ''}`
+            }
             tabIndex={0}
           >
             {tone !== 'empty' && <div className="meter-fill" data-tone={tone} data-stale={a.status === 'stale'} style={{ width: `${fill}%` }} />}
+            {showProjection && (
+              <span
+                className="meter-proj"
+                data-testid={`proj-${a.id}`}
+                style={{ left: `${fill}%`, width: `${Math.max(0, projectedTo! - fill)}%` }}
+                aria-hidden
+              />
+            )}
             {elapsed !== null && tone !== 'empty' && <span className="meter-tick" style={{ left: `${elapsed * 100}%` }} aria-hidden />}
           </div>
         </Tip>
@@ -176,9 +203,12 @@ export function Meter({ a, now, action }: { a: Allowance; now: Date; action?: Re
           </span>
         )}
       </div>
-      {(a.reason || (a.note && !isBalance)) && (
-        <p className="mt-1.5 text-[12.5px] leading-snug text-ink-3">{a.reason ?? a.note}</p>
+      {pace && (
+        <div className="mt-2.5">
+          <PaceChip a={a} now={now} />
+        </div>
       )}
+      {(a.reason || (a.note && !isBalance)) && <p className="mt-2 text-[12.5px] leading-snug text-ink-3">{a.reason ?? a.note}</p>}
     </div>
   );
 }

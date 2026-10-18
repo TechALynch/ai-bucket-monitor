@@ -1,0 +1,26 @@
+# Code owners: people or teams GitHub asks to review changes to the matching paths.
+# Copyright (c) 2026 AJACE Holdings LLC.
+#
+# EDIT BEFORE USE. Every rule below is commented out on purpose. Replace the placeholder with a
+# real GitHub user (@username) or team (@organization/team-name) that has write access, then
+# remove the leading "#" from the lines you want.
+#
+# Leave them commented until then: a rule that names an unknown user or team shows errors on this
+# file, and if "Require review from Code Owners" is switched on in branch protection it would make
+# pull requests unmergeable.
+#
+# The last matching pattern wins.
+
+# Default owner for everything.
+# *                          @OWNER_PLACEHOLDER
+
+# Release, supply-chain and security surfaces deserve a named reviewer.
+# /.github/                  @OWNER_PLACEHOLDER
+# /scripts/                  @OWNER_PLACEHOLDER
+# /package.json              @OWNER_PLACEHOLDER
+# /package-lock.json         @OWNER_PLACEHOLDER
+# /SECURITY.md               @OWNER_PLACEHOLDER
+# /LICENSE                   @OWNER_PLACEHOLDER
+# /server/auth/              @OWNER_PLACEHOLDER
+# /server/access.ts          @OWNER_PLACEHOLDER
+# /server/wifi.ts            @OWNER_PLACEHOLDER

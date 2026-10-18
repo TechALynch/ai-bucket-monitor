@@ -178,17 +178,24 @@ if (Test-Health) {
   for ($i = 0; $i -lt 20 -and (Test-Health); $i++) { Start-Sleep -Milliseconds 250 }
 }
 
-# 3. Dependencies (first run only).
-if (-not (Test-Path -LiteralPath (Join-Path $AppRoot 'node_modules'))) {
+# An installed copy comes with its dashboard built and its packages in place, and never downloads or
+# builds anything. (A source checkout has vite.config.ts; the installer doesn't ship it.)
+$indexHtml = Join-Path $AppRoot 'dist\index.html'
+$installedCopy = -not (Test-Path -LiteralPath (Join-Path $AppRoot 'vite.config.ts'))
+if ($installedCopy -and -not ((Test-Path -LiteralPath $indexHtml) -and (Test-Path -LiteralPath (Join-Path $AppRoot 'node_modules')))) {
+  Stop-WithError 'Some of AI Bucket Monitor''s program files are missing. Run its installer again to repair it; your data is kept.'
+}
+
+# 3. Dependencies (source checkout, first run only).
+if (-not $installedCopy -and -not (Test-Path -LiteralPath (Join-Path $AppRoot 'node_modules'))) {
   Write-Step 'Installing dependencies (first run only, about a minute)...'
   & npm ci --no-audit --no-fund
   if ($LASTEXITCODE -ne 0) { Stop-WithError 'Dependency installation failed. Check your internet connection and run the launcher again.' }
 }
 
-# 4. Build the dashboard if it is missing or its source changed.
-$indexHtml = Join-Path $AppRoot 'dist\index.html'
-$needBuild = $Rebuild -or -not (Test-Path -LiteralPath $indexHtml)
-if (-not $needBuild) {
+# 4. Build the dashboard if it is missing or its source changed (source checkout only).
+$needBuild = (-not $installedCopy) -and ($Rebuild -or -not (Test-Path -LiteralPath $indexHtml))
+if (-not $installedCopy -and -not $needBuild) {
   $builtAt = (Get-Item -LiteralPath $indexHtml).LastWriteTimeUtc
   $inputs = @('src', 'shared', 'public') | ForEach-Object { Join-Path $AppRoot $_ } | Where-Object { Test-Path -LiteralPath $_ }
   $newer = Get-ChildItem -LiteralPath $inputs -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $builtAt } | Select-Object -First 1
@@ -200,7 +207,8 @@ if (-not $needBuild) {
 }
 if ($needBuild) {
   Write-Step 'Building the dashboard...'
-  & npx vite build --logLevel warn
+  # --no: use the vite that "npm ci" installed, and never fetch one from the registry.
+  & npx --no -- vite build --logLevel warn
   if ($LASTEXITCODE -ne 0) { Stop-WithError 'The dashboard build failed. Run "npm run build" in this folder to see details.' }
 }
 

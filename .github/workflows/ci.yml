@@ -1,0 +1,140 @@
+# Continuous integration for AI Bucket Monitor.
+# Copyright (c) 2026 AJACE Holdings LLC. MIT License (see LICENSE).
+#
+# Runs on every push to main and on every pull request that targets main.
+# It uses no secrets and requests read-only access to the repository.
+#
+# Windows is the only supported platform (the launcher, the installer and the PowerShell
+# helpers are Windows-only), so every job runs on windows-latest.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Nothing by default. Each job below asks for exactly what it needs.
+permissions: {}
+
+# A newer push to the same pull request replaces the older run. Runs on main are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NO_UPDATE_NOTIFIER: '1'
+  npm_config_fund: 'false'
+
+jobs:
+  verify:
+    name: Typecheck, unit tests, build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # package.json "engines" asks for Node >= 24.7.0. The 24.x line satisfies that and
+      # keeps CI on the same major version the app is developed on.
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.x
+          cache: npm
+
+      # --ignore-scripts: no dependency in package-lock.json needs an install script to build or
+      # test (the only package with one is fsevents, which is macOS-only and optional).
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit and integration tests (Vitest)
+        run: npm test
+
+      - name: Build the dashboard
+        run: npm run build
+
+  e2e:
+    name: Browser tests (Playwright)
+    # Runs only after the unit tests pass: no Windows minutes spent on a change that already fails.
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # playwright.config.ts defaults to the Microsoft Edge channel used on the developer PC.
+      # The config reads PW_CHANNEL, so CI uses Playwright's own Chromium without any config change.
+      PW_CHANNEL: chromium
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The server serves the built dashboard from dist/. The typecheck already runs in the
+      # verify job, so only the Vite build is repeated here.
+      - name: Build the dashboard
+        run: npx --no-install vite build
+
+      - name: Install Playwright Chromium
+        run: npx --no-install playwright install chromium
+
+      - name: Browser tests and accessibility scans
+        run: npm run test:e2e
+
+      - name: Upload test results
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-test-results
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Catches a broken packaging step on the pull request that breaks it, not on release day.
+  # It builds and verifies the program folder only; it does not compile or sign an installer.
+  package-smoke:
+    name: Packaging smoke test (program folder only)
+    # Runs only after the unit tests pass: no Windows minutes spent on a change that already fails.
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # Typechecks, builds the dashboard, compiles the tray host, writes the notices and checks the
+      # staged folder for missing or forbidden files.
+      - name: Stage the app
+        run: npm run package:stage

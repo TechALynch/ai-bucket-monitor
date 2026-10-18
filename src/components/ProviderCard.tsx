@@ -1,22 +1,11 @@
 import { useState } from 'react';
 import { Collapsible, DropdownMenu } from 'radix-ui';
-import {
-  ChevronDown,
-  Ellipsis,
-  ExternalLink,
-  Info,
-  Pencil,
-  Plug,
-  Plus,
-  Power,
-  RefreshCw,
-  Terminal,
-} from 'lucide-react';
+import { ChevronDown, Ellipsis, ExternalLink, Info, Pencil, Plug, Plus, Power, RefreshCw, Terminal } from 'lucide-react';
 import type { Allowance, ProviderSnapshot } from '../../shared/types.ts';
-import { connectionLabel, connectionTone, formatAgo, formatFull } from '../lib/format.ts';
+import { connectionLabel, connectionTone, formatAgo, formatFull, nextStepFor } from '../lib/format.ts';
 import { Meter } from './Meter.tsx';
 import { ProviderMark } from './ProviderLogo.tsx';
-import { Button, IconButton, Spinner, Tip, cx } from './ui.tsx';
+import { Button, IconButton, InfoPopover, Spinner, Tip, cx } from './ui.tsx';
 
 const TONE_COLOR = { live: 'var(--ok)', pending: 'var(--warn)', problem: 'var(--crit)', neutral: 'var(--idle)' } as const;
 
@@ -36,7 +25,7 @@ function ExtLink({ href, children }: { href: string; children: React.ReactNode }
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 rounded-md text-[13px] font-medium text-ink-2 underline-offset-4 hover:text-ink hover:underline"
+      className="hit inline-flex items-center gap-1 rounded-md text-[13px] font-medium text-ink-2 underline-offset-4 hover:text-ink hover:underline"
     >
       {children}
       <ExternalLink className="size-3.5" aria-hidden />
@@ -47,60 +36,55 @@ function ExtLink({ href, children }: { href: string; children: React.ReactNode }
 
 function SetupCallout({ p, actions, busy }: { p: ProviderSnapshot; actions: CardActions; busy: string | null }) {
   const run = (key: string, fn: () => Promise<void>) => ({ busy: busy === key, onClick: () => void fn() });
-  if (p.connection === 'needs_setup' && p.provider === 'claude') {
+  const step = nextStepFor(p);
+  if (!step) return null;
+  if (step.kind === 'turnOn') {
     return (
-      <div className="rounded-xl border border-line bg-surface-2 p-4">
-        <p className="text-[13.5px] leading-relaxed text-ink-2">
-          Claude Code knows your 5-hour and weekly usage after every reply. Connecting installs a small Claude Code plugin from
-          this app's folder, which works in the desktop app and the terminal, and records only those numbers on this PC. Your
-          settings are backed up first, and any status line you already use keeps working.
-        </p>
-        <Button variant="primary" className="mt-3" icon={<Plug className="size-4" />} {...run('connect', actions.connect)}>
-          Connect Claude Code
-        </Button>
-      </div>
-    );
-  }
-  if (p.connection === 'signed_out' && (p.provider === 'claude' || p.provider === 'openai')) {
-    return (
-      <div className="rounded-xl border border-line bg-surface-2 p-4">
-        <p className="text-[13.5px] leading-relaxed text-ink-2">
-          Sign-in opens a terminal running{' '}
-          <code className="rounded bg-surface-3 px-1 py-px text-[12.5px] text-ink">{p.provider === 'claude' ? 'claude auth login' : 'codex login'}</code>, which takes you to{' '}
-          {p.provider === 'claude' ? "Claude's" : "OpenAI's"} own sign-in page. This dashboard never sees your password or tokens.
-        </p>
-        <Button variant="primary" className="mt-3" icon={<Terminal className="size-4" />} {...run('signin', actions.signIn)}>
-          Sign in with {p.provider === 'claude' ? 'Claude' : 'ChatGPT'}
-        </Button>
-      </div>
-    );
-  }
-  if (p.provider === 'gemini' && ((p.connection === 'manual_only' && !p.liveCapable) || p.connection === 'signed_out')) {
-    const installed = p.connection === 'signed_out';
-    return (
-      <div className="rounded-xl border border-line bg-surface-2 p-4">
-        <p className="text-[13.5px] leading-relaxed text-ink-2">
-          {installed
-            ? 'The Antigravity CLI is installed but not signed in. Signing in opens it in a terminal, where you sign in with your Google account.'
-            : "Google shares Gemini quotas with local tools only through its Antigravity CLI. Setting it up opens a terminal that runs Google's official installer, then starts the CLI so you can sign in with your Google account. Reading quotas never uses them."}
-        </p>
-        <Button variant="primary" className="mt-3" icon={<Terminal className="size-4" />} {...run('signin', actions.signIn)}>
-          {installed ? 'Sign in to Antigravity CLI' : 'Set up live Gemini quotas'}
-        </Button>
-      </div>
-    );
-  }
-  if (p.connection === 'disabled') {
-    return (
-      <div className="rounded-xl border border-line bg-surface-2 p-4">
-        <p className="text-[13.5px] text-ink-2">Monitoring is off for {p.displayName}. Nothing is checked until you turn it back on.</p>
+      <div className="inset p-4">
+        <p className="t-body">Monitoring is off for {p.displayName}. Nothing is checked until you turn it back on.</p>
         <Button className="mt-3" icon={<Power className="size-4" />} {...run('connect', actions.connect)}>
           Turn on monitoring
         </Button>
       </div>
     );
   }
-  return null;
+  if (step.kind === 'connect') {
+    return (
+      <div className="inset p-4">
+        <p className="t-body">
+          Claude Code knows your 5-hour and weekly usage after every reply. Connecting installs a small Claude Code plugin from this
+          app&apos;s folder, which works in the desktop app and the terminal, and records only those numbers on this PC. Your settings
+          are backed up first, and any status line you already use keeps working.
+        </p>
+        <Button variant="primary" className="mt-3" icon={<Plug className="size-4" />} {...run('connect', actions.connect)}>
+          {step.label}
+        </Button>
+      </div>
+    );
+  }
+  // Sign in (Claude, ChatGPT) or set up the Antigravity CLI (Gemini).
+  const body =
+    p.provider === 'gemini' ? (
+      p.connection === 'signed_out' ? (
+        'The Antigravity CLI is installed but not signed in. Signing in opens it in a terminal, where you sign in with your Google account.'
+      ) : (
+        "Google shares Gemini quotas with local tools only through its Antigravity CLI. Setting it up opens a terminal that runs Google's official installer, then starts the CLI so you can sign in with your Google account. Reading quotas never uses them."
+      )
+    ) : (
+      <>
+        Sign-in opens a terminal running{' '}
+        <code className="rounded bg-surface-3 px-1 py-px text-[12.5px] text-ink">{p.provider === 'claude' ? 'claude auth login' : 'codex login'}</code>, which
+        takes you to {p.provider === 'claude' ? "Claude's" : "OpenAI's"} own sign-in page. This dashboard never sees your password or tokens.
+      </>
+    );
+  return (
+    <div className="inset p-4">
+      <p className="t-body">{body}</p>
+      <Button variant="primary" className="mt-3" icon={<Terminal className="size-4" />} {...run('signin', actions.signIn)}>
+        {step.label}
+      </Button>
+    </div>
+  );
 }
 
 export function ProviderCard({
@@ -109,6 +93,7 @@ export function ProviderCard({
   actions,
   index,
   onThisPc = true,
+  canEdit = true,
 }: {
   p: ProviderSnapshot;
   now: Date;
@@ -116,6 +101,8 @@ export function ProviderCard({
   index: number;
   /** False on a phone: actions that run programs on the laptop are hidden. */
   onThisPc?: boolean;
+  /** False on a view-only device: manual values can't be added or changed from here. */
+  canEdit?: boolean;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const tone = connectionTone(p);
@@ -139,11 +126,7 @@ export function ProviderCard({
   const manualAllowances = p.allowances.filter((a) => a.verification === 'manual');
   const primarySource = providerAllowances[0]?.source.name;
   const showEmpty = p.allowances.length === 0 && p.connection !== 'disabled';
-  const hasCallout =
-    (p.connection === 'needs_setup' && p.provider === 'claude') ||
-    (p.connection === 'signed_out' && (p.provider === 'claude' || p.provider === 'openai')) ||
-    (p.provider === 'gemini' && ((p.connection === 'manual_only' && !p.liveCapable) || p.connection === 'signed_out')) ||
-    p.connection === 'disabled';
+  const hasCallout = nextStepFor(p) !== null;
 
   return (
     <section
@@ -159,12 +142,10 @@ export function ProviderCard({
         <ProviderMark provider={p.provider} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <h3 id={`card-${p.provider}-title`} className="text-[17px] font-semibold tracking-[-0.01em] text-ink">
+            <h3 id={`card-${p.provider}-title`} className="t-title">
               {p.displayName}
             </h3>
-            {p.plan && (
-              <span className="rounded-md border border-line px-1.5 py-px text-[12px] font-medium text-ink-2">{p.plan}</span>
-            )}
+            {p.plan && <span className="rounded-md border border-line px-1.5 py-px text-[12px] font-medium text-ink-2">{p.plan}</span>}
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] text-ink-2" data-testid={`status-${p.provider}`}>
             <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: TONE_COLOR[tone] }} />
@@ -194,11 +175,17 @@ export function ProviderCard({
               <DropdownMenu.Content
                 align="end"
                 sideOffset={4}
-                className="z-50 min-w-56 rounded-xl border border-line-strong bg-surface-3 p-1 text-[13.5px] text-ink shadow-xl"
+                className="z-50 min-w-56 max-w-[min(20rem,calc(100vw-24px))] rounded-xl border border-line-strong bg-surface-3 p-1 text-[13.5px] text-ink shadow-xl"
               >
-                <MenuItem onSelect={actions.addManual} icon={<Plus className="size-4" />}>
-                  Add a manual value
-                </MenuItem>
+                {canEdit ? (
+                  <MenuItem onSelect={actions.addManual} icon={<Plus className="size-4" />}>
+                    Add a manual value
+                  </MenuItem>
+                ) : (
+                  <MenuItem disabled icon={<Plus className="size-4" />} hint="View only here. Add values on the laptop.">
+                    Add a manual value
+                  </MenuItem>
+                )}
                 <MenuItem onSelect={actions.showSources} icon={<Info className="size-4" />}>
                   Data source details
                 </MenuItem>
@@ -232,7 +219,7 @@ export function ProviderCard({
 
       <div className={cx('flex flex-1 flex-col px-5 pb-2', hasCallout ? 'pt-4' : 'pt-3')}>
         {onThisPc && p.suggestion && !hasCallout && (
-          <div className="mb-3 rounded-xl border border-line bg-surface-2 p-3.5" data-testid={`suggestion-${p.provider}`}>
+          <div className="inset mb-3 p-3.5" data-testid={`suggestion-${p.provider}`}>
             <p className="text-[13px] leading-relaxed text-ink-2">{p.suggestion.text}</p>
             <Button size="sm" className="mt-2.5" icon={<Terminal className="size-4" />} busy={busy === 'signin'} onClick={() => void wrapped.signIn()}>
               {p.suggestion.actionLabel}
@@ -242,9 +229,7 @@ export function ProviderCard({
         {onThisPc ? (
           <SetupCallout p={p} actions={wrapped} busy={busy} />
         ) : hasCallout ? (
-          <div className="rounded-xl border border-line bg-surface-2 p-4 text-[13.5px] leading-relaxed text-ink-2">
-            {p.connectionDetail} Set this up on the laptop itself.
-          </div>
+          <div className="inset p-4 text-[13.5px] leading-relaxed text-ink-2">{p.connectionDetail} Set this up on the laptop itself.</div>
         ) : null}
 
         {providerAllowances.length > 0 && (
@@ -263,14 +248,16 @@ export function ProviderCard({
                 a={a}
                 now={now}
                 action={
-                  <button
-                    type="button"
-                    onClick={() => actions.editManual(a.id)}
-                    className="inline-flex h-[22px] items-center gap-1 rounded-full px-2 text-[12px] text-ink-3 hover:bg-surface-2 hover:text-ink"
-                    aria-label={`Edit manual value ${a.label}`}
-                  >
-                    <Pencil className="size-3.5" aria-hidden /> Edit
-                  </button>
+                  canEdit ? (
+                    <button
+                      type="button"
+                      onClick={() => actions.editManual(a.id)}
+                      className="hit inline-flex h-[22px] items-center gap-1 rounded-full px-2 text-[12px] text-ink-3 hover:bg-surface-2 hover:text-ink"
+                      aria-label={`Edit manual value ${a.label}`}
+                    >
+                      <Pencil className="size-3.5" aria-hidden /> Edit
+                    </button>
+                  ) : null
                 }
               />
             ))}
@@ -281,7 +268,9 @@ export function ProviderCard({
           <div className="flex flex-col items-start gap-3 rounded-xl border border-dashed border-line-strong px-4 py-4">
             <p className="text-[13.5px] leading-relaxed text-ink-2">
               {p.connection === 'manual_only'
-                ? `You can record a value you read on ${p.displayName}'s own pages. It will be labeled as manual.`
+                ? canEdit
+                  ? `You can record a value you read on ${p.displayName}'s own pages. It will be labeled as manual.`
+                  : `${p.displayName}'s numbers can't be read automatically. Values typed in on the laptop show up here, labeled as manual.`
                 : p.connection === 'waiting'
                   ? 'No readings yet.'
                   : p.connection === 'error'
@@ -294,9 +283,11 @@ export function ProviderCard({
                   Try again
                 </Button>
               )}
-              <Button size="sm" icon={<Plus className="size-3.5" />} onClick={actions.addManual}>
-                Add a manual value
-              </Button>
+              {canEdit && (
+                <Button size="sm" icon={<Plus className="size-3.5" />} onClick={actions.addManual}>
+                  Add a manual value
+                </Button>
+              )}
             </div>
           </div>
         )}
@@ -308,11 +299,17 @@ export function ProviderCard({
                 <dt className="text-ink-3">{i.label}</dt>
                 <dd className="text-right text-ink-2">
                   {i.hint ? (
-                    <Tip content={i.hint}>
-                      <span tabIndex={0} className="cursor-help underline decoration-dotted underline-offset-4">
-                        {i.value}
-                      </span>
-                    </Tip>
+                    <InfoPopover
+                      label={i.label}
+                      align="end"
+                      trigger={
+                        <button type="button" className="hit rounded-md underline decoration-dotted underline-offset-4">
+                          {i.value}
+                        </button>
+                      }
+                    >
+                      <p className="text-ink-2">{i.hint}</p>
+                    </InfoPopover>
                   ) : (
                     i.value
                   )}
@@ -324,7 +321,7 @@ export function ProviderCard({
 
         {p.unsupported.length > 0 && (
           <Collapsible.Root className="border-t border-line">
-            <Collapsible.Trigger className="group flex w-full items-center justify-between py-3 text-left text-[13px] font-medium text-ink-2 hover:text-ink">
+            <Collapsible.Trigger className="group flex min-h-[40px] w-full items-center justify-between py-2 text-left text-[13px] font-medium text-ink-2 hover:text-ink">
               <span>Not tracked automatically ({p.unsupported.length})</span>
               <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden />
             </Collapsible.Trigger>
@@ -355,30 +352,51 @@ export function ProviderCard({
             </ExtLink>
           ))}
         </div>
-        <Tip
-          content={
-            p.lastSuccessAt
-              ? `Last successful check ${formatFull(p.lastSuccessAt)}${primarySource ? ` via ${primarySource}` : ''}`
-              : 'No successful check yet'
+        <InfoPopover
+          label={`Last check of ${p.displayName}`}
+          align="end"
+          trigger={
+            <button type="button" className="hit rounded-md text-[12px] text-ink-3 hover:text-ink-2" data-testid={`checked-${p.provider}`}>
+              {p.lastSuccessAt ? `Checked ${formatAgo(p.lastSuccessAt, now)}` : 'Not checked yet'}
+            </button>
           }
         >
-          <span tabIndex={0} className="text-[12px] text-ink-3" data-testid={`checked-${p.provider}`}>
-            {p.lastSuccessAt ? `Checked ${formatAgo(p.lastSuccessAt, now)}` : 'Not checked yet'}
-          </span>
-        </Tip>
+          <p className="text-ink-2">
+            {p.lastSuccessAt
+              ? `Last successful check ${formatFull(p.lastSuccessAt)}${primarySource ? ` via ${primarySource}` : ''}.`
+              : 'No successful check yet.'}
+          </p>
+          {p.nextRefreshAt && <p className="mt-1.5 text-ink-3">Next automatic check: {formatFull(p.nextRefreshAt)}.</p>}
+        </InfoPopover>
       </footer>
     </section>
   );
 }
 
-function MenuItem({ children, icon, onSelect }: { children: React.ReactNode; icon: React.ReactNode; onSelect: () => void }) {
+function MenuItem({
+  children,
+  icon,
+  onSelect,
+  disabled,
+  hint,
+}: {
+  children: React.ReactNode;
+  icon: React.ReactNode;
+  onSelect?: () => void;
+  disabled?: boolean;
+  hint?: string;
+}) {
   return (
     <DropdownMenu.Item
       onSelect={onSelect}
-      className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-ink-2 outline-none data-[highlighted]:bg-surface-2 data-[highlighted]:text-ink"
+      disabled={disabled}
+      className="flex min-h-[40px] cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2.5 text-ink-2 outline-none data-[disabled]:cursor-default data-[disabled]:opacity-70 data-[highlighted]:bg-surface-2 data-[highlighted]:text-ink"
     >
-      <span className="text-ink-3">{icon}</span>
-      {children}
+      <span className="mt-0.5 text-ink-3">{icon}</span>
+      <span>
+        {children}
+        {hint && <span className="mt-0.5 block text-[12.5px] leading-snug text-ink-3">{hint}</span>}
+      </span>
     </DropdownMenu.Item>
   );
 }

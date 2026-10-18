@@ -55,7 +55,7 @@ if (Test-Path -LiteralPath $tokenFile) {
     if (-not (($health.proof -is [string]) -and ($health.proof -ceq $expected))) { throw 'not our server' }
     Invoke-RestMethod -Method Post -Uri "$url/api/internal/shutdown" -Headers @{ 'X-Shutdown-Token' = $token } `
       -ContentType 'application/json' -Body '{}' -TimeoutSec 5 -UseBasicParsing | Out-Null
-    for ($i = 0; $i -lt 25; $i++) {
+    for ($i = 0; $i -lt 50; $i++) {
       if (-not (Get-Process -Id $target -ErrorAction SilentlyContinue)) { $stopped = $true; break }
       Start-Sleep -Milliseconds 200
     }
@@ -66,7 +66,11 @@ if (Test-Path -LiteralPath $tokenFile) {
 
 if (-not $stopped) {
   Stop-Process -Id $target -Force -ErrorAction SilentlyContinue
-  $stopped = -not (Get-Process -Id $target -ErrorAction SilentlyContinue)
+  # A process that was just ended can still be listed for a moment; wait for it to go.
+  for ($i = 0; $i -lt 25; $i++) {
+    if (-not (Get-Process -Id $target -ErrorAction SilentlyContinue)) { $stopped = $true; break }
+    Start-Sleep -Milliseconds 200
+  }
 }
 # A second server of ours on the port (two were started at once): end it too.
 if ($listener -and $listener -ne $target) { Stop-Process -Id $listener -Force -ErrorAction SilentlyContinue }

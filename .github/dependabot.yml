@@ -1,0 +1,54 @@
+# Dependabot: weekly update pull requests for npm packages and for the pinned GitHub Actions.
+# Copyright (c) 2026 AJACE Holdings LLC. MIT License (see LICENSE).
+#
+# Every action in .github/workflows is pinned to a full commit SHA with the version in a
+# comment. Dependabot understands that form and rewrites both the SHA and the comment.
+#
+# "cooldown" makes Dependabot wait a few days after a new release before proposing it. That
+# gives the community time to spot a compromised release. It does not delay security updates.
+
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/New_York
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: deps
+    groups:
+      # Minor and patch updates arrive as one pull request per ecosystem and kind.
+      # Major updates stay separate so each one gets its own review.
+      npm-production:
+        dependency-type: production
+        update-types:
+          - minor
+          - patch
+      npm-development:
+        dependency-type: development
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/New_York
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      github-actions:
+        patterns:
+          - '*'

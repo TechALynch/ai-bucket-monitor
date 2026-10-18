@@ -1,21 +1,24 @@
-import { FlaskConical, LogOut, Pause, RefreshCw, Settings } from 'lucide-react';
-import type { Allowance, DashboardPayload, ProviderSnapshot } from '../../shared/types.ts';
+import { CircleAlert, Eye, FlaskConical, LogOut, OctagonX, Pause, RefreshCw, Settings } from 'lucide-react';
+import type { Allowance, AlertSettings, AlertsPayload, DashboardPayload, ProviderSnapshot } from '../../shared/types.ts';
 import {
   connectionLabel,
   connectionTone,
   formatDuration,
   formatPercent,
-  formatTime,
+  formatTimeWithZone,
   formatWhen,
   severity,
 } from '../lib/format.ts';
+import type { ViewId } from '../lib/hooks.ts';
+import { AlertsPanel } from './AlertsPanel.tsx';
+import { Nav } from './Nav.tsx';
 import { ProviderLogo } from './ProviderLogo.tsx';
-import { Button, IconButton, Tip } from './ui.tsx';
+import { Button, IconButton, InfoPopover, Tip } from './ui.tsx';
 
 /** The app mark: a bucket with its fill line. */
 export function AppMark({ size = 30 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="shrink-0">
       <rect x="0.5" y="0.5" width="31" height="31" rx="9" fill="var(--surface-2)" stroke="var(--line-strong)" />
       <path d="M8.5 10.5h15l-1.6 12.2a2 2 0 0 1-2 1.8h-7.8a2 2 0 0 1-2-1.8z" fill="none" stroke="var(--text)" strokeWidth="1.6" strokeLinejoin="round" />
       <path d="M10.2 16.2h11.6l-.86 6.4a1 1 0 0 1-1 .9h-7.9a1 1 0 0 1-1-.9z" fill="var(--ok)" />
@@ -49,7 +52,7 @@ function describeTightest(providers: ProviderSnapshot[], now: Date): { text: str
   const used = top.usedPercent!;
   if (used >= 100) {
     return {
-      text: `${name} is used up${stale}.${resetText ? ` Available again ${soon ? resetText : `${resetText}`}.` : ''}`,
+      text: `${name} is used up${stale}.${resetText ? ` Available again ${resetText}.` : ''}`,
       level: 'crit',
     };
   }
@@ -62,59 +65,115 @@ function describeTightest(providers: ProviderSnapshot[], now: Date): { text: str
 
 const TONE_COLOR = { live: 'var(--ok)', pending: 'var(--warn)', problem: 'var(--crit)', neutral: 'var(--idle)' } as const;
 
+/** A small "View only" label that explains itself on tap, shown on devices that can't change anything. */
+function ViewOnlyPill() {
+  return (
+    <InfoPopover
+      label="Why this device is view only"
+      align="start"
+      trigger={
+        <button type="button" data-testid="view-only-pill" className="chip hit mt-0.5 w-fit" data-kind="neutral">
+          <Eye className="size-3.5" aria-hidden />
+          View only
+        </button>
+      }
+    >
+      <div className="space-y-2">
+        <p className="font-semibold">This device can look, not change</p>
+        <p className="text-ink-2">
+          You can see all of your usage and refresh the readings here. Changing settings, adding manual values, and connecting
+          accounts is done on the laptop that runs the monitor.
+        </p>
+        <p className="text-[12.5px] text-ink-3">
+          To allow changes from other devices, open Settings on the laptop and look under Access.
+        </p>
+      </div>
+    </InfoPopover>
+  );
+}
+
 export function Header({
   data,
   now,
+  view,
   refreshing,
+  canEdit,
+  alerts,
+  alertSettings,
   onRefreshAll,
   onOpenSettings,
+  onOpenAlertSettings,
+  onMarkAlertsRead,
+  onAlertsOpened,
   onLogout,
   canSignOut = true,
 }: {
   data: DashboardPayload | null;
   now: Date;
+  view: ViewId;
   refreshing: boolean;
+  /** False on a view-only device: shows the "View only" label. */
+  canEdit: boolean;
+  alerts: AlertsPayload | null;
+  alertSettings: AlertSettings | null;
   onRefreshAll: () => void;
   onOpenSettings: () => void;
+  onOpenAlertSettings: () => void;
+  onMarkAlertsRead: () => Promise<void>;
+  /** The alerts list was opened: a good moment to fetch the newest ones. */
+  onAlertsOpened: () => void;
   onLogout: () => void;
   /** False in no-password mode, where signing out would sign straight back in. */
   canSignOut?: boolean;
 }) {
-  const providers = data?.providers ?? [];
-  const latest = providers.map((p) => p.lastSuccessAt).filter((t): t is string => Boolean(t)).sort().pop() ?? null;
-  const headline = data ? describeTightest(providers, now) : null;
-  const connected = providers.filter((p) => p.connection === 'connected').length;
-
   return (
     <header>
       {data?.fixtureMode && (
         <div
           role="status"
-          className="mb-5 flex items-center gap-2.5 rounded-xl border border-[color-mix(in_oklab,var(--warn)_45%,transparent)] bg-[color-mix(in_oklab,var(--warn)_10%,transparent)] px-4 py-2.5 text-[13.5px] text-ink"
+          className="mb-5 flex items-start gap-2.5 rounded-xl border border-[color-mix(in_oklab,var(--warn)_45%,transparent)] bg-[color-mix(in_oklab,var(--warn)_10%,transparent)] px-4 py-2.5 text-[13.5px] leading-snug text-ink"
         >
-          <FlaskConical className="size-4 shrink-0 text-warn" aria-hidden />
-          Demo data. These numbers are test fixtures, not your accounts. Restart without demo mode to see real usage.
+          <FlaskConical className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />
+          <span>Demo data. These numbers are test fixtures, not your accounts. Restart without demo mode to see real usage.</span>
         </div>
       )}
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex items-center gap-3">
+      <div className="appbar">
+        <div className="appbar-brand flex min-w-0 items-center gap-3">
           <AppMark size={36} />
-          <div>
-            <h1 className="t-wordmark text-[17px] leading-tight text-ink sm:text-[21px]">AI Bucket Monitor</h1>
-            <p className="text-[12.5px] text-ink-3 sm:text-[13.5px]">Your AI subscriptions. One place.</p>
+          <div className="min-w-0">
+            <h1 className="t-wordmark text-[16px] leading-tight text-ink max-sm:[font-stretch:100%] sm:text-[21px]">AI Bucket Monitor</h1>
+            {canEdit ? (
+              <p className="hidden text-[13px] text-ink-3 sm:block">Your AI subscriptions. One place.</p>
+            ) : (
+              <ViewOnlyPill />
+            )}
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
+
+        <Nav view={view} className="appbar-nav" />
+
+        <div className="appbar-refresh">
           <Button
             variant="primary"
             onClick={onRefreshAll}
             busy={refreshing}
             icon={<RefreshCw className="size-4" aria-hidden />}
-            className="max-sm:px-2.5"
+            className="max-sm:w-[40px] max-sm:px-0"
             aria-label="Refresh all"
           >
             <span className="max-sm:hidden">Refresh all</span>
           </Button>
+        </div>
+
+        <div className="appbar-tools flex items-center gap-0.5 sm:gap-1">
+          <AlertsPanel
+            payload={alerts}
+            settings={alertSettings}
+            now={now}
+            onMarkAllRead={onMarkAlertsRead}
+            onOpenSettings={onOpenAlertSettings}
+            onOpened={onAlertsOpened}
+          />
           <Tip content="Settings">
             <IconButton label="Settings" onClick={onOpenSettings}>
               <Settings className="size-[18px]" aria-hidden />
@@ -129,61 +188,83 @@ export function Header({
           )}
         </div>
       </div>
+    </header>
+  );
+}
 
-      <div className="mt-8 grid gap-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
-        <p
-          className="t-headline max-w-[34ch] text-[clamp(22px,2.6vw,30px)] text-ink"
-          data-testid="headline"
-          data-level={headline?.level ?? 'none'}
-          aria-live="polite"
-        >
-          {headline ? headline.text : <span className="skeleton inline-block h-8 w-[min(520px,80vw)] align-middle" />}
-        </p>
-        <div className="flex flex-col gap-2 text-[13px] text-ink-3 lg:items-end">
-          <span>
-            {latest ? (
-              <>
-                Updated <time dateTime={latest}>{formatTime(latest)}</time> ET
-              </>
+/** The one-sentence summary at the top of the Overview, with when it was last updated. */
+export function Headline({ data, now }: { data: DashboardPayload | null; now: Date }) {
+  const providers = data?.providers ?? [];
+  const latest = providers.map((p) => p.lastSuccessAt).filter((t): t is string => Boolean(t)).sort().pop() ?? null;
+  const headline = data ? describeTightest(providers, now) : null;
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+      <p
+        className="t-headline max-w-[34ch] text-[clamp(22px,2.6vw,30px)] text-ink"
+        data-testid="headline"
+        data-level={headline?.level ?? 'none'}
+        aria-live="polite"
+      >
+        {headline ? (
+          <>
+            {headline.level === 'crit' && <OctagonX className="mr-2 inline size-[0.8em] -translate-y-px text-crit" aria-hidden />}
+            {headline.level === 'warn' && <CircleAlert className="mr-2 inline size-[0.8em] -translate-y-px text-warn" aria-hidden />}
+            {headline.text}
+          </>
+        ) : (
+          <span className="skeleton inline-block h-8 w-[min(520px,80vw)] align-middle" />
+        )}
+      </p>
+      <div className="flex flex-col gap-1.5 text-[13px] text-ink-3 lg:items-end">
+        <span>
+          {latest ? (
+            <>
+              Updated <time dateTime={latest}>{formatTimeWithZone(latest)}</time>
+            </>
+          ) : (
+            'Not updated yet'
+          )}
+        </span>
+        {data && (
+          <span className="inline-flex items-center gap-1.5">
+            {data.monitoring.enabled ? (
+              <>Auto-refresh every {data.monitoring.intervalMinutes} min</>
             ) : (
-              'Not updated yet'
+              <>
+                <Pause className="size-3.5" aria-hidden /> Monitoring paused
+              </>
             )}
           </span>
-          {data && (
-            <span className="inline-flex items-center gap-1.5">
-              {data.monitoring.enabled ? (
-                <>Auto-refresh every {data.monitoring.intervalMinutes} min</>
-              ) : (
-                <>
-                  <Pause className="size-3.5" aria-hidden /> Monitoring paused
-                </>
-              )}
-            </span>
-          )}
-        </div>
+        )}
       </div>
+    </div>
+  );
+}
 
-      <nav aria-label={`Providers: ${connected} of ${providers.length} live`} className="mt-5 flex flex-wrap gap-2">
-        {providers.map((p) => {
-          const tone = connectionTone(p);
-          return (
-            <a
-              key={p.provider}
-              href={`#card-${p.provider}`}
-              onClick={(e) => {
-                e.preventDefault();
-                document.getElementById(`card-${p.provider}-title`)?.closest('section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }}
-              className="inline-flex h-8 items-center gap-2 rounded-full border border-line bg-surface px-3 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink"
-            >
-              <ProviderLogo provider={p.provider} size={14} />
-              <span className="font-medium text-ink">{p.displayName}</span>
-              <span aria-hidden className="size-1.5 rounded-full" style={{ background: TONE_COLOR[tone] }} />
-              <span>{connectionLabel(p)}</span>
-            </a>
-          );
-        })}
-      </nav>
-    </header>
+/** One chip per provider with its connection state; each jumps to that provider's card. */
+export function ProviderStrip({ providers }: { providers: ProviderSnapshot[] }) {
+  const connected = providers.filter((p) => p.connection === 'connected').length;
+  return (
+    <nav aria-label={`Providers: ${connected} of ${providers.length} live`} className="flex flex-wrap gap-2">
+      {providers.map((p) => {
+        const tone = connectionTone(p);
+        return (
+          <a
+            key={p.provider}
+            href={`#card-${p.provider}`}
+            onClick={(e) => {
+              e.preventDefault();
+              document.getElementById(`card-${p.provider}-title`)?.closest('section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-line bg-surface px-3.5 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink sm:min-h-8 sm:px-3"
+          >
+            <ProviderLogo provider={p.provider} size={14} />
+            <span className="font-medium text-ink">{p.displayName}</span>
+            <span aria-hidden className="size-1.5 rounded-full" style={{ background: TONE_COLOR[tone] }} />
+            <span>{connectionLabel(p)}</span>
+          </a>
+        );
+      })}
+    </nav>
   );
 }

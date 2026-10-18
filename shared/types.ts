@@ -59,6 +59,27 @@ export interface Allowance {
   reason: string | null;
   /** Optional short note shown beneath the meter. */
   note?: string | null;
+  /** An estimate of when this window may fill up at the recent pace (provider-reported values only). */
+  pace?: PaceEstimate | null;
+}
+
+/**
+ * An estimate, never a promise. It is computed from this dashboard's own recent readings of a
+ * provider-reported window, and only when enough of them exist.
+ */
+export interface PaceEstimate {
+  /** `idle`: no meaningful change lately. `on_track`: not expected to fill before the reset. `may_reach`: expected to fill before the reset. */
+  state: 'idle' | 'on_track' | 'may_reach';
+  /** Percentage points of this window used per hour, over the lookback. */
+  ratePerHour: number;
+  /** When the window would reach 100% at this rate; null when idle. */
+  projectedFullAt: string | null;
+  /** Where the window would be at its reset at this rate (may exceed 100); null when the reset time is unknown or idle. */
+  projectedAtReset: number | null;
+  confidence: 'low' | 'medium' | 'high';
+  /** How much time the estimate looked at, and how many readings it used. */
+  basedOnMinutes: number;
+  samples: number;
 }
 
 export type ConnectionState =
@@ -133,6 +154,7 @@ export interface DashboardPayload {
   fixtureMode: boolean;
   monitoring: { enabled: boolean; intervalMinutes: number };
   providers: ProviderSnapshot[];
+  recommendation?: Recommendation | null;
 }
 
 export interface ManualEntry {
@@ -145,6 +167,8 @@ export interface ManualEntry {
   remaining: number | null;
   resetsAt: string | null;
   note: string | null;
+  /** Which kind of limit this is, when the person said (a Gemini app 5-hour or weekly limit, for example). */
+  windowType?: 'five_hour' | 'daily' | 'weekly' | 'monthly' | null;
   updatedAt: string;
 }
 
@@ -154,9 +178,158 @@ export interface AppSettings {
   monitoringEnabled: boolean;
   refreshIntervalMinutes: number;
   theme: ThemePreference;
-  notificationsEnabled: boolean;
-  notifyThresholdPercent: number;
+  alerts: AlertSettings;
   providers: Record<ProviderId, { enabled: boolean }>;
+  /** The first-run checklist was finished or dismissed. */
+  onboardingCompleted: boolean;
+}
+
+export interface AlertSettings {
+  enabled: boolean;
+  /** Percent-used levels that raise an alert once per window, ascending (for example 80 and 95). */
+  thresholds: number[];
+  /** Also alert when a window is used up. */
+  onLimit: boolean;
+  /** Also alert when a window that was high has reset. */
+  onReset: boolean;
+  /** Show a Windows desktop notification on the computer running the monitor. */
+  desktop: boolean;
+}
+
+export type AlertKind = 'threshold' | 'limit' | 'reset';
+
+export interface AlertEvent {
+  id: number;
+  at: string;
+  provider: ProviderId;
+  allowanceId: string;
+  label: string;
+  kind: AlertKind;
+  /** The threshold crossed, for `threshold` alerts. */
+  level: number | null;
+  title: string;
+  body: string;
+  acknowledged: boolean;
+}
+
+export interface AlertsPayload {
+  alerts: AlertEvent[];
+  unacknowledged: number;
+}
+
+// ---------- Recommendation ----------
+
+export interface RecommendationRow {
+  provider: ProviderId;
+  /** Room left in this provider's tightest reliable window; null when nothing reliable is known. */
+  headroomPercent: number | null;
+  /** The window that limits it right now, e.g. "5-hour window". */
+  bindingLabel: string | null;
+  resetsAt: string | null;
+  /** True when the reading is current and from a connected, provider-reported source. */
+  reliable: boolean;
+  /** Why it isn't (more) reliable: stale, signed out, manual only, and so on. */
+  note: string | null;
+}
+
+export interface Recommendation {
+  /** The provider with the most room right now, or null when nothing can be compared. */
+  provider: ProviderId | null;
+  title: string;
+  /** Plain-language reasons, in order. */
+  reasons: string[];
+  /** Things that make the comparison less certain. */
+  caveats: string[];
+  ranking: RecommendationRow[];
+}
+
+// ---------- Activity (heat map) and weekly summary ----------
+
+export interface ActivityDay {
+  /** Local calendar day on the monitoring computer, YYYY-MM-DD. */
+  day: string;
+  /** The highest reading seen that day (percent of the window used). Exact, as observed. */
+  peak: number;
+  /** The sum of increases seen between readings that day. A lower bound: use between readings and resets is not seen. */
+  gain: number;
+  /** How many readings were recorded that day. */
+  samples: number;
+  /** How many resets (large drops) were seen that day. */
+  resets: number;
+}
+
+export interface ActivitySeries {
+  allowanceId: string;
+  provider: ProviderId;
+  label: string;
+  windowType: WindowType;
+  /** Only days with at least one reading appear. A missing day means "not observed", never zero use. */
+  days: ActivityDay[];
+}
+
+export interface ActivityPayload {
+  timezone: string;
+  /** First and last day of the range, YYYY-MM-DD. */
+  from: string;
+  to: string;
+  /** The earliest day with any reading, or null when there is no history yet. */
+  firstDay: string | null;
+  retentionDays: number;
+  series: ActivitySeries[];
+}
+
+export interface WeeklyBucketSummary {
+  allowanceId: string;
+  label: string;
+  windowType: WindowType;
+  peak: number | null;
+  previousPeak: number | null;
+  /** Days with a reading, in this and the previous period. */
+  daysObserved: number;
+  previousDaysObserved: number;
+  /** Days where use rose between readings. */
+  activeDays: number;
+  previousActiveDays: number;
+  resets: number;
+  previousResets: number;
+  /** Day with the largest observed increase, or null. */
+  busiestDay: string | null;
+}
+
+export interface WeeklySummary {
+  timezone: string;
+  /** The seven days ending today (inclusive), and the seven before them. */
+  from: string;
+  to: string;
+  previousFrom: string;
+  previousTo: string;
+  daysWithData: number;
+  providers: { provider: ProviderId; buckets: WeeklyBucketSummary[] }[];
+  notes: string[];
+}
+
+// ---------- Devices, remote policy, updates ----------
+
+export interface DeviceSession {
+  /** Opaque id for revoking; not the session token. */
+  id: string;
+  kind: 'password' | 'local';
+  /** Signed in through Tailscale or the home Wi-Fi rather than on this PC. */
+  remote: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  current: boolean;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string | null;
+  /** Null when it couldn't be determined. */
+  upToDate: boolean | null;
+  url: string | null;
+  checkedAt: string;
+  error: string | null;
 }
 
 export interface SessionInfo {
@@ -172,6 +345,8 @@ export interface SessionInfo {
   passwordlessAvailable?: boolean;
   /** The request came straight from this PC (not a phone through Tailscale). */
   onThisPc?: boolean;
+  /** This device may change settings and manual values: always on this PC, on other devices only if allowed. */
+  canEdit?: boolean;
 }
 
 export interface PhoneAccessInfo {
@@ -196,12 +371,25 @@ export interface AccessInfo {
   passwordless: boolean;
   phone: PhoneAccessInfo;
   wifi: WifiAccessInfo;
+  /** Other devices may change settings and manual values. Off by default: they are view-only. */
+  remoteEdits: boolean;
   onThisPc: boolean;
   tailscale: {
     installed: boolean;
     running: boolean;
     dnsName: string | null;
     peerOses: string[];
+    /** Tailscale Funnel (public internet exposure) is on for this PC's dashboard. Should never be true. */
+    funnel: boolean;
+    /** Tailscale is running, but whether Funnel is on couldn't be checked. */
+    funnelUnknown: boolean;
+    /** The Tailscale account this PC is signed in to. Filled in on this PC only, never for other devices. */
+    account: string | null;
+    /**
+     * HTTPS certificates are turned on for the tailnet (its owner approves this once in Tailscale).
+     * Sharing the dashboard over HTTPS needs it, so the dashboard waits for it to become true.
+     */
+    httpsEnabled: boolean;
     detail: string;
   };
 }

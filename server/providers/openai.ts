@@ -5,6 +5,8 @@ import { readCodexUsage, type CodexRateLimitSnapshot, type CodexRateLimitsRespon
 import { clampPercent, epochToIso, windowLabel, type AdapterContext, type AdapterResult, type ProviderAdapter } from './types.ts';
 
 const USAGE_PAGE = 'https://chatgpt.com/codex/settings/usage';
+/** ChatGPT's own usage page. A link only: it is a signed-in web page with no interface for other programs. */
+const CHATGPT_USAGE_PAGE = 'https://chatgpt.com/settings/usage?tab=overview';
 
 const SOURCE: DataSource = {
   name: 'Codex app-server',
@@ -194,8 +196,8 @@ export const openaiAdapter: ProviderAdapter = {
       unsupported: [
         {
           label: 'ChatGPT chat limits (Thinking, image generation, voice, Deep Research)',
-          why: 'OpenAI offers no API or sign-in scope that exposes these. ChatGPT shows them only when you approach a limit.',
-          link: { label: 'Open ChatGPT', url: 'https://chatgpt.com/' },
+          why: 'OpenAI offers no API or sign-in scope that exposes these to other programs. ChatGPT shows your usage on its own usage page while you are signed in.',
+          link: { label: 'ChatGPT usage page', url: CHATGPT_USAGE_PAGE },
         },
         {
           label: 'Credit purchase history and usage breakdown',
@@ -209,6 +211,7 @@ export const openaiAdapter: ProviderAdapter = {
         },
       ],
       links: [
+        { label: 'ChatGPT usage page', url: CHATGPT_USAGE_PAGE },
         { label: 'Codex usage dashboard', url: USAGE_PAGE },
         { label: 'Codex pricing and limits', url: 'https://developers.openai.com/codex/pricing' },
       ],

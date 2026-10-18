@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { clientFrom, cookieFrom, rawRequest, setupAndLogin, startTestServer, type TestServer } from '../helpers.ts';
+import { mkdirSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { DISPLAY_TIMEZONE } from '../../server/config.ts';
+import { builtDist, clientFrom, cookieFrom, rawRequest, setupAndLogin, startTestServer, tempDir, type TestServer } from '../helpers.ts';
 
 let s: TestServer;
 beforeEach(async () => {
@@ -84,6 +87,44 @@ describe('sign-in, sessions and throttling', () => {
     expect(badToken.status).toBe(403);
   });
 
+  it('a session cookie on its own can neither sign the owner out nor keep the session alive, and a planted cookie cannot hide the real one', async () => {
+    const ok = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: 'correct horse battery' } });
+    const cookie = cookieFrom(ok);
+    const c = clientFrom(s, cookie, ok.json().csrfToken);
+    const lastSeen = () => (s.db.prepare('SELECT last_seen_at FROM sessions ORDER BY created_at DESC LIMIT 1').get() as { last_seen_at: number }).last_seen_at;
+
+    // Cookie only: the logout clears the cookie but the session lives on.
+    expect((await rawRequest(s.url, 'POST', '/api/logout', { body: {}, headers: { cookie } })).status).toBe(200);
+    expect((await c.get('/api/dashboard')).status).toBe(200);
+
+    // Cookie only: no use counts toward the idle timer.
+    s.db.prepare('UPDATE sessions SET last_seen_at = last_seen_at - 3600000').run();
+    const before = lastSeen();
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: { cookie } })).status).toBe(401);
+    expect((await rawRequest(s.url, 'GET', '/api/session', { headers: { cookie } })).json().authenticated).toBe(false);
+    expect(lastSeen()).toBe(before);
+    expect((await c.get('/api/dashboard')).status).toBe(200);
+    expect(lastSeen()).toBeGreaterThan(before);
+
+    // A junk cookie from another site on this host, sent first, does not shadow the real one.
+    const planted = { cookie: `abm_session=planted-by-another-site; ${cookie}`, 'x-csrf-token': c.csrf };
+    expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: planted })).status).toBe(200);
+    expect((await rawRequest(s.url, 'GET', '/api/session', { headers: planted })).json().authenticated).toBe(true);
+
+    // With its token, sign-out ends the session.
+    expect((await c.post('/api/logout')).status).toBe(200);
+    expect((await c.get('/api/dashboard')).status).toBe(401);
+  });
+
+  it('a HEAD request for the CSV export does not hold an export place', async () => {
+    const ok = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: 'correct horse battery' } });
+    const c = clientFrom(s, cookieFrom(ok), ok.json().csrfToken);
+    for (let i = 0; i < 3; i++) {
+      expect((await rawRequest(s.url, 'HEAD', '/api/export.csv', { headers: { cookie: c.cookie, 'x-csrf-token': c.csrf } })).status).toBe(200);
+    }
+    expect((await c.get('/api/export.csv')).status).toBe(200);
+  });
+
   it('changes the password, signing out other sessions', async () => {
     const a = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: 'correct horse battery' } });
     const b = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: 'correct horse battery' } });
@@ -104,6 +145,32 @@ describe('sign-in, sessions and throttling', () => {
 });
 
 describe('request hygiene', () => {
+  it('serves only the built dashboard: no hidden files, no other kinds of file, nothing a junction points to outside it', async () => {
+    const root = tempDir('abm-dist-');
+    const dist = path.join(root, 'dist');
+    mkdirSync(path.join(dist, 'assets'), { recursive: true });
+    writeFileSync(path.join(dist, 'index.html'), '<!doctype html><title>built</title>');
+    writeFileSync(path.join(dist, 'assets', 'app.js'), 'console.log(1)');
+    writeFileSync(path.join(dist, '.secret.json'), '{}');
+    writeFileSync(path.join(dist, 'notes.bak'), 'x');
+    writeFileSync(path.join(root, 'outside.txt'), 'not for the browser');
+    const link = path.join(dist, 'outside');
+    symlinkSync(root, link, 'junction');
+    const srv = await startTestServer({ distDir: dist });
+    try {
+      expect((await rawRequest(srv.url, 'GET', '/assets/app.js')).status).toBe(200);
+      expect((await rawRequest(srv.url, 'GET', '/some/page')).body).toContain('<title>built</title>');
+      expect((await rawRequest(srv.url, 'GET', '/.secret.json')).status).toBe(404);
+      expect((await rawRequest(srv.url, 'GET', '/notes.bak')).status).toBe(404);
+      const outside = await rawRequest(srv.url, 'GET', '/outside/outside.txt');
+      expect(outside.status).toBe(404);
+      expect(outside.body).not.toContain('not for the browser');
+    } finally {
+      await srv.close();
+      rmdirSync(link); // removes the junction itself, never what it points to
+    }
+  });
+
   it('rejects foreign Host headers (DNS rebinding)', async () => {
     const res = await rawRequest(s.url, 'GET', '/api/health', { headers: { host: 'evil.example.com' } });
     expect(res.status).toBe(403);
@@ -147,9 +214,17 @@ describe('request hygiene', () => {
   });
 
   it('blocks path traversal on static files', async () => {
-    const res = await rawRequest(s.url, 'GET', '/..%2f..%2fpackage.json');
-    expect([404, 503]).toContain(res.status);
-    expect(res.body).not.toContain('"dependencies"');
+    const srv = await startTestServer({ distDir: builtDist() });
+    try {
+      for (const p of ['/..%2f..%2fpackage.json', '/%2e%2e/%2e%2e/package.json', '/assets/..%5c..%5cpackage.json']) {
+        const res = await rawRequest(srv.url, 'GET', p);
+        expect(res.status).toBe(404);
+        expect(res.body).not.toContain('"dependencies"');
+      }
+      expect((await rawRequest(srv.url, 'GET', '/assets/app.js')).status).toBe(200);
+    } finally {
+      await srv.close();
+    }
   });
 });
 
@@ -158,7 +233,8 @@ describe('dashboard, settings and manual entries', () => {
     const c = await setupAndLogin(s);
     const d = (await c.post('/api/refresh')).json();
     expect(d.fixtureMode).toBe(true);
-    expect(d.timezone).toBe('America/New_York');
+    // The PC's own time zone (or ABM_TIMEZONE), whatever machine the tests run on.
+    expect(d.timezone).toBe(DISPLAY_TIMEZONE);
     expect(d.providers.map((p: { provider: string }) => p.provider)).toEqual(['claude', 'openai', 'gemini']);
     const all = d.providers.flatMap((p: { allowances: { verification: string }[] }) => p.allowances);
     expect(all.length).toBeGreaterThan(0);
@@ -171,9 +247,21 @@ describe('dashboard, settings and manual entries', () => {
     expect((await c.put('/api/settings', { theme: 'neon' })).status).toBe(400);
     const ok = await c.put('/api/settings', { refreshIntervalMinutes: 15, theme: 'light', monitoringEnabled: false });
     expect(ok.status).toBe(200);
-    expect(ok.json()).toMatchObject({ refreshIntervalMinutes: 15, theme: 'light', monitoringEnabled: false, notificationsEnabled: false });
+    expect(ok.json()).toMatchObject({ refreshIntervalMinutes: 15, theme: 'light', monitoringEnabled: false });
+    expect(ok.json().alerts).toEqual({ enabled: true, thresholds: [80, 95], onLimit: true, onReset: true, desktop: false });
     const d = (await c.get('/api/dashboard')).json();
     expect(d.monitoring).toEqual({ enabled: false, intervalMinutes: 15 });
+  });
+
+  it('validates alert settings', async () => {
+    const c = await setupAndLogin(s);
+    expect((await c.put('/api/settings', { alerts: { thresholds: [] } })).status).toBe(400);
+    expect((await c.put('/api/settings', { alerts: { thresholds: [10, 90] } })).status).toBe(400);
+    expect((await c.put('/api/settings', { alerts: { thresholds: [50, 60, 70, 80, 90] } })).status).toBe(400);
+    expect((await c.put('/api/settings', { alerts: { desktop: 'yes' } })).status).toBe(400);
+    const ok = await c.put('/api/settings', { alerts: { thresholds: [90, 70], desktop: true, onReset: false } });
+    expect(ok.status).toBe(200);
+    expect(ok.json().alerts).toEqual({ enabled: true, thresholds: [70, 90], onLimit: true, onReset: false, desktop: true });
   });
 
   it('creates, edits and deletes manual values, labeled as manual', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Eye, EyeOff, Lock } from 'lucide-react';
+import { Eye, EyeOff, Gauge, Lock, Monitor, Smartphone } from 'lucide-react';
 import { AppMark } from '../components/Header.tsx';
 import { Button, Field, Input, Notice } from '../components/ui.tsx';
 import { api, ApiError, setCsrfToken } from '../lib/api.ts';
@@ -25,7 +25,37 @@ function readSetupCodeFromHash(): string {
   return m ? m[1]! : '';
 }
 
-function Shell({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+function Highlights() {
+  const items = [
+    { Icon: Gauge, text: 'Shows how much of your Claude, ChatGPT (Codex) and Gemini limits you have used, and when each one resets.' },
+    { Icon: Monitor, text: 'Runs only on this PC. It reads what each provider’s own tools report and never sees your provider passwords.' },
+    { Icon: Smartphone, text: 'Afterwards, a short checklist connects each provider. Phone access is optional and off until you turn it on.' },
+  ];
+  return (
+    <ul className="mb-6 grid gap-3" aria-label="What this app does">
+      {items.map(({ Icon, text }) => (
+        <li key={text} className="flex items-start gap-3 text-[13.5px] leading-snug text-ink-2">
+          <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-ink-3">
+            <Icon className="size-4" aria-hidden />
+          </span>
+          {text}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Shell({
+  title,
+  subtitle,
+  children,
+  intro,
+}: {
+  title: string;
+  subtitle: string;
+  children: React.ReactNode;
+  intro?: React.ReactNode;
+}) {
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-10">
       <div className="w-full max-w-[400px]">
@@ -39,7 +69,10 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
         <div className="card p-6 sm:p-7">
           <h1 className="text-[20px] font-semibold tracking-[-0.01em] text-ink">{title}</h1>
           <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-3">{subtitle}</p>
-          <div className="mt-6">{children}</div>
+          <div className="mt-6">
+            {intro}
+            {children}
+          </div>
         </div>
         <p className="mt-5 flex items-center justify-center gap-1.5 text-[12.5px] text-ink-3">
           <Lock className="size-3.5" aria-hidden />
@@ -107,11 +140,15 @@ export function SetupScreen({ onDone }: { onDone: () => void }) {
   };
 
   return (
-    <Shell title="Create your admin password" subtitle='You will sign in as "admin". Choose a password only you know; it is stored as an Argon2id hash on this PC.'>
+    <Shell
+      title="Create your admin password"
+      subtitle='Welcome. This password protects your dashboard. You will sign in as "admin". It is kept on this PC only, scrambled so that it cannot be read back.'
+      intro={<Highlights />}
+    >
       <form onSubmit={submit} className="grid gap-4">
         <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
         {showCodeField && (
-          <Field label="Setup code" hint="Shown in the launcher window, and saved as setup-code.txt in %LOCALAPPDATA%\AIBucketMonitor.">
+          <Field label="Setup code" hint="You do not need this when you open the page from the AI Bucket Monitor icon. Otherwise it is shown in the launcher window, and saved as setup-code.txt in %LOCALAPPDATA%\AIBucketMonitor.">
             {(p) => <Input {...p} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" required spellCheck={false} />}
           </Field>
         )}
@@ -122,7 +159,7 @@ export function SetupScreen({ onDone }: { onDone: () => void }) {
           {(p) => <PasswordInput {...p} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />}
         </Field>
         {error && <Notice tone="error">{error}</Notice>}
-        <Button type="submit" variant="primary" busy={busy} className="mt-1 h-10">
+        <Button type="submit" variant="primary" busy={busy} className="mt-1">
           Create password and continue
         </Button>
       </form>
@@ -205,15 +242,16 @@ export function LoginScreen({ onDone, expired, passwordlessAvailable }: { onDone
           Keep me signed in for 30 days
         </label>
         {error && <Notice tone="error">{lockedUntil ? `Too many attempts. Try again in ${secondsLeft} seconds.` : error}</Notice>}
-        <Button type="submit" variant="primary" busy={busy} disabled={Boolean(lockedUntil)} className="mt-1 h-10">
+        <Button type="submit" variant="primary" busy={busy} disabled={Boolean(lockedUntil)} className="mt-1">
           Sign in
         </Button>
         <details className="text-[13px] text-ink-3">
           <summary className="cursor-pointer select-none hover:text-ink-2">Forgot your password?</summary>
           <div className="mt-2 space-y-2 leading-relaxed">
             <p>
-              On the laptop that runs the dashboard, open the AI Bucket Monitor folder and double-click{' '}
-              <span className="font-medium text-ink-2">Reset Admin Password.cmd</span>. It offers three choices:
+              On the laptop that runs the dashboard, choose <span className="font-medium text-ink-2">Reset admin password</span> in
+              the Start menu (in a copy run from source, double-click{' '}
+              <span className="font-medium text-ink-2">Reset Admin Password.cmd</span> in its folder). It offers three choices:
             </p>
             <ol className="list-decimal space-y-1 pl-5">
               <li>set a new password (signs out every browser),</li>

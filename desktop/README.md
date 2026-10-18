@@ -1,0 +1,87 @@
+# Windows desktop packaging
+
+AI Bucket Monitor can be installed like a normal Windows app: one installer, a notification-area icon,
+and nothing else to install (no Node.js, no terminal). Copyright (c) 2026 AJACE Holdings LLC. MIT License.
+
+| Folder / file | What it is |
+|---|---|
+| `desktop/AIBucketMonitor.cs` | The tray host, compiled to `AIBucketMonitor.exe` with the C# compiler built into Windows (C# 5, no extra tools). |
+| `desktop/AssemblyInfo.cs`, `desktop/AIBucketMonitor.manifest` | Version, company and manifest of that exe. The version is replaced with `package.json`'s at build time. |
+| `installer/AIBucketMonitor.iss` | The Inno Setup 6 script. `installer/what-this-app-does.txt` is its "what this app does" page. |
+| `scripts/stage-release.ps1` | Builds the clean program folder `release/stage/`. |
+| `scripts/build-installer.ps1` | Stages, then builds `release/AIBucketMonitor-Setup-<version>.exe` and `release/SHA256SUMS.txt`. |
+
+## Build
+
+```
+npm run package          # stage + installer (needs Inno Setup 6)
+npm run package:stage    # only the program folder, release/stage/
+```
+
+Needs Node.js 24.7+ on the PATH (its `node.exe` is copied into the package), the .NET Framework C#
+compiler that ships with Windows, and Inno Setup 6 (`ISCC.exe`, per-user install is found automatically).
+Nothing else is downloaded except what `npm ci --omit=dev` fetches for the production dependencies.
+
+Output goes to `release/` (git-ignored). If the source folder is synced to a cloud drive, set
+`ABM_RELEASE_DIR` to a new or empty folder elsewhere; the build keeps its files there instead.
+The dashboard is built straight into the stage, so the working tree's `dist/` (which a running source
+checkout serves) is never touched.
+
+The staged folder holds only what a running copy needs: `server/`, `shared/`, the built `dist/`, `bridge/`,
+`claude-plugin/`, four launcher scripts, `assets/`, production `node_modules/`, `node/node.exe`, and the
+licenses. `stage-release.ps1` fails if sources, tests, source maps, git data, secrets or this PC's user and
+folder names end up in it.
+
+**Node.js license.** The Windows Node.js install has no LICENSE file next to `node.exe`, so the package gets a
+short notice that points at the official text. Before a public release, put the official LICENSE of the exact
+Node.js version at `desktop/node-LICENSE.txt` (or set `ABM_NODE_LICENSE` to its path) and build again.
+
+**Signing.** Unsigned by default (Windows SmartScreen will warn). Set `ABM_SIGN_PFX` and
+`ABM_SIGN_PFX_PASSWORD`, or `ABM_SIGN_THUMBPRINT`, in the environment of the build; `build-installer.ps1`
+then signs `AIBucketMonitor.exe` and the setup program with `signtool` and verifies them. Secrets are never
+written to a file or printed.
+
+## What the tray host does
+
+- One copy per program folder (named mutex). Starting it again asks the running copy to open the dashboard.
+- Makes sure the local server is running (the bundled `node.exe` running `server\index.ts`, hidden, logs in
+  `<data>\logs`). Before it trusts a server on the port it checks the HMAC proof against
+  `runtime\shutdown.token`, the same check as `scripts/Start-AIBucketMonitor.ps1`.
+- Opens the dashboard by running that PowerShell launcher, so the setup code and single-use sign-in link
+  work exactly as they do from a source checkout. The bundled Node.js is put on the PATH of that child
+  process only.
+- Tooltip: "AI Bucket Monitor - N of M providers live" (polled from `/api/internal/summary` once a minute).
+  Menu: Open dashboard, Pause/Resume monitoring (`/api/internal/monitoring`), Start with Windows (per-user
+  `Run` key), Open data folder, About, Exit. Usage alerts queued by the server
+  (`/api/internal/alerts/pending`) are shown as notifications.
+- Closing the browser never stops monitoring; only Exit does. On resume from sleep it re-checks the server
+  and restarts it if it died. A crashed server (runtime files left behind) is restarted, at most three times
+  in 30 minutes.
+- Talks only to `127.0.0.1`, never through a proxy, and sends the token only to a server that just proved it
+  knows it. No telemetry.
+
+Exit, and `--exit`, only stop a server that was started from this program folder (a `node.exe` running from
+`node\node.exe`); a source checkout's server on the same port is left alone.
+
+### Command line
+
+| Switch | Effect |
+|---|---|
+| *(none)* | Start, or ask the running copy to open the dashboard. |
+| `--no-browser` | Start (or do nothing) without opening the dashboard. Used by "Start with Windows". |
+| `--exit` | Stop the running copy and its server. Exit code 0: nothing was running; 10: a running copy was stopped; 2: something could not be stopped. Used by the installer and uninstaller. |
+| `--reset-password` | Run the admin-password reset in a console window. |
+
+Environment: `ABM_DATA_DIR`, `ABM_PORT` (as for the server), and `ABM_NO_BROWSER=1` (the launcher runs but
+never opens a browser; for tests).
+
+## Installer
+
+Per-user (`PrivilegesRequired=lowest`, `{localappdata}\Programs\AI Bucket Monitor`), no administrator rights.
+Tasks: desktop shortcut (on) and Start with Windows (off). Before an update or uninstall it runs
+`AIBucketMonitor.exe --exit`; if that cannot stop everything it refuses to continue instead of ending
+other programs. Settings and history live in `%LOCALAPPDATA%\AIBucketMonitor`, outside the program folder,
+so updates keep them; the uninstaller keeps them unless asked (the prompt defaults to No; a silent
+uninstall keeps them unless `/DELETEDATA=1` is passed).
+
+Silent install, for scripts: `AIBucketMonitor-Setup-<version>.exe /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /TASKS=""`

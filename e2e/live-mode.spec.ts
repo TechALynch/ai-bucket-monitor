@@ -16,5 +16,8 @@ test('real mode shows no demo banner and no invented numbers', async ({ page }) 
   await expect(page.getByText('Demo data.')).toHaveCount(0);
   await expect(page.locator('[data-testid^="meter-"]')).toHaveCount(0);
   await expect(page.getByTestId('headline')).toContainText('No usage readings yet');
+  // Nothing is connected on a fresh install, so the first-run checklist is offered.
+  await expect(page.getByTestId('onboarding')).toBeVisible();
+  await expect(page.getByTestId('recommendation')).toHaveAttribute('data-provider', 'none');
   await page.screenshot({ path: path.join(SHOTS, 'live-disabled-providers.png'), fullPage: true });
 });

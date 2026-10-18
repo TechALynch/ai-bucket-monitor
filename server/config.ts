@@ -2,10 +2,23 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { hostTimeZone } from './lib/time.ts';
 
 export const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const APP_VERSION = '1.0.0';
-export const DISPLAY_TIMEZONE = 'America/New_York';
+
+function readPackageVersion(): string {
+  try {
+    const v = (JSON.parse(readFileSync(path.join(APP_ROOT, 'package.json'), 'utf8')) as { version?: unknown }).version;
+    return typeof v === 'string' && /^\d+\.\d+\.\d+/.test(v) ? v : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+export const APP_VERSION = readPackageVersion();
+/** The monitoring computer's own time zone (ABM_TIMEZONE overrides it). Used for calendar days and server-side dates. */
+export const DISPLAY_TIMEZONE = hostTimeZone();
 
 export interface AppConfig {
   host: string;
@@ -55,7 +68,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     // Demo (fixture) mode always uses its own database so demo data never mixes with real data,
     // including when ABM_DATA_DIR points at a custom folder.
     dataDir: path.resolve(env.ABM_DATA_DIR || defaultDataRoot(), ...(fixtureScenario ? ['demo'] : [])),
-    distDir: path.join(APP_ROOT, 'dist'),
+    // The built dashboard. ABM_DIST_DIR lets a build in another folder be served (development and tests).
+    distDir: env.ABM_DIST_DIR ? path.resolve(env.ABM_DIST_DIR) : path.join(APP_ROOT, 'dist'),
     // Extra Host values are for the local dev server only; anything that isn't loopback is ignored.
     extraAllowedHosts: (env.ABM_EXTRA_HOSTS || '')
       .split(',')

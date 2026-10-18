@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Fake Antigravity CLI for tests. Replies follow the real agy 1.3.2 print-mode JSON shapes.
-// FAKE_AGY_MODE: ok | turn (answers with a model turn, as a misrouted prompt would) | fail (error on stderr, exit 1)
+// FAKE_AGY_MODE: ok | turn (answers with a model turn, as a misrouted prompt would) | fail (error on stderr, exit 1) | abort-trace | signed-out
 //   | silent (exit 1, no output) | json-error (an error reply on stdout showing 0 turns, exit 1) | credits-turn
 // Each invocation appends its arguments to FAKE_AGY_LOG when set.
 import { appendFileSync } from 'node:fs';
@@ -14,6 +14,13 @@ const local = { conversation_id: '', status: 'SUCCESS', duration_seconds: 0, num
 
 if (mode === 'fail') {
   console.error('network error');
+  process.exit(1);
+} else if (mode === 'abort-trace') {
+  // A crash whose stack trace happens to contain words like 'signal' and 'OAuth'.
+  console.error('Error: The operation was aborted\n    at AbortSignal.abort (node:internal/abort_controller:1)\n    at OAuthClient.refresh (agy.js:1)');
+  process.exit(1);
+} else if (mode === 'signed-out') {
+  console.error('You are not signed in. Run agy to sign in with Google.');
   process.exit(1);
 } else if (mode === 'silent') {
   process.exit(1);

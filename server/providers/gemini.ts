@@ -215,6 +215,10 @@ export function parseAgyUsageCommand(reply: unknown, observedAt: string): Allowa
     if (!g || !Array.isArray(g.buckets)) continue;
     const groupName = typeof g.name === 'string' && g.name.trim() ? g.name.trim() : 'Models';
     const isGemini = /gemini/i.test(groupName);
+    // Only the main "Gemini Models" group is shown with plain window names. Any other group,
+    // including another Gemini one such as "Gemini 4 Argon" (a separate quota on paid Pro
+    // plans), carries its own name, so it can't be mistaken for the main group's limits.
+    const isMainGemini = /^gemini models?$/i.test(groupName);
     // The CLI's own description of the group, e.g. "Models within this group: Gemini Flash, Gemini Pro".
     const described = typeof g.description === 'string' ? /models within this group:\s*(.+)$/i.exec(g.description.trim())?.[1]?.replace(/\.$/, '').trim() : undefined;
     for (const b of g.buckets as Record<string, unknown>[]) {
@@ -226,9 +230,9 @@ export function parseAgyUsageCommand(reply: unknown, observedAt: string): Allowa
       out.push({
         id: `gemini.${idPart.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
         provider: 'gemini',
-        label: isGemini ? win.label : `${groupName.replace(/ models?$/i, '')} · ${win.label}`,
+        label: isMainGemini ? win.label : `${groupName.replace(/ models?$/i, '')} · ${win.label}`,
         product: 'Antigravity (CLI + app)',
-        model: described ? `${described}${isGemini ? '' : ' (in Antigravity)'}` : isGemini ? 'Gemini models' : `${groupName} in Antigravity`,
+        model: described ? `${described}${isGemini ? '' : ' (in Antigravity)'}` : isMainGemini ? 'Gemini models' : isGemini ? groupName : `${groupName} in Antigravity`,
         unit: 'percent',
         usedPercent: used,
         remainingPercent: used === null ? null : Math.round((100 - used) * 10) / 10,
@@ -386,7 +390,7 @@ export const geminiAdapter: ProviderAdapter = {
       unsupported: [
         {
           label: 'Gemini app limits (5-hour and weekly), including Gemini 4',
-          why: "Gemini 4, Deep Research, and image and video generation in the Gemini app (web or desktop) use the app's own compute-based limits. Google shows them only in the app under Settings → Usage limits, with no API or CLI. On Google AI Pro, Gemini 4 isn't offered in Antigravity, so its use never appears in the Antigravity numbers.",
+          why: "Gemini 4, Deep Research, and image and video generation in the Gemini app (web or desktop) use the app's own compute-based limits. Google shows them only in the app under Settings → Usage limits, with no API or CLI. Antigravity's own quotas are separate from these. When your plan has a separate Gemini 4 Argon quota in Antigravity, it is read automatically and shown on this card.",
           link: { label: 'Open Gemini', url: LINKS.geminiApp },
         },
         {
@@ -508,7 +512,9 @@ export const geminiAdapter: ProviderAdapter = {
     }
 
     if (!usage.length) {
-      if (usageRes.code !== 0 && /sign|login|auth/i.test(usageRes.stderr)) {
+      // Only an explicit sign-in message counts (not words like "AbortSignal" or "OAuth" in a crash),
+      // and never a run that was cut off.
+      if (usageRes.code !== 0 && !usageRes.timedOut && /\b(?:sign(?:ed)?[ -]?in|log(?:ged)?[ -]?in|unauthenticated|not authenticated|authentication required)\b/i.test(usageRes.stderr)) {
         kvSet(ctx.db, NO_ANSWER_KEY, null);
         base.connection = 'signed_out';
         base.connectionDetail = 'Antigravity CLI is not signed in. Run `agy` once and sign in with Google.';

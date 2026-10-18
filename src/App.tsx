@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import { RefreshCw, ServerOff } from 'lucide-react';
 import { Tooltip } from 'radix-ui';
 import type { SessionInfo } from '../shared/types.ts';
 import { api, ApiError, onUnauthorized, setCsrfToken } from './lib/api.ts';
 import { LoginScreen, SetupScreen } from './pages/AuthScreen.tsx';
 import { Dashboard } from './pages/Dashboard.tsx';
 import { AppMark } from './components/Header.tsx';
+import { Button } from './components/ui.tsx';
 
 // In no-password mode the launcher opens the dashboard with #local=<link>, a single-use sign-in
 // link it got from the server with the token in the owner's data folder. It is kept only until
@@ -37,7 +39,7 @@ type View =
   | { kind: 'offline'; message: string }
   | { kind: 'setup' }
   | { kind: 'login'; expired?: boolean; passwordlessAvailable?: boolean }
-  | { kind: 'app'; passwordless: boolean; onThisPc: boolean };
+  | { kind: 'app'; passwordless: boolean; onThisPc: boolean; canEdit: boolean };
 
 export function App() {
   const [view, setView] = useState<View>({ kind: 'loading' });
@@ -49,19 +51,25 @@ export function App() {
         const token = takeLocalToken();
         if (token) {
           try {
-            await api.signInLocal(token);
+            const r = await api.signInLocal(token);
+            setCsrfToken(r.csrfToken);
             s = await api.session();
           } catch {
             /* expired or already used: fall back to the sign-in screen */
           }
         }
       }
-      setCsrfToken(s.csrfToken);
       setView(
         s.setupRequired
           ? { kind: 'setup' }
           : s.authenticated
-            ? { kind: 'app', passwordless: Boolean(s.passwordless), onThisPc: Boolean(s.onThisPc) }
+            ? {
+                kind: 'app',
+                passwordless: Boolean(s.passwordless),
+                onThisPc: Boolean(s.onThisPc),
+                // Other devices are view-only unless the owner allowed changes; a server that says nothing allows them.
+                canEdit: s.canEdit ?? true,
+              }
             : { kind: 'login', passwordlessAvailable: Boolean(s.passwordlessAvailable) },
       );
       return s;
@@ -83,27 +91,66 @@ export function App() {
     });
   }, [check]);
 
+  // Keep what this device is allowed to do current: the owner may turn changes from other devices
+  // on or off while this page is open. Failures here are ignored (the dashboard reports its own).
+  const inApp = view.kind === 'app';
   useEffect(() => {
-    document.title = view.kind === 'app' ? 'AI Bucket Monitor' : view.kind === 'setup' ? 'Set up · AI Bucket Monitor' : 'Sign in · AI Bucket Monitor';
+    if (!inApp) return;
+    const refresh = async () => {
+      if (document.hidden) return;
+      try {
+        const s = await api.session();
+        if (!s.authenticated) {
+          void check();
+          return;
+        }
+        const canEdit = s.canEdit ?? true;
+        setView((v) => (v.kind === 'app' && v.canEdit !== canEdit ? { ...v, canEdit } : v));
+      } catch {
+        /* offline for a moment: nothing to change */
+      }
+    };
+    const id = window.setInterval(() => void refresh(), 60_000);
+    const onVisible = () => void refresh();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [inApp, check]);
+
+  // Inside the app the dashboard names the active view in the title itself.
+  useEffect(() => {
+    if (view.kind === 'app') return;
+    document.title =
+      view.kind === 'setup'
+        ? 'Set up · AI Bucket Monitor'
+        : view.kind === 'login'
+          ? 'Sign in · AI Bucket Monitor'
+          : 'AI Bucket Monitor';
   }, [view.kind]);
 
   return (
     <Tooltip.Provider delayDuration={250}>
       {view.kind === 'loading' && (
-        <div className="flex min-h-screen items-center justify-center" aria-busy>
+        <div className="flex min-h-screen items-center justify-center" aria-busy role="status">
           <AppMark size={44} />
+          <span className="sr-only">Loading the dashboard</span>
         </div>
       )}
       {view.kind === 'offline' && (
         <main className="flex min-h-screen items-center justify-center px-4">
-          <div className="card max-w-md p-6 text-center">
-            <h1 className="text-[18px] font-semibold text-ink">The dashboard server isn't responding</h1>
-            <p className="mt-2 text-[13.5px] leading-relaxed text-ink-3">
-              {view.message} Start it again with "AI Bucket Monitor.cmd" in the app folder, then reload this page.
+          <div className="card max-w-md p-6 text-center" role="alert">
+            <span className="mx-auto inline-flex size-11 items-center justify-center rounded-full border border-line bg-surface-2 text-ink-3">
+              <ServerOff className="size-5" aria-hidden />
+            </span>
+            <h1 className="t-title mt-4">The dashboard server isn&apos;t responding</h1>
+            <p className="t-body mt-2">
+              {view.message} Start it again with &quot;AI Bucket Monitor.cmd&quot; in the app folder, then try again.
             </p>
-            <button type="button" onClick={() => void check()} className="mt-4 text-[13.5px] font-medium text-ink underline underline-offset-4">
+            <Button className="mt-5" variant="primary" icon={<RefreshCw className="size-4" aria-hidden />} onClick={() => void check()}>
               Try again
-            </button>
+            </Button>
           </div>
         </main>
       )}
@@ -113,6 +160,7 @@ export function App() {
         <Dashboard
           passwordless={view.passwordless}
           onThisPc={view.onThisPc}
+          canEdit={view.canEdit}
           onSessionChanged={() => void check()}
           onLogout={() => {
             setCsrfToken(null);

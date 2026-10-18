@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { deleteCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
 import type { ProviderId, SessionInfo, SourceDetail } from '../shared/types.ts';
 import { PROVIDER_IDS } from '../shared/types.ts';
@@ -17,7 +17,10 @@ import {
   deleteSession,
   getAdmin,
   getSession,
+  touchSession,
+  listSessions,
   randomToken,
+  revokeSessionById,
   recordAuthFailure,
   resetThrottle,
   setAdminPassword,
@@ -42,7 +45,13 @@ import {
   tailscaleStatus,
   type TailscaleStatus,
 } from './access.ts';
-import { dataPaths, type AppConfig } from './config.ts';
+import { dataPaths, DISPLAY_TIMEZONE, type AppConfig } from './config.ts';
+import { acknowledgeAlerts, listAlerts } from './alerts.ts';
+import { csvChunks, parseExportOptions } from './export.ts';
+import { activity, RAW_RETENTION_DAYS } from './history.ts';
+import { desktopToast } from './lib/toast.ts';
+import { weeklySummary } from './summary.ts';
+import { checkForUpdate } from './updates.ts';
 import { kvSet, type Db } from './db.ts';
 import { log } from './lib/log.ts';
 import { clearResolveCache, openLoginTerminal } from './lib/exec.ts';
@@ -52,9 +61,11 @@ import { getBridgeState, installBridge, setPluginInstalled, uninstallBridge } fr
 import { CLAUDE_USAGE_LATCH_KEY, clearClaudeAuthCache, clearClaudeUsageCache } from './providers/claude.ts';
 import { NO_ANSWER_KEY, TURN_LATCH_KEY } from './providers/gemini.ts';
 import {
+  countManualEntries,
   deleteManualEntry,
   getSettings,
   listManualEntries,
+  MAX_MANUAL_ENTRIES,
   saveManualEntry,
   updateSettings,
   validateManualEntry,
@@ -87,6 +98,8 @@ export interface AppDeps {
   dataDirPrivate: boolean;
   /** The home Wi-Fi HTTPS listener (absent in tests that don't need it). */
   wifi?: WifiController;
+  /** How long a CSV export may take before it is ended (default five minutes; tests shorten it). */
+  exportTimeoutMs?: number;
   onShutdown?: () => void;
 }
 
@@ -128,6 +141,9 @@ export function createApp(deps: AppDeps) {
   // 1. Host allow-list: blocks DNS-rebinding attacks. Loopback always; the owner's tailnet
   //    name only while phone access is on (read per request, so turning it off takes effect at once).
   app.use('*', async (c, next) => {
+    // Tailscale marks requests that came from the public internet through Funnel. The dashboard is
+    // for the owner's own devices only, so those are refused whatever else they carry.
+    if (c.req.header('tailscale-funnel-request') !== undefined) return c.text('Forbidden', 403);
     const host = (c.req.header('host') ?? '').toLowerCase();
     if (!allowedHosts(config, db).has(host)) return c.text('Forbidden host', 403);
     // A relayed request (proxy/Tailscale headers) is only ever accepted for the phone host.
@@ -218,35 +234,94 @@ export function createApp(deps: AppDeps) {
     return { token, csrfToken };
   };
 
-  /** A session is usable on this request: `local` (no-password) sessions only on this PC, only while allowed. */
+  /**
+   * A session is usable on this request only on the kind of channel it was created on: a session
+   * made on this PC never works through Tailscale or the home Wi-Fi, and a session made on another
+   * device never works when its cookie is replayed straight to this PC (which would otherwise
+   * count as "this PC" and get its rights). `local` (no-password) sessions also need that mode on.
+   */
   const usable = (c: Context, session: SessionRecord | null): SessionRecord | null => {
     if (!session) return null;
-    if (session.kind === 'local' && (!getAccess(db).passwordless || !isDirectLocalRequest(c, config.port))) return null;
+    const local = isDirectLocalRequest(c, config.port);
+    if (session.remote === local) return null;
+    if (session.kind === 'local' && (!getAccess(db).passwordless || !local)) return null;
     return session;
+  };
+
+  /**
+   * The session's CSRF token is a second credential, not just a guard on writes. The dashboard keeps
+   * it in its own origin's storage (browsers scope that by port), so a session cookie that leaked to
+   * another server on this computer (browsers send 127.0.0.1 cookies to every port) is useless on
+   * its own. The CSV download is a plain link, so it may carry the token in its query string.
+   */
+  const presentedCsrf = (c: Context): string =>
+    c.req.header('x-csrf-token') ?? (c.req.method === 'GET' && c.req.path === '/api/export.csv' ? (c.req.query('csrf') ?? '') : '');
+
+  /** Every session cookie the browser sent, in order (another site on this host can plant extra ones). */
+  const sessionCookies = (c: Context): string[] =>
+    (c.req.header('cookie') ?? '')
+      .split(';')
+      .map((part) => part.trim())
+      .filter((part) => part.startsWith(`${SESSION_COOKIE}=`))
+      .map((part) => {
+        try {
+          return decodeURIComponent(part.slice(SESSION_COOKIE.length + 1));
+        } catch {
+          return '';
+        }
+      })
+      .filter(Boolean)
+      .slice(0, 5);
+
+  /**
+   * The session this request proves: a session cookie together with that session's CSRF token.
+   * A cookie planted by another site on this host can't hide the real one, and a cookie on its own
+   * neither counts as signed in nor keeps its session alive. `cookieOnly` says a usable session
+   * cookie came without its token.
+   */
+  const provenSession = (c: Context): { session: SessionRecord; token: string } | { session: null; cookieOnly: boolean } => {
+    if (!getAdmin(db)) return { session: null, cookieOnly: false };
+    const presented = presentedCsrf(c);
+    let cookieOnly = false;
+    for (const token of sessionCookies(c)) {
+      const session = usable(c, getSession(db, token, Date.now(), { touch: false }));
+      if (!session) continue;
+      if (presented && safeEqual(presented, session.csrfToken)) {
+        touchSession(db, token);
+        return { session, token };
+      }
+      cookieOnly = true;
+    }
+    return { session: null, cookieOnly };
   };
 
   app.get('/api/session', (c) => {
     const admin = getAdmin(db);
     const access = getAccess(db);
     const local = isDirectLocalRequest(c, config.port);
-    const session = admin ? usable(c, getSession(db, getCookie(c, SESSION_COOKIE))) : null;
+    // Signed in only when the browser also shows the token it was given at sign-in. The token is
+    // never handed out here, so a cookie on its own reveals nothing.
+    const { session } = provenSession(c);
     const info: SessionInfo = {
       authenticated: Boolean(session),
       setupRequired: !admin,
       username: session ? admin!.username : null,
       setupCodeRequired: !admin,
-      csrfToken: session?.csrfToken ?? null,
+      csrfToken: null,
       passwordless: Boolean(session && session.kind === 'local'),
       // The UI may sign in without a password using the launcher's sign-in link.
       passwordlessAvailable: Boolean(admin && access.passwordless && local && deps.dataDirPrivate && deps.localToken),
       onThisPc: local,
+      canEdit: local || access.remoteEdits,
     };
     return c.json(info);
   });
 
   // ---- throttling: per source, one password check at a time ----
 
-  const bucketOf = (c: Context): ThrottleBucket => (isDirectLocalRequest(c, config.port) ? 'local' : 'relayed');
+  // Separate counters per way in, so guesses on the home Wi-Fi can't lock out the phone through
+  // Tailscale, and neither can lock out this PC.
+  const bucketOf = (c: Context): ThrottleBucket => (isDirectLocalRequest(c, config.port) ? 'local' : isWifiRequest(c, db) ? 'wifi' : 'relayed');
 
   const throttled = (c: Context) => {
     const ms = throttleRemainingMs(db, Date.now(), bucketOf(c));
@@ -264,15 +339,18 @@ export function createApp(deps: AppDeps) {
 
   // Password and code checks run strictly one after another, and each re-checks the lockout
   // once it is its turn, so a burst of parallel guesses can't slip past the attempt limit.
+  // The waiting places are counted per source, so another device that keeps signing in (even with
+  // the right password) can't fill the queue and block password checks on this PC.
   let authQueue: Promise<unknown> = Promise.resolve();
-  let authWaiting = 0;
+  const authWaiting: Record<ThrottleBucket, number> = { local: 0, relayed: 0, wifi: 0 };
   const MAX_AUTH_WAITING = 3;
   const withAuthLock = async (c: Context, fn: () => Promise<Response>): Promise<Response> => {
-    if (authWaiting >= MAX_AUTH_WAITING) {
+    const bucket = bucketOf(c);
+    if (authWaiting[bucket] >= MAX_AUTH_WAITING) {
       c.header('Retry-After', '2');
       return c.json({ error: 'Too many sign-in attempts at once. Try again in a moment.', retryAfterSeconds: 2 }, 429);
     }
-    authWaiting += 1;
+    authWaiting[bucket] += 1;
     const turn = authQueue.then(async () => {
       const blocked = throttled(c);
       return blocked ?? (await fn());
@@ -281,7 +359,7 @@ export function createApp(deps: AppDeps) {
     try {
       return await turn;
     } finally {
-      authWaiting -= 1;
+      authWaiting[bucket] -= 1;
     }
   };
 
@@ -379,7 +457,10 @@ export function createApp(deps: AppDeps) {
   });
 
   app.post('/api/logout', (c) => {
-    deleteSession(db, getCookie(c, SESSION_COOKIE));
+    // The cookie is always cleared; the session itself ends only when its token came with it, so a
+    // leaked cookie on its own can't sign the owner out.
+    const proven = provenSession(c);
+    if (proven.session) deleteSession(db, proven.token);
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
     return c.json({ ok: true });
   });
@@ -401,25 +482,60 @@ export function createApp(deps: AppDeps) {
     const token = c.req.header('x-shutdown-token') ?? '';
     if (!deps.shutdownToken || !token || !safeEqual(token, deps.shutdownToken)) return c.json({ error: 'Forbidden' }, 403);
     const access = getAccess(db);
-    const tailscale = c.req.query('tailscale') === '1' ? (simulateTailscale() ? DEMO_TAILSCALE : await tailscaleStatus()) : null;
+    const tailscale = c.req.query('tailscale') === '1' ? (simulateTailscale() ? DEMO_TAILSCALE : await tailscaleStatus(config.port)) : null;
     return c.json({ dashboard: monitor.dashboard(), setupRequired: !getAdmin(db), passwordless: access.passwordless, phone: access.phone, wifi: access.wifi, tailscale });
+  });
+
+  /** Token-authenticated, loopback-only endpoints used by the tray app on this PC. */
+  const trayAuth = (c: Context): Response | null => {
+    if (!isDirectLocalRequest(c, config.port)) return c.json({ error: 'Forbidden' }, 403);
+    const token = c.req.header('x-shutdown-token') ?? '';
+    if (!deps.shutdownToken || !token || !safeEqual(token, deps.shutdownToken)) return c.json({ error: 'Forbidden' }, 403);
+    return null;
+  };
+
+  app.post('/api/internal/monitoring', async (c) => {
+    const denied = trayAuth(c);
+    if (denied) return denied;
+    const body = await readBody(c);
+    if (typeof body.enabled !== 'boolean') return c.json({ error: 'enabled must be true or false.' }, 400);
+    monitor.setMonitoring(body.enabled);
+    return c.json({ ok: true, enabled: getSettings(db).monitoringEnabled });
+  });
+
+  app.post('/api/internal/alerts/pending', (c) => {
+    const denied = trayAuth(c);
+    if (denied) return denied;
+    return c.json({ notices: monitor.takePendingDesktopNotices() });
   });
 
   // ---------- authenticated endpoints ----------
 
-  const PUBLIC = new Set(['/api/health', '/api/session', '/api/session/local', '/api/setup', '/api/login', '/api/logout', '/api/internal/shutdown', '/api/internal/launch-link', '/api/internal/summary', '/api/internal/wifi']);
+  const PUBLIC = new Set(['/api/health', '/api/session', '/api/session/local', '/api/setup', '/api/login', '/api/logout', '/api/internal/shutdown', '/api/internal/launch-link', '/api/internal/summary', '/api/internal/wifi', '/api/internal/monitoring', '/api/internal/alerts/pending']);
   app.use('/api/*', async (c, next) => {
     if (PUBLIC.has(c.req.path)) return next();
-    const token = getCookie(c, SESSION_COOKIE);
-    const session = getAdmin(db) ? usable(c, getSession(db, token)) : null;
-    if (!session || !token) return c.json({ error: 'Sign in to continue.' }, 401);
-    if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
-      const csrf = c.req.header('x-csrf-token') ?? '';
-      if (!csrf || !safeEqual(csrf, session.csrfToken)) return c.json({ error: 'Your session token is out of date. Reload the page.' }, 403);
+    const proven = provenSession(c);
+    if (!proven.session) {
+      if (!proven.cookieOnly || c.req.method === 'GET' || c.req.method === 'HEAD') return c.json({ error: 'Sign in to continue.' }, 401);
+      return c.json({ error: 'Your session token is out of date. Reload the page.' }, 403);
     }
-    c.set('session', session);
-    c.set('sessionToken', token);
+    c.set('session', proven.session);
+    c.set('sessionToken', proven.token);
     await next();
+  });
+
+  // Other devices (a phone through Tailscale, the home Wi-Fi) are view-only. They may refresh and
+  // dismiss alerts; changing settings or manual values needs the owner to allow it on this PC,
+  // and everything about accounts, providers, access and history stays on this PC.
+  const REMOTE_ALWAYS = new Set(['/api/refresh', '/api/alerts/ack']);
+  app.use('/api/*', async (c, next) => {
+    const m = c.req.method;
+    if (m === 'GET' || m === 'HEAD' || PUBLIC.has(c.req.path)) return next();
+    if (isDirectLocalRequest(c, config.port)) return next();
+    if (REMOTE_ALWAYS.has(c.req.path)) return next();
+    const editable = c.req.path === '/api/settings' || c.req.path === '/api/manual' || c.req.path.startsWith('/api/manual/');
+    if (editable && getAccess(db).remoteEdits) return next();
+    return c.json({ error: "This device can view the dashboard but can't change it. Make the change on the laptop, or allow changes from other devices in Settings → Access." }, 403);
   });
 
   /** Verifies the admin password inside the auth lock; returns an error response, or null when correct. */
@@ -457,12 +573,14 @@ export function createApp(deps: AppDeps) {
 
   // Demo mode never touches the real Tailscale (tests can still point ABM_TAILSCALE_PATH at a fake).
   const simulateTailscale = () => Boolean(config.fixtureScenario) && !process.env.ABM_TAILSCALE_PATH;
-  const DEMO_TAILSCALE: TailscaleStatus = { installed: true, running: true, dnsName: 'demo-laptop.example.ts.net', peerOses: ['iOS'], detail: 'Demo mode.' };
+  const DEMO_TAILSCALE: TailscaleStatus = { installed: true, running: true, dnsName: 'demo-laptop.example.ts.net', peerOses: ['iOS'], funnel: false, funnelUnknown: false, account: 'demo@example.com', httpsEnabled: true, detail: 'Demo mode.' };
 
   app.get('/api/access', async (c) => {
     const access = getAccess(db);
-    const tailscale = simulateTailscale() ? DEMO_TAILSCALE : await tailscaleStatus();
-    return c.json({ ...access, onThisPc: isDirectLocalRequest(c, config.port), tailscale });
+    const status = simulateTailscale() ? DEMO_TAILSCALE : await tailscaleStatus(config.port);
+    const onThisPc = isDirectLocalRequest(c, config.port);
+    // The account's name is shown on this PC only; other devices don't need to see it.
+    return c.json({ ...access, onThisPc, tailscale: onThisPc ? status : { ...status, account: null } });
   });
 
   app.post('/api/access/passwordless', async (c) => {
@@ -535,6 +653,25 @@ export function createApp(deps: AppDeps) {
     return c.json({ ok: true, access: getAccess(db), warning });
   });
 
+  app.post('/api/access/remote-edits', async (c) => {
+    // Widening what other devices may do is decided on this PC, with the password.
+    if (!isDirectLocalRequest(c, config.port)) return c.json({ error: 'Do this on the laptop itself, at http://127.0.0.1.' }, 403);
+    const body = await readBody(c);
+    if (typeof body.enabled !== 'boolean') return c.json({ error: 'enabled must be true or false.' }, 400);
+    if (body.enabled) {
+      return withAuthLock(c, async () => {
+        const bad = await checkPassword(c, body.currentPassword);
+        if (bad) return bad;
+        setAccess(db, { ...getAccess(db), remoteEdits: true });
+        log.info('other devices may now change settings and manual values');
+        return c.json({ ok: true, access: getAccess(db) });
+      });
+    }
+    setAccess(db, { ...getAccess(db), remoteEdits: false });
+    log.info('other devices are view-only again');
+    return c.json({ ok: true, access: getAccess(db) });
+  });
+
   // Home Wi-Fi access: an HTTPS listener on the local network (server/wifi.ts).
   const DEMO_WIFI = { port: 4843, hosts: ['192.168.1.20:4843'], fingerprint: 'DE:MO:00:00' };
 
@@ -604,11 +741,155 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get('/api/history', (c) => {
-    const days = Math.min(35, Math.max(1, Number(c.req.query('days')) || 7));
+    const days = Math.min(RAW_RETENTION_DAYS, Math.max(1, Number(c.req.query('days')) || 7));
     return c.json({ series: monitor.history(days) });
   });
 
   app.delete('/api/history', (c) => c.json({ ok: true, deleted: monitor.clearHistory() }));
+
+  // ---------- activity calendar, weekly summary, export ----------
+
+  app.get('/api/activity', (c) => c.json(activity(db, Number(c.req.query('days')) || 365, DISPLAY_TIMEZONE)));
+
+  app.get('/api/summary/weekly', (c) => c.json(weeklySummary(db, DISPLAY_TIMEZONE)));
+
+  let activeExports = 0;
+  const MAX_EXPORTS = 2;
+  app.get('/api/export.csv', (c) => {
+    const opts = parseExportOptions({
+      from: c.req.query('from'),
+      to: c.req.query('to'),
+      provider: c.req.query('provider'),
+      granularity: c.req.query('granularity'),
+    });
+    if (typeof opts === 'string') return c.json({ error: opts }, 400);
+    // HEAD runs this handler too, but reads no body: answer it without taking an export's place.
+    if (c.req.method === 'HEAD') return new Response(null, { headers: { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'no-store' } });
+    // Sent a page of rows at a time as the client reads, and at most two at once, so exports
+    // (which any signed-in device may request) can't pile up in memory or stall the server.
+    if (activeExports >= MAX_EXPORTS) {
+      c.header('Retry-After', '5');
+      return c.json({ error: 'Another export is still downloading. Try again in a moment.' }, 429);
+    }
+    activeExports += 1;
+    let finished = false;
+    let stream: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const finish = () => {
+      if (!finished) {
+        finished = true;
+        activeExports -= 1;
+        clearTimeout(timer);
+      }
+    };
+    // A client that stops reading can't hold its place for ever: after five minutes the download
+    // ends and its connection closes, so it can't take a new place while the old one stays open.
+    const timer = setTimeout(
+      () => {
+        finish();
+        try {
+          stream?.error(new Error('The export took too long.'));
+        } catch {
+          /* already closed */
+        }
+        (c.env as { outgoing?: { destroy?: () => void } } | undefined)?.outgoing?.destroy?.();
+      },
+      deps.exportTimeoutMs ?? 5 * 60 * 1000,
+    );
+    timer.unref();
+    const chunks = csvChunks(db, opts);
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        stream = controller;
+      },
+      async pull(controller) {
+        // Let other requests in between pages, even when the client reads as fast as it can.
+        await new Promise((resolve) => setImmediate(resolve));
+        if (finished) return;
+        try {
+          const next = chunks.next();
+          if (next.done) {
+            finish();
+            controller.close();
+          } else {
+            controller.enqueue(encoder.encode(next.value));
+          }
+        } catch (err) {
+          finish();
+          controller.error(err);
+        }
+      },
+      cancel() {
+        finish();
+      },
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    return new Response(body, {
+      headers: {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': `attachment; filename="ai-bucket-monitor-${opts.granularity}-${stamp}.csv"`,
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      },
+    });
+  });
+
+  // ---------- alerts ----------
+
+  app.get('/api/alerts', (c) => c.json(listAlerts(db, Math.trunc(Number(c.req.query('limit'))) || 50)));
+
+  app.post('/api/alerts/ack', async (c) => {
+    const body = await readBody(c);
+    const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : undefined;
+    return c.json({ ok: true, changed: acknowledgeAlerts(db, ids) });
+  });
+
+  app.post('/api/alerts/test', async (c) => {
+    if (config.fixtureScenario || config.disableProviderProcesses) return c.json({ ok: true, shown: false, message: 'Demo mode: no desktop notification is shown.' });
+    // With the tray app running, the test goes the way real alerts go: the tray shows it.
+    if (monitor.trayActive()) {
+      monitor.queueDesktopNotice({ title: 'AI Bucket Monitor', body: 'Desktop notifications are working.' });
+      return c.json({
+        ok: true,
+        shown: true,
+        message: 'A test notification was handed to the AI Bucket Monitor tray app. It appears within about 10 seconds, unless Focus assist or Windows notification settings hide it.',
+      });
+    }
+    const shown = await desktopToast('AI Bucket Monitor', 'Desktop notifications are working.');
+    return c.json({
+      ok: true,
+      shown,
+      message: shown ? 'A test notification was sent to this PC.' : "Windows didn't show the notification. Check that notifications and Focus assist allow it.",
+    });
+  });
+
+  // ---------- devices ----------
+
+  app.get('/api/sessions', (c) => {
+    const rows = listSessions(db, c.get('sessionToken'));
+    return c.json({
+      sessions: rows.map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        remote: r.remote,
+        createdAt: new Date(r.createdAt).toISOString(),
+        lastSeenAt: new Date(r.lastSeenAt).toISOString(),
+        expiresAt: new Date(r.expiresAt).toISOString(),
+        current: r.current,
+      })),
+    });
+  });
+
+  app.delete('/api/sessions/:id', (c) => {
+    const rows = listSessions(db, c.get('sessionToken'));
+    const target = rows.find((r) => r.id === c.req.param('id'));
+    if (target?.current) return c.json({ error: 'That is this device. Use Sign out instead.' }, 400);
+    return c.json({ ok: revokeSessionById(db, c.req.param('id')) });
+  });
+
+  // ---------- updates ----------
+
+  app.post('/api/update-check', async (c) => c.json(await checkForUpdate(db)));
 
   app.get('/api/settings', (c) => c.json(getSettings(db)));
 
@@ -741,6 +1022,9 @@ export function createApp(deps: AppDeps) {
   app.post('/api/manual', async (c) => {
     const v = validateManualEntry(await readBody(c));
     if (typeof v === 'string') return c.json({ error: v }, 400);
+    if (countManualEntries(db) >= MAX_MANUAL_ENTRIES) {
+      return c.json({ error: `You can keep up to ${MAX_MANUAL_ENTRIES} manual values. Delete one you no longer need first.` }, 400);
+    }
     return c.json({ entry: saveManualEntry(db, v) });
   });
   app.put('/api/manual/:id', async (c) => {
@@ -761,23 +1045,33 @@ export function createApp(deps: AppDeps) {
 
   const distRoot = path.resolve(config.distDir);
   app.get('*', (c) => {
-    if (!existsSync(path.join(distRoot, 'index.html'))) {
-      return c.text('The dashboard has not been built yet. Run "npm run build" or start it with the launcher.', 503);
-    }
     let rel: string;
     try {
       rel = decodeURIComponent(new URL(c.req.url).pathname);
     } catch {
       return c.text('Bad request', 400);
     }
+    if (!existsSync(path.join(distRoot, 'index.html'))) {
+      return c.text('The dashboard has not been built yet. Run "npm run build" or start it with the launcher.', 503);
+    }
     if (rel === '/' || !path.extname(rel)) rel = '/index.html';
     const file = path.resolve(distRoot, '.' + rel);
-    if (!file.startsWith(distRoot + path.sep) || !existsSync(file) || !statSync(file).isFile()) {
+    const ext = path.extname(file).toLowerCase();
+    // Only the built dashboard's own kinds of file, never a hidden (dot) file, and never anything a
+    // link or junction inside the folder points to outside it.
+    if (!file.startsWith(distRoot + path.sep) || !MIME[ext] || rel.split('/').some((part) => part.startsWith('.')) || !existsSync(file)) {
       return c.text('Not found', 404);
     }
-    const ext = path.extname(file).toLowerCase();
-    c.header('Content-Type', MIME[ext] ?? 'application/octet-stream');
-    c.header('Cache-Control', rel.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+    try {
+      if (!realpathSync(file).startsWith(realpathSync(distRoot) + path.sep) || !statSync(file).isFile()) return c.text('Not found', 404);
+    } catch {
+      return c.text('Not found', 404);
+    }
+    c.header('Content-Type', MIME[ext]);
+    // Phone access over plain HTTP (a tailnet without HTTPS certificates) never gets long-lived
+    // caching: a phone that leaves Tailscale could otherwise keep a spoofed copy under this address.
+    const plainHttpPhone = hasForwardingHeaders(c) && getAccess(db).phone.scheme === 'http';
+    c.header('Cache-Control', rel.startsWith('/assets/') && !plainHttpPhone ? 'public, max-age=31536000, immutable' : 'no-cache');
     return c.body(readFileSync(file));
   });
 

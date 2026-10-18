@@ -26,7 +26,9 @@ const CACHE_MS = 5 * 60 * 1000;
 function which(name: string): Promise<string[]> {
   return new Promise((resolve) => {
     const cmd = isWindows ? sys('where.exe') : 'which';
-    const args = isWindows ? [name] : ['-a', name];
+    // "$PATH:" makes where.exe search the PATH folders only. Plain `where name` looks in its working
+    // folder first, so a file dropped there would win.
+    const args = isWindows ? [`$PATH:${name}`] : ['-a', name];
     execFile(cmd, args, { windowsHide: true, timeout: 5000, cwd: homedir() }, (err, stdout) => {
       if (err) return resolve([]);
       resolve(

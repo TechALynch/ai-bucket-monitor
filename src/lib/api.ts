@@ -1,19 +1,24 @@
 import type {
   AccessInfo,
+  ActivityPayload,
+  AlertsPayload,
   AppSettings,
   DashboardPayload,
+  DeviceSession,
   HistorySeries,
   InfoItem,
   ManualEntry,
   ProviderId,
   SessionInfo,
   SourceDetail,
+  UpdateInfo,
+  WeeklySummary,
 } from '../../shared/types.ts';
+import { csrfHeaders, storeCsrfToken, withCsrf } from './csrf.ts';
 
-let csrfToken: string | null = null;
-
+/** Keeps the token the server gave at sign-in (see csrf.ts). */
 export function setCsrfToken(token: string | null | undefined) {
-  csrfToken = token ?? null;
+  storeCsrfToken(token);
 }
 
 export class ApiError extends Error {
@@ -36,11 +41,9 @@ export function onUnauthorized(fn: Listener) {
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  if (method !== 'GET') {
-    headers['Content-Type'] = 'application/json';
-    if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-  }
+  // Every request carries the token, reads included: the cookie alone is not enough (csrf.ts).
+  const headers: Record<string, string> = { Accept: 'application/json', ...csrfHeaders() };
+  if (method !== 'GET') headers['Content-Type'] = 'application/json';
   let res: Response;
   try {
     res = await fetch(url, {
@@ -90,8 +93,33 @@ export const api = {
     }),
   dashboard: () => request<DashboardPayload>('GET', '/api/dashboard'),
   refresh: (provider?: ProviderId) => request<DashboardPayload>('POST', '/api/refresh', provider ? { provider } : {}),
+  /** Recorded readings for the line charts. The server keeps raw readings for 90 days. */
   history: (days = 7) => request<{ series: HistorySeries[] }>('GET', `/api/history?days=${days}`),
   clearHistory: () => request<{ ok: true; deleted: number }>('DELETE', '/api/history'),
+  /** Day-by-day activity for the calendar view. */
+  activity: (days = 365) => request<ActivityPayload>('GET', `/api/activity?days=${days}`),
+  weeklySummary: () => request<WeeklySummary>('GET', '/api/summary/weekly'),
+  /** A link for `<a href download>`: the server sends the file as an attachment. */
+  exportUrl: (opts: { from?: string; to?: string; provider?: ProviderId; granularity?: 'daily' | 'readings' } = {}) => {
+    const q = new URLSearchParams();
+    if (opts.from) q.set('from', opts.from);
+    if (opts.to) q.set('to', opts.to);
+    if (opts.provider) q.set('provider', opts.provider);
+    if (opts.granularity) q.set('granularity', opts.granularity);
+    const s = q.toString();
+    return withCsrf(`/api/export.csv${s ? `?${s}` : ''}`);
+  },
+  alerts: (limit = 50) => request<AlertsPayload>('GET', `/api/alerts?limit=${limit}`),
+  /** Marks alerts as read: the given ids, or every alert when none are given. Allowed from any device. */
+  ackAlerts: (ids?: number[]) => request<{ ok: true; changed: number }>('POST', '/api/alerts/ack', ids ? { ids } : {}),
+  /** Sends a test desktop notification to the monitoring computer (laptop only). */
+  testAlert: () => request<{ ok: true; shown: boolean; message: string }>('POST', '/api/alerts/test'),
+  sessions: () => request<{ sessions: DeviceSession[] }>('GET', '/api/sessions'),
+  revokeSession: (id: string) => request<{ ok: boolean }>('DELETE', `/api/sessions/${encodeURIComponent(id)}`),
+  /** Let other devices change settings and manual values (laptop only; the password is needed to turn it on). */
+  setRemoteEdits: (enabled: boolean, currentPassword?: string) =>
+    request<{ ok: true; access: AccessInfo }>('POST', '/api/access/remote-edits', { enabled, currentPassword }),
+  updateCheck: () => request<UpdateInfo>('POST', '/api/update-check'),
   settings: () => request<AppSettings>('GET', '/api/settings'),
   saveSettings: (patch: Partial<AppSettings>) => request<AppSettings>('PUT', '/api/settings', patch),
   sources: () => request<{ providers: SourceDetail[]; app: InfoItem[] }>('GET', '/api/sources'),

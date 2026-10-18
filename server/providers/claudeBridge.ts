@@ -71,13 +71,35 @@ function writeSettings(file: string, settings: Record<string, unknown>): void {
 
 const KEEP_BACKUPS = 10;
 
+const REDACTED = '[removed by AI Bucket Monitor]';
+/** Settings keys whose values can be or produce credentials. */
+const SECRET_KEYS = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'otelHeadersHelper'];
+
+/** A copy of Claude Code's settings without values that can hold credentials. Exported for tests. */
+export function redactSettings(settings: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...settings };
+  if (out.env && typeof out.env === 'object' && !Array.isArray(out.env)) {
+    out.env = Object.fromEntries(Object.keys(out.env as Record<string, unknown>).map((k) => [k, REDACTED]));
+  }
+  for (const k of SECRET_KEYS) if (k in out) out[k] = REDACTED;
+  return out;
+}
+
 function backupSettings(config: AppConfig, file: string): string | null {
   if (!existsSync(file)) return null;
   const dir = ensureDir(dataPaths(config.dataDir).backupsDir);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const dest = path.join(dir, `claude-settings-${stamp}.json`);
-  copyFileSync(file, dest);
-  // Keep only the newest few copies (they can contain whatever else is in settings.json).
+  // The app only ever changes `statusLine` and `enabledPlugins`, so the copy never needs the values
+  // Claude Code may hold credentials in (`env`, the key and credential helpers): those are replaced.
+  // A file that isn't valid JSON is copied as it is, so it can still be restored.
+  try {
+    const settings = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    writeFileSync(dest, `${JSON.stringify(redactSettings(settings), null, 2)}\n`);
+  } catch {
+    copyFileSync(file, dest);
+  }
+  // Keep only the newest few copies.
   const old = readdirSync(dir)
     .filter((n) => /^claude-settings-.*\.json$/.test(n))
     .sort()

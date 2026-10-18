@@ -11,6 +11,7 @@ import { Monitor } from './monitor.ts';
 import { claudeAdapter } from './providers/claude.ts';
 import { repairClaudeIntegration } from './providers/claudeBridge.ts';
 import { repairSkill } from './providers/claudeSkill.ts';
+import { seedDemoHistory } from './demo.ts';
 import { fixtureAdapters } from './providers/fixtures.ts';
 import { geminiAdapter } from './providers/gemini.ts';
 import { openaiAdapter } from './providers/openai.ts';
@@ -58,6 +59,16 @@ setInterval(backupDaily, 6 * 60 * 60 * 1000).unref();
 
 const adapters = config.fixtureScenario ? fixtureAdapters(config.fixtureScenario) : [claudeAdapter, openaiAdapter, geminiAdapter];
 const monitor = new Monitor(db, config, adapters);
+
+// Demo mode with ABM_DEMO_HISTORY=1: a believable stretch of history for trying the dashboard and for screenshots.
+if (config.fixtureScenario === 'mixed' && process.env.ABM_DEMO_HISTORY === '1') {
+  try {
+    const current = (await Promise.all(adapters.map((a) => a.refresh({ config, db, manual: false, now: new Date() })))).flatMap((r) => r.allowances);
+    log.info(`demo history seeded (${seedDemoHistory(db, current)} days of readings)`);
+  } catch (err) {
+    log.warn(`demo history could not be seeded: ${(err as Error).message}`);
+  }
+}
 
 // First-run setup code: required to create the admin password, so only someone who can see the
 // launcher window (or this PC's data folder) can complete setup. Reused across restarts.
@@ -181,7 +192,10 @@ server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (
   if (getAccess(db).wifi.enabled && !config.fixtureScenario) {
     void wifi.start().then((r) => {
       const access = getAccess(db);
-      if (r.ok) {
+      if (r.ok && !access.wifi.enabled) {
+        // Turned off on the PC while the listener was starting: don't keep it.
+        void wifi.stop();
+      } else if (r.ok) {
         setAccess(db, { ...access, wifi: { ...access.wifi, port: r.port, hosts: r.hosts, url: `https://${r.hosts[0]}/`, fingerprint: r.fingerprint } });
       } else {
         setAccess(db, { ...access, wifi: NO_WIFI });

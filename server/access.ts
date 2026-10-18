@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { AppConfig } from './config.ts';
 import { kvGet, kvSet, type Db } from './db.ts';
 import { resolveCli, runCommand, type ResolvedCommand } from './lib/exec.ts';
+import { log } from './lib/log.ts';
 
 // Who may reach the dashboard, and how:
 // - Always: this PC, at 127.0.0.1 / localhost.
@@ -44,6 +45,8 @@ export interface AccessSettings {
   passwordless: boolean;
   phone: PhoneAccess;
   wifi: WifiAccess;
+  /** Other devices (phone, home Wi-Fi) may change settings and manual values. Off by default. */
+  remoteEdits: boolean;
 }
 
 const KEY = 'access';
@@ -56,6 +59,7 @@ export function getAccess(db: Db): AccessSettings {
     passwordless: stored.passwordless === true,
     phone: { ...NO_PHONE, ...(stored.phone ?? {}) },
     wifi: { ...NO_WIFI, ...(stored.wifi ?? {}) },
+    remoteEdits: stored.remoteEdits === true,
   };
 }
 
@@ -141,6 +145,14 @@ export interface TailscaleStatus {
   dnsName: string | null;
   /** Other devices in the tailnet, by OS (iOS / android shows a phone is set up). */
   peerOses: string[];
+  /** Tailscale Funnel (the public internet) is on for a handler that points at this dashboard. */
+  funnel: boolean;
+  /** Tailscale is running, but its Serve settings couldn't be read, so whether Funnel is on is unknown. */
+  funnelUnknown: boolean;
+  /** The Tailscale account this PC is signed in to (for example `me@example.com`). */
+  account: string | null;
+  /** HTTPS certificates are turned on for the tailnet (a one-time approval by its owner in Tailscale). */
+  httpsEnabled: boolean;
   detail: string;
 }
 
@@ -149,31 +161,140 @@ async function tailscaleCli(): Promise<ResolvedCommand | null> {
   return resolveCli('tailscale', { envOverride: 'ABM_TAILSCALE_PATH', fallbacks });
 }
 
-export async function tailscaleStatus(): Promise<TailscaleStatus> {
+interface ServeConfig {
+  AllowFunnel?: Record<string, boolean>;
+  Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }>;
+  TCP?: Record<string, { TCPForward?: string }>;
+  Foreground?: Record<string, ServeConfig>;
+  Services?: Record<string, ServeConfig>;
+}
+
+/**
+ * Whether a `tailscale serve status --json` answer lets the public internet reach one of our
+ * ports through Funnel. It fails closed: Funnel settings are read at the top level, in every
+ * foreground session and in every service, HTTP handlers and raw TCP forwards both count, and a
+ * Funnel entry whose target can't be found counts as exposure. Exported for tests.
+ */
+export function funnelExposesConfig(j: ServeConfig, ports: number[]): boolean {
+  const configs: ServeConfig[] = [j, ...Object.values(j.Foreground ?? {}), ...Object.values(j.Services ?? {})];
+  const ours = (target: unknown) =>
+    typeof target === 'string' && ports.some((p) => new RegExp(`:${p}(/|$)`).test(target) || target === String(p));
+  for (const cfg of configs) {
+    const open = Object.entries(cfg?.AllowFunnel ?? {}).filter(([, on]) => on === true).map(([hostPort]) => hostPort);
+    for (const hostPort of open) {
+      if (ports.length === 0) return true;
+      const handlers = Object.values(cfg.Web?.[hostPort]?.Handlers ?? {}).map((h) => h?.Proxy);
+      const listenPort = hostPort.split(':').pop() ?? '';
+      const tcp = cfg.TCP?.[listenPort]?.TCPForward;
+      // Nothing we can recognise behind an open Funnel: assume the worst.
+      if (handlers.length === 0 && typeof tcp !== 'string') return true;
+      if (handlers.some(ours) || ours(tcp)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether Tailscale Funnel exposes this dashboard (its port or the Wi-Fi port) to the public
+ * internet. The app never turns Funnel on, but another tool or the person might have; this lets
+ * the UI say so loudly. An answer that can't be read (an error, a timeout, output that isn't JSON)
+ * is reported as unknown, never as "not exposed". Exported for tests.
+ */
+export function funnelFromServeStatus(res: { code: number | null; stdout: string; timedOut: boolean }, ports: number[]): 'exposed' | 'clear' | 'unknown' {
+  if (res.timedOut || res.code !== 0) return 'unknown';
+  const text = res.stdout.trim();
+  // Tailscale prints null (or {}) when there is no Serve configuration at all.
+  if (text === 'null') return 'clear';
+  try {
+    const j = JSON.parse(text) as ServeConfig | null;
+    if (j === null || typeof j !== 'object' || Array.isArray(j)) return 'unknown';
+    return funnelExposesConfig(j, ports) ? 'exposed' : 'clear';
+  } catch {
+    return 'unknown';
+  }
+}
+
+async function funnelExposes(cli: ResolvedCommand, ports: number[]): Promise<'exposed' | 'clear' | 'unknown'> {
+  try {
+    return funnelFromServeStatus(await runCommand(cli, ['serve', 'status', '--json'], 8000), ports);
+  } catch {
+    return 'unknown';
+  }
+}
+
+// One `tailscale status` run serves every caller for a few seconds, so repeated requests (any
+// signed-in device may open Settings) can't make the PC start Tailscale processes without limit.
+const STATUS_TTL_MS = 10 * 1000;
+let statusCache: { key: string; at: number; value: Promise<TailscaleStatus> } | null = null;
+
+/** Forgets the cached Tailscale status (after phone access changes it, and in tests). */
+export function invalidateTailscaleStatus(): void {
+  statusCache = null;
+}
+
+export function tailscaleStatus(ourPort: number | null = null): Promise<TailscaleStatus> {
+  const key = String(ourPort);
+  if (statusCache && statusCache.key === key && Date.now() - statusCache.at < STATUS_TTL_MS) return statusCache.value;
+  const value = readTailscaleStatus(ourPort);
+  statusCache = { key, at: Date.now(), value };
+  value.catch(() => {
+    if (statusCache?.value === value) statusCache = null;
+  });
+  return value;
+}
+
+async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleStatus> {
   const cli = await tailscaleCli();
-  if (!cli) return { installed: false, running: false, dnsName: null, peerOses: [], detail: 'Tailscale is not installed on this PC.' };
+  if (!cli) return { installed: false, running: false, dnsName: null, peerOses: [], funnel: false, funnelUnknown: false, account: null, httpsEnabled: false, detail: 'Tailscale is not installed on this PC.' };
   const res = await runCommand(cli, ['status', '--json'], 15000);
   try {
-    const j = JSON.parse(res.stdout) as { BackendState?: string; Self?: { DNSName?: string }; Peer?: Record<string, { OS?: string }> };
+    const j = JSON.parse(res.stdout) as {
+      BackendState?: string;
+      CertDomains?: string[];
+      CurrentTailnet?: { Name?: string };
+      User?: Record<string, { LoginName?: string }>;
+      Self?: { DNSName?: string; UserID?: number; CapMap?: Record<string, unknown> };
+      Peer?: Record<string, { OS?: string }>;
+    };
     const running = j.BackendState === 'Running';
+    // Tailscale lists the names it may issue HTTPS certificates for, and gives the node the `https`
+    // capability, only once the tailnet owner has turned HTTPS certificates on.
+    const httpsEnabled = (Array.isArray(j.CertDomains) && j.CertDomains.length > 0) || Boolean(j.Self?.CapMap && 'https' in j.Self.CapMap);
     const dnsName = j.Self?.DNSName ? j.Self.DNSName.replace(/\.$/, '').toLowerCase() : null;
     const peerOses = [...new Set(Object.values(j.Peer ?? {}).map((p) => p.OS ?? 'unknown'))];
+    const account = (j.Self?.UserID !== undefined ? j.User?.[String(j.Self.UserID)]?.LoginName : undefined) ?? j.CurrentTailnet?.Name ?? null;
+    const ports = ourPort === null ? [] : [ourPort, Number(process.env.ABM_WIFI_PORT) || 4843];
+    const funnelState = running ? await funnelExposes(cli, ports) : 'clear';
     return {
       installed: true,
       running,
       dnsName,
       peerOses,
+      funnel: funnelState === 'exposed',
+      funnelUnknown: funnelState === 'unknown',
+      account,
+      httpsEnabled,
       detail: running ? 'Tailscale is running and signed in.' : `Tailscale is ${j.BackendState ?? 'not running'}. Open Tailscale and sign in.`,
     };
   } catch {
-    return { installed: true, running: false, dnsName: null, peerOses: [], detail: 'Tailscale did not report its status. Open Tailscale and sign in.' };
+    return { installed: true, running: false, dnsName: null, peerOses: [], funnel: false, funnelUnknown: false, account: null, httpsEnabled: false, detail: 'Tailscale did not report its status. Open Tailscale and sign in.' };
   }
 }
 
-/** Only links on Tailscale's own sign-in domain are ever shown to the user. */
+/** Only links on Tailscale's own sign-in and admin-console domains are ever shown to the user. */
 function tailscaleLink(text: string): string | null {
-  const m = text.match(/https:\/\/login\.tailscale\.com\/[A-Za-z0-9/_?=&.-]+/);
+  const m = text.match(/https:\/\/(?:login|console)\.tailscale\.com\/[A-Za-z0-9/_?=&.-]+/);
   return m ? m[0] : null;
+}
+
+/**
+ * The account as the log shows it: enough to spot a mix-up between two accounts (first letter and
+ * domain), without writing the whole login into a file that people paste into bug reports.
+ */
+export function maskAccount(account: string | null): string {
+  if (!account) return 'unknown';
+  const at = account.lastIndexOf('@');
+  return at > 0 ? `${account[0]}…${account.slice(at)}` : `${account[0]}…`;
 }
 
 export type EnablePhoneResult =
@@ -186,9 +307,16 @@ export type EnablePhoneResult =
  * certificates (traffic is still WireGuard-encrypted end to end).
  */
 export async function enablePhoneAccess(config: AppConfig): Promise<EnablePhoneResult> {
-  const status = await tailscaleStatus();
+  invalidateTailscaleStatus();
+  const status = await tailscaleStatus(config.port);
   if (!status.installed) return { ok: false, error: 'Tailscale is not installed on this PC. Install it from tailscale.com/download and sign in.' };
   if (!status.running || !status.dnsName) return { ok: false, error: status.detail };
+  if (status.funnel) {
+    return {
+      ok: false,
+      error: 'Tailscale Funnel is on for this dashboard, which would put it on the public internet. Turn Funnel off first (run "tailscale funnel reset" in a terminal on this PC), then try again.',
+    };
+  }
   const cli = (await tailscaleCli())!;
   const target = `http://127.0.0.1:${config.port}`;
 
@@ -207,19 +335,25 @@ export async function enablePhoneAccess(config: AppConfig): Promise<EnablePhoneR
     const res = await runCommand(cli, a.args, 15000);
     const output = `${res.stdout}\n${res.stderr}`;
     const link = tailscaleLink(output);
+    // Success first: when the owner approves within the wait, Tailscale prints its approval request
+    // and then applies the forward and exits normally. That forward is ours and must be recorded.
+    if (res.code === 0 && !res.timedOut) {
+      log.info(`phone access: Tailscale is now sharing the dashboard over ${a.scheme}`);
+      const phone: PhoneAccess = { enabled: true, host: a.host, scheme: a.scheme, url: a.url, enabledAt: new Date().toISOString() };
+      return { ok: true, phone };
+    }
     if (/serve is not enabled/i.test(output) || (res.timedOut && link)) {
+      log.warn(`phone access: Tailscale asked for a one-time approval for the account ${maskAccount(status.account)} (HTTPS certificates ${status.httpsEnabled ? 'are on' : 'are not on yet'}); ${link ? `approval link on ${new URL(link).host} shown on the dashboard` : 'no approval link'}`);
       return {
         ok: false,
         error: 'Tailscale Serve is turned off for your tailnet. Turn it on once with the link below (signed in to Tailscale), then try again.',
         enableUrl: link,
       };
     }
-    if (res.code === 0 && !res.timedOut) {
-      const phone: PhoneAccess = { enabled: true, host: a.host, scheme: a.scheme, url: a.url, enabledAt: new Date().toISOString() };
-      return { ok: true, phone };
-    }
     lastError = (output.trim().split(/\r?\n/).filter(Boolean).pop() ?? lastError).slice(0, 300);
-    if (a.scheme === 'https' && !/https|cert/i.test(output)) break; // not a certificate problem: don't try HTTP
+    log.warn(`phone access: tailscale ${a.args.slice(0, 2).join(' ')} (${a.scheme}) ended with code ${res.code}${res.timedOut ? ' (timed out)' : ''}: ${lastError}`);
+    // Not a certificate problem (links don't count: they all start with https): don't try HTTP.
+    if (a.scheme === 'https' && !/https|cert/i.test(output.replace(/https?:\/\/\S+/g, ''))) break;
   }
   return { ok: false, error: lastError };
 }
@@ -229,6 +363,7 @@ export async function enablePhoneAccess(config: AppConfig): Promise<EnablePhoneR
  * warning when Tailscale could not confirm it (the caller keeps a retry pending).
  */
 export async function disablePhoneAccess(config: AppConfig, scheme: 'https' | 'http' | null): Promise<string | null> {
+  invalidateTailscaleStatus();
   if (!scheme) return null;
   const cli = await tailscaleCli();
   if (!cli) return 'Tailscale was not found, so its forward could not be removed. Open Tailscale and run "tailscale serve reset", or try again.';

@@ -1,0 +1,67 @@
+# Blocks pull requests that add or change a dependency in a way that is unsafe.
+# Copyright (c) 2026 AJACE Holdings LLC. MIT License (see LICENSE).
+#
+# It looks only at what the pull request changes (the dependency graph diff), so existing
+# dependencies never make an unrelated pull request fail.
+#
+#   * vulnerabilities: fails on high and critical severity advisories
+#   * licenses: fails on any license that is not on the allow-list below
+#
+# Notes for the repository owner:
+#   * It needs the dependency graph, which is on by default for public repositories. A private
+#     repository needs GitHub Code Security (Advanced Security) for this check to work.
+#   * Keep the license allow-list in step with scripts/license-report.mjs and docs/LICENSING.md.
+#     Today's shipped code uses MIT, ISC, 0BSD, CC0-1.0 (simple-icons) and OFL-1.1, and development
+#     tooling that is not shipped additionally uses Apache-2.0, MPL-2.0 and BSD-3-Clause.
+#   * MPL-2.0 and OFL-1.1 are on the list on purpose: they are acceptable here, but a new
+#     production dependency under either one deserves a human read of its license.
+
+name: Dependency review
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: dependency-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: Review dependency changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Needs the dependency graph, which a private repository only has with GitHub Code Security:
+    # skipped while the repository is private, and runs once it is public.
+    if: ${{ github.event.repository.private == false }}
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        with:
+          fail-on-severity: high
+          fail-on-scopes: runtime, development
+          # The summary is written to the job summary. No pull-request write permission is needed.
+          comment-summary-in-pr: never
+          allow-licenses: >-
+            MIT,
+            MIT-0,
+            ISC,
+            BSD-2-Clause,
+            BSD-3-Clause,
+            Apache-2.0,
+            0BSD,
+            Unlicense,
+            CC0-1.0,
+            BlueOak-1.0.0,
+            Python-2.0,
+            MPL-2.0,
+            OFL-1.1

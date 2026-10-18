@@ -2,6 +2,8 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { ensureDir } from './config.ts';
+import { backfillDaily } from './history.ts';
+import { hostTimeZone } from './lib/time.ts';
 
 export type Db = DatabaseSync;
 
@@ -79,6 +81,43 @@ const MIGRATIONS: string[] = [
   ALTER TABLE sessions ADD COLUMN remote INTEGER NOT NULL DEFAULT 0;
   -- Older sessions can't be told apart (laptop or phone), so everyone signs in once more.
   DELETE FROM sessions;
+  `,
+  // 4 - long-term history (one row per local day and allowance), alert events, manual window kinds
+  `
+  CREATE TABLE usage_daily (
+    day TEXT NOT NULL,
+    allowance_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    label TEXT NOT NULL,
+    window_type TEXT NOT NULL,
+    peak REAL NOT NULL,
+    low REAL NOT NULL,
+    gain REAL NOT NULL DEFAULT 0,
+    samples INTEGER NOT NULL DEFAULT 0,
+    resets INTEGER NOT NULL DEFAULT 0,
+    first_at TEXT NOT NULL,
+    last_at TEXT NOT NULL,
+    PRIMARY KEY (day, allowance_id)
+  );
+  CREATE INDEX usage_daily_allowance ON usage_daily (allowance_id, day);
+  CREATE TABLE alert_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    allowance_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    level INTEGER,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    acknowledged INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX alert_events_at ON alert_events (at);
+  ALTER TABLE manual_entries ADD COLUMN window_type TEXT;
+  `,
+  // Readings in time order (CSV export pages, the history chart) without scanning and sorting the whole table.
+  `
+  CREATE INDEX IF NOT EXISTS usage_samples_time ON usage_samples (observed_at, allowance_id);
   `,
 ];
 
@@ -218,6 +257,12 @@ export function openDb(file: string, onRecovered?: (detail: string) => void, opt
   }
   const db = open(file);
   migrate(db);
+  // Existing readings become the daily history the first time this runs after an upgrade.
+  try {
+    backfillDaily(db, hostTimeZone());
+  } catch {
+    /* the roll-up is rebuilt from new readings; never block startup on it */
+  }
   return db;
 }
 
@@ -235,6 +280,40 @@ export function checkpoint(db: Db): void {
 }
 
 /** Keeps a daily copy of the database in the backups folder (newest `keep` kept). */
+/**
+ * A backup never carries sign-ins: restoring one must not bring back sessions (a phone signed out
+ * since, say) or sign-in lockouts. The password hash stays, so after a restore the password is the
+ * one that was set when the backup was made.
+ */
+export function scrubBackup(file: string): void {
+  const b = new DatabaseSync(file);
+  try {
+    // Overwrite what is deleted, so no session row lingers in the file's free pages.
+    b.exec('PRAGMA secure_delete = ON');
+    for (const table of ['sessions', 'auth_throttle_buckets', 'auth_throttle']) {
+      try {
+        b.exec(`DELETE FROM ${table}`);
+      } catch {
+        /* table not in this schema version */
+      }
+    }
+    // A restored copy starts with home Wi-Fi access, changes from other devices and no-password
+    // mode off, whatever they were on the day of the backup: restoring must not open the dashboard
+    // to whatever network the PC is on now. (Phone access follows Tailscale's own setting.)
+    try {
+      const row = b.prepare("SELECT value FROM kv WHERE key = 'access'").get() as { value: string } | undefined;
+      if (row) {
+        const { wifi: _wifi, ...rest } = JSON.parse(row.value) as Record<string, unknown>;
+        b.prepare("UPDATE kv SET value = ? WHERE key = 'access'").run(JSON.stringify({ ...rest, passwordless: false, remoteEdits: false }));
+      }
+    } catch {
+      /* no settings saved yet */
+    }
+  } finally {
+    b.close();
+  }
+}
+
 export function dailyBackup(db: Db, backupsDir: string, keep = 7): string | null {
   ensureDir(backupsDir);
   const day = new Date().toISOString().slice(0, 10);
@@ -246,6 +325,7 @@ export function dailyBackup(db: Db, backupsDir: string, keep = 7): string | null
   rmSync(tmp, { force: true });
   try {
     db.prepare('VACUUM INTO ?').run(tmp);
+    scrubBackup(tmp);
     rmSync(dest, { force: true });
     renameSync(tmp, dest);
   } catch (err) {
@@ -305,14 +385,17 @@ export function openDbForTool(file: string, runtimePidFile: string, logFile: str
 }
 
 function migrate(db: Db): void {
-  const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
-  let version = row.user_version;
-  while (version < MIGRATIONS.length) {
-    db.exec('BEGIN');
+  const versionNow = () => (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+  while (versionNow() < MIGRATIONS.length) {
+    // IMMEDIATE takes the write lock before the version is read again, so two processes opening the
+    // database at the same moment (the server and a command-line tool, say) never run a step twice.
+    db.exec('BEGIN IMMEDIATE');
     try {
-      db.exec(MIGRATIONS[version]!);
-      version += 1;
-      db.exec(`PRAGMA user_version = ${version}`);
+      const version = versionNow();
+      if (version < MIGRATIONS.length) {
+        db.exec(MIGRATIONS[version]!);
+        db.exec(`PRAGMA user_version = ${version + 1}`);
+      }
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');

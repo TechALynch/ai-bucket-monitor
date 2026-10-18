@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { encode } from 'uqr';
-import { Check, Copy, ExternalLink, Laptop, Smartphone, Wifi } from 'lucide-react';
+import { Check, Copy, Laptop, ShieldAlert, Smartphone, Wifi } from 'lucide-react';
 import type { AccessInfo } from '../../shared/types.ts';
 import { api, ApiError, setCsrfToken } from '../lib/api.ts';
-import { Button, Field, Input, Notice, cx } from './ui.tsx';
+import { settingsApi } from '../lib/settingsApi.ts';
+import { AccountSection } from './settings/AccountSection.tsx';
+import { DevicesList } from './settings/DevicesList.tsx';
+import { ExtLink, GroupLabel, ReadOnlyHint, StatePill, SwitchRow } from './settings/primitives.tsx';
+import { Button, Field, Input, Notice } from './ui.tsx';
 
 /** A QR code drawn as one SVG path in the text color, so it suits both themes. */
 function QrCode({ value, size = 168 }: { value: string; size?: number }) {
@@ -24,21 +28,11 @@ function QrCode({ value, size = 168 }: { value: string; size?: number }) {
       height={size}
       role="img"
       aria-label={`QR code for ${value}`}
-      className="rounded-lg bg-white p-1.5"
+      className="max-w-full rounded-lg bg-white p-1.5"
       shapeRendering="crispEdges"
     >
       <path d={d.path} fill="#111" />
     </svg>
-  );
-}
-
-function ExtLink({ href, children }: { href: string; children: React.ReactNode }) {
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-ink underline-offset-4 hover:underline">
-      {children}
-      <ExternalLink className="size-3.5" aria-hidden />
-      <span className="sr-only">(opens in a new tab)</span>
-    </a>
   );
 }
 
@@ -76,53 +70,178 @@ function ConfirmPassword({
   );
 }
 
-export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolean; onSessionChanged: () => void }) {
-  const [access, setAccessState] = useState<AccessInfo | null>(null);
-  const [confirm, setConfirm] = useState<'phone' | 'wifi' | 'passwordless' | null>(null);
+type Where = 'phone' | 'wifi' | 'passwordless' | 'remote';
+
+/** Shown when Tailscale is running but whether Funnel is on couldn't be checked. */
+export function FunnelUnknownNotice() {
+  return (
+    <div
+      role="status"
+      data-testid="funnel-unknown"
+      className="flex gap-3 rounded-xl border border-[color-mix(in_oklab,var(--warn)_45%,transparent)] bg-[color-mix(in_oklab,var(--warn)_10%,transparent)] p-4"
+    >
+      <ShieldAlert className="mt-0.5 size-5 shrink-0 text-warn" aria-hidden />
+      <div className="min-w-0 text-[13.5px] leading-relaxed text-ink">
+        <p className="font-semibold">Couldn't check whether Tailscale Funnel is on.</p>
+        <p className="mt-1 text-ink-2">
+          Funnel would put this dashboard on the public internet. To check, run{' '}
+          <code className="rounded bg-surface-3 px-1.5 py-0.5 text-[12.5px]">tailscale serve status</code> in a terminal on this PC: it should not
+          mention Funnel. The check runs again each time you open Settings.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** Shown when Tailscale reports Funnel (public internet exposure) for this dashboard. */
+export function FunnelWarning() {
+  return (
+    <div
+      role="alert"
+      data-testid="funnel-warning"
+      className="flex gap-3 rounded-xl border-2 border-crit bg-[color-mix(in_oklab,var(--crit)_12%,transparent)] p-4"
+    >
+      <ShieldAlert className="mt-0.5 size-5 shrink-0 text-crit" aria-hidden />
+      <div className="min-w-0 text-[13.5px] leading-relaxed text-ink">
+        <p className="font-semibold">Tailscale Funnel is exposing this dashboard to the whole internet.</p>
+        <p className="mt-1">
+          Turn it off in Tailscale: <code className="rounded bg-surface-3 px-1.5 py-0.5 text-[12.5px]">tailscale funnel reset</code>
+        </p>
+        <p className="mt-1 text-ink-2">
+          Run that in a terminal on this PC. The dashboard is meant for your own devices only, and this app does not change Tailscale for you.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function AccessSection({
+  access,
+  loadError,
+  onReload,
+  onThisPc,
+  canEdit,
+  onSessionChanged,
+  now,
+}: {
+  access: AccessInfo | null;
+  loadError: string | null;
+  onReload: () => Promise<void>;
+  onThisPc: boolean;
+  canEdit: boolean;
+  onSessionChanged: () => void;
+  now: Date;
+}) {
+  const [confirm, setConfirm] = useState<'phone' | 'wifi' | 'passwordless' | 'remote' | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<{ text: string; enableUrl?: string | null } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // Results show inside the card they belong to, so they are never scrolled out of sight.
+  const [feedback, setFeedback] = useState<{ where: Where; tone: 'error' | 'success'; text: string; enableUrl?: string | null } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [devicesKey, setDevicesKey] = useState(0);
+  // The password typed to turn phone access on, kept in this page's memory only while Tailscale is
+  // waiting for the owner's one-time approval, so the dashboard can carry on by itself afterwards.
+  const [pendingPassword, setPendingPassword] = useState<string | null>(null);
+  const autoTried = useRef(false);
 
-  const load = useCallback(async () => {
-    try {
-      setAccessState(await api.access());
-    } catch (err) {
-      setError({ text: err instanceof ApiError ? err.message : 'Could not read access settings.' });
-    }
-  }, []);
+  // Everything here changes how this PC is exposed, so it needs the laptop itself.
+  const laptop = onThisPc && canEdit;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const run = async (key: string, fn: () => Promise<{ csrfToken?: string } & Record<string, unknown>>, done: string) => {
+  const run = async (where: Where, key: string, fn: () => Promise<{ csrfToken?: string } & Record<string, unknown>>, done: string) => {
     setBusy(key);
-    setError(null);
-    setNotice(null);
+    setFeedback(null);
     try {
       const r = await fn();
       if (r.csrfToken) setCsrfToken(r.csrfToken);
       setConfirm(null);
-      setNotice(r.passwordlessTurnedOff ? `${done} No-password mode was turned off, because other devices can now reach the dashboard.` : done);
-      if (typeof r.warning === 'string' && r.warning) setNotice(`${done} Tailscale said: ${r.warning}`);
-      await load();
+      if (key === 'phone-on') setPendingPassword(null);
+      let text = r.passwordlessTurnedOff ? `${done} No-password mode was turned off, because other devices can now reach the dashboard.` : done;
+      if (typeof r.warning === 'string' && r.warning) text = `${done} Tailscale said: ${r.warning}`;
+      setFeedback({ where, tone: 'success', text });
+      await onReload();
+      setDevicesKey((k) => k + 1);
       onSessionChanged();
     } catch (err) {
       if (err instanceof ApiError) {
         const enableUrl = typeof err.data.enableUrl === 'string' ? err.data.enableUrl : null;
-        setError({ text: err.message, enableUrl });
-      } else setError({ text: 'Something went wrong.' });
+        if (key === 'phone-on' && !enableUrl) setPendingPassword(null);
+        setFeedback({ where, tone: 'error', text: err.message, enableUrl });
+      } else setFeedback({ where, tone: 'error', text: 'Something went wrong.' });
     } finally {
       setBusy(null);
     }
   };
 
-  if (!access) return <p className="text-[13px] text-ink-3">{error ? error.text : 'Loading…'}</p>;
+  // Tailscale wants its owner to approve sharing once. While that is pending, check every few seconds
+  // and carry on by itself as soon as Tailscale says it is ready.
+  const waitingForTailscale = laptop && !access?.phone.enabled && feedback?.where === 'phone' && Boolean(feedback.enableUrl) && pendingPassword !== null;
+  const runLatest = useRef(run);
+  runLatest.current = run;
+  useEffect(() => {
+    if (!waitingForTailscale) return;
+    const id = window.setInterval(() => void onReload(), 4000);
+    return () => window.clearInterval(id);
+  }, [waitingForTailscale, onReload]);
+  const tailscaleReady = Boolean(access?.tailscale.httpsEnabled);
+  // One automatic try per change from "not ready" to "ready". It must not depend on the message being
+  // shown (trying clears it), or a Tailscale that is still not ready would be asked again and again.
+  // Re-armed only by a reading that really says "not ready" (running, HTTPS off), not by a status
+  // that briefly couldn't be read.
+  const tailscaleNotReady = Boolean(access?.tailscale.running && !access.tailscale.httpsEnabled);
+  useEffect(() => {
+    if (tailscaleNotReady) autoTried.current = false;
+  }, [tailscaleNotReady]);
+  // The typed password is forgotten as soon as that wait is over, however it ended.
+  useEffect(() => {
+    if (pendingPassword === null || busy === 'phone-on') return;
+    if (access?.phone.enabled || feedback?.where !== 'phone' || !feedback.enableUrl) setPendingPassword(null);
+  }, [pendingPassword, busy, feedback, access?.phone.enabled]);
+  useEffect(() => {
+    if (!waitingForTailscale || !tailscaleReady || autoTried.current || busy || pendingPassword === null) return;
+    autoTried.current = true; // one automatic try per approval; after that the button is the person's
+    void runLatest.current('phone', 'phone-on', () => api.setPhoneAccess(true, pendingPassword), 'Phone access is on.');
+  }, [waitingForTailscale, tailscaleReady, busy, pendingPassword]);
+
+  const feedbackFor = (where: Where) =>
+    feedback?.where === where ? (
+      <div className="mt-3">
+        <Notice tone={feedback.tone}>
+          {feedback.text}
+          {feedback.enableUrl && (
+            <span className="mt-2 block" data-testid="tailscale-approval">
+              <ExtLink href={feedback.enableUrl}>Turn on Tailscale Serve for your tailnet</ExtLink>
+              <span className="mt-2 block text-ink-2">
+                {ts?.account ? (
+                  <>
+                    This PC uses the Tailscale account <strong className="text-ink">{ts.account}</strong>. Approve it signed in as that account: a
+                    browser signed in to a different Tailscale account (a GitHub login, for example) changes nothing here.
+                  </>
+                ) : (
+                  'Sign in to the Tailscale account that owns this tailnet and approve it.'
+                )}{' '}
+                If that page doesn't offer it, open{' '}
+                <ExtLink href="https://login.tailscale.com/admin/dns">your Tailscale DNS settings</ExtLink> and turn on HTTPS
+                certificates there (MagicDNS has to be on).
+              </span>
+              {waitingForTailscale && (
+                <span className="mt-2 block text-ink-2" data-testid="tailscale-waiting">
+                  Waiting for Tailscale. This page checks every few seconds and turns on phone access by itself once it is ready.
+                  <Button className="ml-2" size="sm" variant="ghost" onClick={() => void onReload()}>
+                    Check now
+                  </Button>
+                </span>
+              )}
+            </span>
+          )}
+        </Notice>
+      </div>
+    ) : null;
+
+  if (!access) return <p className="text-[13px] text-ink-3">{loadError ?? 'Loading…'}</p>;
 
   const ts = access.tailscale;
   const phone = access.phone;
   const phoneOnTailnet = ts.peerOses.some((os) => /ios|android/i.test(os));
+  const remoteReachable = phone.enabled || access.wifi.enabled;
 
   const copy = async () => {
     if (!phone.url) return;
@@ -137,32 +256,22 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
 
   return (
     <div className="grid gap-4">
-      {error && (
-        <Notice tone="error">
-          {error.text}
-          {error.enableUrl && (
-            <span className="mt-2 block">
-              <ExtLink href={error.enableUrl}>Turn on Tailscale Serve for your tailnet</ExtLink>
-            </span>
-          )}
-        </Notice>
-      )}
-      {notice && <Notice tone="success">{notice}</Notice>}
+      {ts.funnel && <FunnelWarning />}
+      {!ts.funnel && ts.funnelUnknown && <FunnelUnknownNotice />}
+      {!laptop && <ReadOnlyHint />}
+
+      <GroupLabel id="access-reach">Reaching the dashboard from other devices</GroupLabel>
 
       {/* Phone access */}
       <div className="rounded-xl border border-line bg-surface-2 p-4" data-testid="phone-access">
         <div className="flex items-center gap-2.5">
           <Smartphone className="size-4 text-ink-3" aria-hidden />
           <div className="text-[14px] font-semibold text-ink">Phone access</div>
-          <span
-            className={cx(
-              'ml-auto rounded-full border border-line px-2 py-px text-[12px] font-medium',
-              phone.enabled ? 'text-ink' : 'text-ink-3',
-            )}
-          >
-            {phone.enabled ? 'On' : 'Off'}
+          <span className="ml-auto">
+            <StatePill on={phone.enabled} />
           </span>
         </div>
+        {feedbackFor('phone')}
         <p className="mt-2 text-[13px] leading-relaxed text-ink-2">
           Opens this dashboard on your own phone through Tailscale, a free private network for your devices. Nothing is opened
           to the internet or your Wi-Fi, traffic is encrypted, and a password is always required.
@@ -172,9 +281,9 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
           <div className="mt-3 rounded-lg border border-line-strong bg-surface p-3 text-[13px] text-ink-2" role="status">
             Phone access is off here, but Tailscale didn't confirm removing its forward. The dashboard already refuses phone
             requests.
-            {onThisPc && (
+            {laptop && (
               <div className="mt-2">
-                <Button size="sm" busy={busy === 'phone-cleanup'} onClick={() => void run('phone-cleanup', () => api.setPhoneAccess(false), 'Tailscale forward removed.')}>
+                <Button size="sm" busy={busy === 'phone-cleanup'} onClick={() => void run('phone', 'phone-cleanup', () => api.setPhoneAccess(false), 'Tailscale forward removed.')}>
                   Try removing it again
                 </Button>
               </div>
@@ -195,15 +304,24 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
             <div className="min-w-0 space-y-3 text-[13px] text-ink-2">
               <div>
                 <div className="text-[12px] text-ink-3">Address for your phone</div>
-                <div className="mt-1 flex items-center gap-2">
-                  <code className="min-w-0 truncate rounded bg-surface-3 px-2 py-1 text-[12.5px] text-ink">{phone.url}</code>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 max-w-full break-all rounded bg-surface-3 px-2 py-1 text-[12.5px] text-ink">{phone.url}</code>
                   <Button size="sm" variant="ghost" onClick={() => void copy()} icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}>
                     {copied ? 'Copied' : 'Copy'}
                   </Button>
                 </div>
               </div>
               <ol className="list-decimal space-y-1 pl-5 leading-relaxed">
-                <li>Install the Tailscale app on your phone and sign in with the same account as this laptop.</li>
+                <li>
+                  Install the Tailscale app on your phone and sign in with the same account as this laptop
+                  {ts.account ? (
+                    <>
+                      {' '}
+                      (<span className="text-ink">{ts.account}</span>)
+                    </>
+                  ) : null}
+                  .
+                </li>
                 <li>Scan the code or open the address in your phone's browser.</li>
                 <li>Sign in with your dashboard password.</li>
               </ol>
@@ -214,8 +332,8 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
                   connection.
                 </p>
               )}
-              {onThisPc ? (
-                <Button size="sm" variant="danger" busy={busy === 'phone-off'} onClick={() => void run('phone-off', () => api.setPhoneAccess(false), 'Phone access is off.')}>
+              {laptop ? (
+                <Button size="sm" variant="danger" busy={busy === 'phone-off'} onClick={() => void run('phone', 'phone-off', () => api.setPhoneAccess(false), 'Phone access is off.')}>
                   Turn off phone access
                 </Button>
               ) : (
@@ -228,14 +346,28 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
             <p className="text-[13px] text-ink-3">
               This laptop on your tailnet: <span className="text-ink-2">{ts.dnsName ?? 'unknown'}</span>
             </p>
-            {!onThisPc ? (
+            {ts.account && (
+              <p className="mt-1 text-[13px] text-ink-3" data-testid="tailscale-account">
+                Tailscale account on this PC: <span className="text-ink-2">{ts.account}</span>. Your phone's Tailscale app has to be signed in to the
+                same account.
+              </p>
+            )}
+            {!laptop ? (
               <p className="mt-3 text-[13px] text-ink-3">Phone access can be turned on or off only on the laptop itself.</p>
             ) : confirm === 'phone' ? (
               <ConfirmPassword
                 label="Turn on phone access"
                 busy={busy === 'phone-on'}
-                onCancel={() => setConfirm(null)}
-                onSubmit={(pw) => void run('phone-on', () => api.setPhoneAccess(true, pw), 'Phone access is on.')}
+                onCancel={() => {
+                  setConfirm(null);
+                  setPendingPassword(null);
+                }}
+                onSubmit={(pw) => {
+                  setPendingPassword(pw);
+                  // Already ready: this press is the try, so nothing else follows by itself.
+                  autoTried.current = tailscaleReady;
+                  void run('phone', 'phone-on', () => api.setPhoneAccess(true, pw), 'Phone access is on.');
+                }}
               />
             ) : (
               <Button className="mt-3" size="sm" variant="primary" onClick={() => setConfirm('phone')}>
@@ -251,10 +383,11 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
         <div className="flex items-center gap-2.5">
           <Wifi className="size-4 text-ink-3" aria-hidden />
           <div className="text-[14px] font-semibold text-ink">Home Wi-Fi</div>
-          <span className={cx('ml-auto rounded-full border border-line px-2 py-px text-[12px] font-medium', access.wifi.enabled ? 'text-ink' : 'text-ink-3')}>
-            {access.wifi.enabled ? 'On' : 'Off'}
+          <span className="ml-auto">
+            <StatePill on={access.wifi.enabled} />
           </span>
         </div>
+        {feedbackFor('wifi')}
         <p className="mt-2 text-[13px] leading-relaxed text-ink-2">
           Opens the dashboard on phones and tablets connected to the same Wi-Fi as this laptop, with no extra app. The connection is
           encrypted (HTTPS) and a password is always required. It works only on that network; for anywhere else, use phone access above.
@@ -265,14 +398,18 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
             <div className="min-w-0 space-y-3 text-[13px] text-ink-2">
               <div>
                 <div className="text-[12px] text-ink-3">Address on your Wi-Fi</div>
-                <code className="mt-1 inline-block rounded bg-surface-3 px-2 py-1 text-[12.5px] text-ink">{access.wifi.url}</code>
+                <code className="mt-1 inline-block max-w-full break-all rounded bg-surface-3 px-2 py-1 text-[12.5px] text-ink">{access.wifi.url}</code>
               </div>
               <ol className="list-decimal space-y-1 pl-5 leading-relaxed">
                 <li>Connect the phone to the same Wi-Fi, then scan the code or type the address.</li>
                 <li>
-                  The phone warns that the certificate isn't trusted, because this laptop made it itself. Check that the certificate's
-                  SHA-256 fingerprint starts with <span className="font-medium text-ink">{(access.wifi.fingerprint ?? '').slice(0, 23)}</span>, then
-                  choose to continue (on Android: Advanced, then Proceed).
+                  The phone warns that the certificate isn't trusted, because this laptop made it itself. Open the certificate's details
+                  on that warning and check that its SHA-256 fingerprint is exactly{' '}
+                  <span className="break-all font-mono text-[12px] font-medium text-ink" data-testid="wifi-fingerprint">
+                    {access.wifi.fingerprint ?? ''}
+                  </span>
+                  . Only then choose to continue (on Android: Advanced, then Proceed). If it's different, stop: something else is answering
+                  at that address.
                 </li>
                 <li>Sign in with your dashboard password.</li>
               </ol>
@@ -280,8 +417,8 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
                 If Windows asked whether to allow Node.js on networks, choose Private networks. If the phone can't connect, make sure this
                 Wi-Fi is set as a private network in Windows settings.
               </p>
-              {onThisPc ? (
-                <Button size="sm" variant="danger" busy={busy === 'wifi-off'} onClick={() => void run('wifi-off', () => api.setWifiAccess(false), 'Home Wi-Fi access is off.')}>
+              {laptop ? (
+                <Button size="sm" variant="danger" busy={busy === 'wifi-off'} onClick={() => void run('wifi', 'wifi-off', () => api.setWifiAccess(false), 'Home Wi-Fi access is off.')}>
                   Turn off Wi-Fi access
                 </Button>
               ) : (
@@ -289,14 +426,14 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
               )}
             </div>
           </div>
-        ) : !onThisPc ? (
+        ) : !laptop ? (
           <p className="mt-3 text-[13px] text-ink-3">Wi-Fi access can be turned on or off only on the laptop itself.</p>
         ) : confirm === 'wifi' ? (
           <ConfirmPassword
             label="Turn on Wi-Fi access"
             busy={busy === 'wifi-on'}
             onCancel={() => setConfirm(null)}
-            onSubmit={(pw) => void run('wifi-on', () => api.setWifiAccess(true, pw), 'Home Wi-Fi access is on.')}
+            onSubmit={(pw) => void run('wifi', 'wifi-on', () => api.setWifiAccess(true, pw), 'Home Wi-Fi access is on.')}
           />
         ) : (
           <Button className="mt-3" size="sm" onClick={() => setConfirm('wifi')}>
@@ -306,14 +443,16 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
       </div>
 
       {/* No password on this PC */}
+      <GroupLabel id="access-laptop">On this laptop</GroupLabel>
       <div className="rounded-xl border border-line bg-surface-2 p-4" data-testid="passwordless">
         <div className="flex items-center gap-2.5">
           <Laptop className="size-4 text-ink-3" aria-hidden />
           <div className="text-[14px] font-semibold text-ink">No password on this laptop</div>
-          <span className={cx('ml-auto rounded-full border border-line px-2 py-px text-[12px] font-medium', access.passwordless ? 'text-ink' : 'text-ink-3')}>
-            {access.passwordless ? 'On' : 'Off'}
+          <span className="ml-auto">
+            <StatePill on={access.passwordless} />
           </span>
         </div>
+        {feedbackFor('passwordless')}
         <p className="mt-2 text-[13px] leading-relaxed text-ink-2">
           When you open the dashboard from the AI Bucket Monitor icon (or launcher) on this laptop, it signs you in without a
           password. Other devices, and other Windows accounts on this laptop, always need the password. Only turn this on if
@@ -326,18 +465,18 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
             className="mt-3"
             size="sm"
             busy={busy === 'pwless-off'}
-            onClick={() => void run('pwless-off', () => api.setPasswordless(false), 'The dashboard asks for a password again.')}
+            onClick={() => void run('passwordless', 'pwless-off', () => api.setPasswordless(false), 'The dashboard asks for a password again.')}
           >
             Require a password again
           </Button>
-        ) : !onThisPc ? (
+        ) : !laptop ? (
           <p className="mt-3 text-[13px] text-ink-3">This can only be turned on from the laptop itself.</p>
         ) : confirm === 'passwordless' ? (
           <ConfirmPassword
             label="Turn off the password here"
             busy={busy === 'pwless-on'}
             onCancel={() => setConfirm(null)}
-            onSubmit={(pw) => void run('pwless-on', () => api.setPasswordless(true, pw), 'From now on, opening the dashboard from the icon on this laptop skips the password.')}
+            onSubmit={(pw) => void run('passwordless', 'pwless-on', () => api.setPasswordless(true, pw), 'From now on, opening the dashboard from the icon on this laptop skips the password.')}
           />
         ) : (
           <Button className="mt-3" size="sm" onClick={() => setConfirm('passwordless')}>
@@ -345,6 +484,47 @@ export function AccessSection({ onThisPc, onSessionChanged }: { onThisPc: boolea
           </Button>
         )}
       </div>
+
+      {/* What other devices may do */}
+      <GroupLabel id="access-policy">What other devices can do</GroupLabel>
+      <div className="rounded-xl border border-line bg-surface-2 p-4" data-testid="remote-edits">
+        <SwitchRow
+          label="Other devices can change things"
+          description="Off by default: phones and other devices can look at the dashboard but not change anything. When on, a signed-in device can change settings and manual values."
+          checked={access.remoteEdits}
+          disabled={!laptop || busy === 'remote-off' || busy === 'remote-on'}
+          testId="toggle-remote-edits"
+          onChange={(v) => {
+            if (v) {
+              setConfirm('remote');
+            } else {
+              setConfirm(null);
+              void run('remote', 'remote-off', () => settingsApi.setRemoteEdits(false), 'Other devices are view-only again.');
+            }
+          }}
+        />
+        {feedbackFor('remote')}
+        {confirm === 'remote' && !access.remoteEdits && laptop && (
+          <ConfirmPassword
+            label="Allow changes from other devices"
+            busy={busy === 'remote-on'}
+            onCancel={() => setConfirm(null)}
+            onSubmit={(pw) => void run('remote', 'remote-on', () => settingsApi.setRemoteEdits(true, pw), 'Other devices can now change settings and manual values.')}
+          />
+        )}
+        <p className="mt-3 text-[13px] leading-relaxed text-ink-3">
+          Accounts, providers, access settings, signing devices out and deleting history always stay on this PC, whatever this is
+          set to.
+          {!remoteReachable && ' No other device can reach the dashboard right now: turn on phone or Wi-Fi access first.'}
+          {!laptop && ' Only the laptop itself can change this.'}
+        </p>
+      </div>
+
+      <GroupLabel id="access-devices">Devices</GroupLabel>
+      <DevicesList laptop={laptop} now={now} refreshKey={devicesKey} onChanged={onSessionChanged} />
+
+      <GroupLabel id="access-account">Account</GroupLabel>
+      <AccountSection laptop={laptop} />
     </div>
   );
 }

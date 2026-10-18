@@ -1,10 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import type { Page } from '@playwright/test';
+import type { AlertKind, ProviderId, SessionInfo } from '../shared/types.ts';
 import { TEST_ADMIN_PASSWORD } from './test-credentials.ts';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,8 +32,22 @@ export interface RunningServer {
   stop: () => Promise<void>;
 }
 
-/** Starts the real server (node server/index.ts) on a free port with a throwaway data folder. */
-export async function startServer(scenario: string | null): Promise<RunningServer> {
+export interface StartOptions {
+  /**
+   * Extra environment for the server, for example `{ ABM_DEMO_HISTORY: '1' }`. A value of
+   * `undefined` removes a variable that would otherwise be inherited.
+   */
+  env?: Record<string, string | undefined>;
+}
+
+/**
+ * Starts the real server (node server/index.ts) on a free port with a throwaway data folder.
+ *
+ * The server inherits this process's environment, so `ABM_DIST_DIR=dist-mybuild npx playwright
+ * test ...` serves a build from another folder and `ABM_DEMO_HISTORY=1` seeds demo history in the
+ * "mixed" scenario. With neither set, nothing changes.
+ */
+export async function startServer(scenario: string | null, opts: StartOptions = {}): Promise<RunningServer> {
   const port = await freePort();
   const baseDir = mkdtempSync(path.join(tmpdir(), 'abm-e2e-'));
   // Demo mode keeps its data in a "demo" subfolder of the configured folder.
@@ -45,6 +61,10 @@ export async function startServer(scenario: string | null): Promise<RunningServe
   };
   if (scenario) env.ABM_FIXTURES = scenario;
   else delete env.ABM_FIXTURES;
+  for (const [k, v] of Object.entries(opts.env ?? {})) {
+    if (v === undefined) delete env[k];
+    else env[k] = v;
+  }
   const proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.ts'], {
     cwd: ROOT,
     env,
@@ -73,11 +93,20 @@ export async function startServer(scenario: string | null): Promise<RunningServe
     setupCode,
     proc,
     stop: () =>
-      new Promise((resolve) => {
-        if (proc.exitCode !== null) return resolve();
-        proc.once('exit', () => resolve());
+      new Promise<void>((resolve) => {
+        // The throwaway data folder goes too, once the server has let go of it.
+        const done = () => {
+          try {
+            rmSync(baseDir, { recursive: true, force: true });
+          } catch {
+            /* still in use */
+          }
+          resolve();
+        };
+        if (proc.exitCode !== null) return done();
+        proc.once('exit', () => setTimeout(done, 200));
         proc.kill();
-        setTimeout(resolve, 3000);
+        setTimeout(done, 3000);
       }),
   };
 }
@@ -98,6 +127,25 @@ export async function login(page: Page, s: RunningServer, password = TEST_ADMIN_
   await page.getByRole('heading', { name: 'AI Bucket Monitor' }).waitFor();
 }
 
+/**
+ * The session token the dashboard keeps in this page's storage. The server wants it next to the
+ * cookie on every API call, so requests made outside the page (page.request) send it too.
+ */
+export async function csrfOf(page: Page): Promise<string> {
+  return (await page.evaluate(() => localStorage.getItem('abm.csrf'))) ?? '';
+}
+
+/** For a sign-in made through the API: gives its token to the page, as the sign-in screen would. */
+export async function adoptToken(page: Page, token: string) {
+  await page.addInitScript((t) => {
+    try {
+      localStorage.setItem('abm.csrf', t);
+    } catch {
+      /* storage unavailable */
+    }
+  }, token);
+}
+
 export async function waitForCards(page: Page) {
   await page.getByTestId('card-claude').waitFor();
   await page.getByTestId('card-openai').waitFor();
@@ -109,4 +157,66 @@ export async function waitForCards(page: Page) {
 
 export async function noHorizontalOverflow(page: Page): Promise<boolean> {
   return page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+}
+
+/** Reads a field of the real /api/session response, with `canEdit` replaced, for view-only tests. */
+export async function mockCanEdit(page: Page, canEdit: boolean) {
+  await page.route('**/api/session', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as SessionInfo;
+    await route.fulfill({ response: res, json: { ...body, canEdit } });
+  });
+}
+
+/** Readings as the monitor would have recorded them, written straight into the test database. */
+export interface SeedSample {
+  provider: ProviderId;
+  allowanceId: string;
+  label: string;
+  /** Minutes before now. */
+  minutesAgo: number;
+  used: number;
+}
+
+export function seedSamples(s: RunningServer, samples: SeedSample[]) {
+  const db = new DatabaseSync(path.join(s.dataDir, 'monitor.db'));
+  try {
+    const insert = db.prepare(
+      'INSERT INTO usage_samples (provider, allowance_id, label, used_percent, observed_at, recorded_at) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    const now = Date.now();
+    for (const r of samples) {
+      const t = new Date(now - r.minutesAgo * 60_000).toISOString();
+      insert.run(r.provider, r.allowanceId, r.label, r.used, t, t);
+    }
+  } finally {
+    db.close();
+  }
+}
+
+export interface SeedAlert {
+  provider: ProviderId;
+  allowanceId: string;
+  label: string;
+  kind: AlertKind;
+  level: number | null;
+  title: string;
+  body: string;
+  minutesAgo: number;
+  acknowledged?: boolean;
+}
+
+export function seedAlerts(s: RunningServer, alerts: SeedAlert[]) {
+  const db = new DatabaseSync(path.join(s.dataDir, 'monitor.db'));
+  try {
+    const insert = db.prepare(
+      'INSERT INTO alert_events (at, provider, allowance_id, label, kind, level, title, body, acknowledged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    const now = Date.now();
+    for (const a of alerts) {
+      insert.run(new Date(now - a.minutesAgo * 60_000).toISOString(), a.provider, a.allowanceId, a.label, a.kind, a.level, a.title, a.body, a.acknowledged ? 1 : 0);
+    }
+  } finally {
+    db.close();
+  }
 }

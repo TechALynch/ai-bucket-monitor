@@ -58,6 +58,9 @@ export const GET_USAGE_ARGS = [
   '--no-session-persistence',
   '--disable-slash-commands',
   '--tools', '',
+  // The user's own hooks and plugins' hooks don't run for these checks (they could do work, or spend
+  // usage, outside what the check can see).
+  '--settings', '{"disableAllHooks":true}',
 ];
 
 /** Signs of a model turn in a get_usage reply (it must report a zero-cost, empty session). */

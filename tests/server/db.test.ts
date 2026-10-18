@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { checkpoint, dailyBackup, openDb } from '../../server/db.ts';
+import { checkpoint, dailyBackup, openDb, type Db } from '../../server/db.ts';
+import { getAccess, setAccess } from '../../server/access.ts';
+import { createSession } from '../../server/auth/store.ts';
 import { tempDir } from '../helpers.ts';
 
 const numbers = (n: number) => `(WITH RECURSIVE c(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM c WHERE v < ${n}) SELECT v FROM c)`;
@@ -88,6 +92,60 @@ describe('database safety', () => {
     checkpoint(db);
     expect(statSync(`${file}-wal`).size).toBe(0);
     db.close();
+  });
+
+  it('two processes opening an upgraded database at once add the old readings to the daily history only once', async () => {
+    const dir = tempDir('abm-db-');
+    const file = path.join(dir, 'monitor.db');
+    const db = openDb(file);
+    const insert = db.prepare('INSERT INTO usage_samples (provider, allowance_id, label, used_percent, observed_at, recorded_at) VALUES (?, ?, ?, ?, ?, ?)');
+    const base = Date.parse('2026-10-01T00:00:00Z');
+    db.exec('BEGIN');
+    for (let i = 0; i < 3000; i++) {
+      const t = new Date(base + i * 60_000).toISOString();
+      insert.run('claude', 'claude.five_hour', '5-hour session', i % 100, t, t);
+    }
+    db.exec('COMMIT');
+    db.exec('DELETE FROM usage_daily');
+    db.close();
+    const url = pathToFileURL(path.resolve('server/db.ts')).href;
+    const script = `import(${JSON.stringify(url)}).then((m) => m.openDb(process.argv[1]).close())`;
+    const open = () =>
+      new Promise<number>((resolve) => {
+        const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', script, file], { stdio: 'ignore' });
+        p.on('exit', (code) => resolve(code ?? -1));
+      });
+    expect(await Promise.all([open(), open()])).toEqual([0, 0]);
+    const check = new DatabaseSync(file, { readOnly: true });
+    try {
+      expect((check.prepare('SELECT SUM(samples) AS n FROM usage_daily').get() as { n: number }).n).toBe(3000);
+    } finally {
+      check.close();
+    }
+  });
+
+  it('a backup carries no sessions, so restoring it never brings back a signed-out device', () => {
+    const dir = tempDir('abm-db-');
+    const db = openDb(path.join(dir, 'monitor.db'));
+    const remote = createSession(db, Date.now(), { remote: true, remember: true });
+    const local = createSession(db, Date.now());
+    const phone = { enabled: true, host: 'my-pc.example-tailnet.ts.net', scheme: 'https' as const, url: 'https://my-pc.example-tailnet.ts.net/', enabledAt: null, cleanupPending: null };
+    const wifi = { enabled: true, port: 4843, hosts: ['192.168.1.20:4843'], url: 'https://192.168.1.20:4843/', enabledAt: null, fingerprint: 'AB:CD' };
+    setAccess(db, { passwordless: false, phone, wifi, remoteEdits: true });
+    const file = dailyBackup(db, path.join(dir, 'backups'))!;
+    const copy = new DatabaseSync(file, { readOnly: true });
+    try {
+      expect((copy.prepare('SELECT COUNT(*) AS n FROM sessions').get() as { n: number }).n).toBe(0);
+      // Nothing of the deleted sessions is left in the file's free pages either.
+      const raw = readFileSync(file).toString('latin1');
+      for (const s of [remote, local]) expect(raw).not.toContain(s.csrfToken);
+      // Restoring it never turns home Wi-Fi access or changes from other devices back on.
+      expect(getAccess(copy as unknown as Db)).toMatchObject({ passwordless: false, phone, wifi: { enabled: false, hosts: [] }, remoteEdits: false });
+      expect(getAccess(db)).toMatchObject({ wifi: { enabled: true }, remoteEdits: true });
+    } finally {
+      copy.close();
+      db.close();
+    }
   });
 
   it('keeps one backup per day, the newest seven, and leaves other files alone', () => {

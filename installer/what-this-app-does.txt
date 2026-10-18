@@ -1,0 +1,21 @@
+What AI Bucket Monitor does, and what it does not do
+
+AI Bucket Monitor is a private dashboard that shows how much of your Claude, ChatGPT (Codex) and Gemini usage allowances you have used, what is left, and when each one resets.
+
+WHAT IT DOES
+
+- Runs on this PC only. It starts a small local web page that only this computer can reach (127.0.0.1), and shows it in your browser. A notification-area icon lets you open it, pause it, or exit.
+- Reads your usage from each provider's own official tools that are already on this PC (Claude Code, the Codex CLI, the Antigravity CLI), and from numbers you type in yourself. It never guesses a figure and never shows an unknown value as zero.
+- Keeps its history and settings in a folder in your Windows profile (%LOCALAPPDATA%\AIBucketMonitor). That folder is not touched when you update, and it is kept when you uninstall unless you tell the uninstaller to delete it.
+- Asks you to create an admin password the first time it opens, so the dashboard is protected even on your own PC.
+- Keeps running in the background after you close the browser tab. To stop it, right-click the notification-area icon and choose Exit.
+
+WHAT IT DOES NOT DO
+
+- It does not send your usage, settings or any other data to AJACE Holdings LLC, to analytics services, or to anyone else. There is no telemetry and no advertising.
+- It does not contact Anthropic, OpenAI or Google itself. The providers' own tools fetch the numbers, with your own sign-in.
+- It does not run anything with administrator rights, and it installs only for your Windows account.
+- It does not open itself to your phone or your home network unless you turn that on in Settings. Both are off by default, and both still ask for your password.
+- It does not change anything outside its own folders unless you ask it to. Connecting Claude Code, and turning on phone or Wi-Fi access, are separate buttons in the dashboard that say what they change. The only thing it adds to Windows startup is the entry you ask for ("Start with Windows"), which you can turn off at any time in the tray menu or in Windows Settings.
+
+AI Bucket Monitor is developed by AJACE Holdings LLC and is not affiliated with Anthropic, OpenAI or Google.

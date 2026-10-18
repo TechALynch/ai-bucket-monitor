@@ -13,6 +13,8 @@ const dataRoot = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 
 const env = {
   ...process.env,
   ABM_DEV: '1',
+  // Demo mode shows a believable history (clearly labelled as demo data).
+  ...(fixtures ? { ABM_DEMO_HISTORY: '1' } : {}),
   ABM_PORT: process.env.ABM_PORT || '4839',
   ABM_EXTRA_HOSTS: 'localhost:5173,127.0.0.1:5173',
   // Never inside the repository: the data folder holds tokens and settings backups.

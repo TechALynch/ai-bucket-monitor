@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import type { AppSettings, DashboardPayload, ManualEntry, ProviderId } from '../../shared/types.ts';
-import { Header } from '../components/Header.tsx';
+import type { AlertsPayload, AppSettings, DashboardPayload, ManualEntry, ProviderId } from '../../shared/types.ts';
+import { Header, Headline, ProviderStrip } from '../components/Header.tsx';
 import { History } from '../components/History.tsx';
 import { ManualEntryDialog } from '../components/ManualEntryDialog.tsx';
+import { Onboarding } from '../components/Onboarding.tsx';
 import { ProviderCard } from '../components/ProviderCard.tsx';
+import { Recommendation } from '../components/Recommendation.tsx';
 import { SettingsSheet } from '../components/SettingsSheet.tsx';
 import { IconButton } from '../components/ui.tsx';
 import { api, ApiError } from '../lib/api.ts';
-import { useNow } from '../lib/hooks.ts';
-import { checkAlerts } from '../lib/notify.ts';
+import { TZ } from '../lib/format.ts';
+import { VIEWS, useNow, useView } from '../lib/hooks.ts';
 import { applyTheme } from '../lib/theme.ts';
+import { ActivityView } from '../views/ActivityView.tsx';
+import { CreditsView } from '../views/CreditsView.tsx';
 
 const POLL_MS = 30_000;
+const APP_NAME = 'AI Bucket Monitor';
 
 function CardSkeleton() {
   return (
@@ -31,21 +36,46 @@ function CardSkeleton() {
   );
 }
 
+/**
+ * Scrolls the settings sheet to one of its sections by title. The sheet is a separate component,
+ * so this looks for the section heading once the sheet has opened.
+ */
+function scrollSettingsTo(title: string) {
+  let tries = 0;
+  const attempt = () => {
+    const root = document.querySelector('[role="dialog"]');
+    const want = title.toLowerCase();
+    const el =
+      document.getElementById(`settings-${want}`) ??
+      [...(root?.querySelectorAll('h2, h3') ?? [])].find((h) => h.textContent?.trim().toLowerCase() === want) ??
+      null;
+    if (el) el.scrollIntoView({ block: 'start' });
+    else if (++tries < 12) window.setTimeout(attempt, 100);
+  };
+  window.setTimeout(attempt, 150);
+}
+
 export function Dashboard({
   onLogout,
   passwordless,
   onThisPc,
+  canEdit,
   onSessionChanged,
 }: {
   onLogout: () => void;
   passwordless: boolean;
+  /** The request came straight from the laptop that runs the monitor. */
   onThisPc: boolean;
+  /** This device may change settings and manual values. */
+  canEdit: boolean;
   onSessionChanged: () => void;
 }) {
   const now = useNow(15_000);
+  const view = useView();
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [manual, setManual] = useState<ManualEntry[]>([]);
+  const [alerts, setAlerts] = useState<AlertsPayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -53,13 +83,12 @@ export function Dashboard({
   const [manualDialog, setManualDialog] = useState<{ provider: ProviderId; entry: ManualEntry | null } | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
-  const prevData = useRef<DashboardPayload | null>(null);
-  const settingsRef = useRef<AppSettings | null>(null);
-  settingsRef.current = settings;
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
+  const mainRef = useRef<HTMLElement>(null);
+  const firstView = useRef(true);
 
   const accept = useCallback((d: DashboardPayload) => {
-    checkAlerts(prevData.current, d, settingsRef.current);
-    prevData.current = d;
     setData(d);
     setLoadError(null);
   }, []);
@@ -80,9 +109,18 @@ export function Dashboard({
     }
   }, []);
 
+  const loadAlerts = useCallback(async () => {
+    try {
+      setAlerts(await api.alerts(50));
+    } catch {
+      /* keep the last list; the bell just doesn't update */
+    }
+  }, []);
+
   useEffect(() => {
     void load();
     void loadManual();
+    void loadAlerts();
     api
       .settings()
       .then((s) => {
@@ -91,17 +129,23 @@ export function Dashboard({
       })
       .catch(() => {});
     const id = window.setInterval(() => {
-      if (!document.hidden) void load();
+      if (!document.hidden) {
+        void load();
+        void loadAlerts();
+      }
     }, POLL_MS);
     const onVisible = () => {
-      if (!document.hidden) void load();
+      if (!document.hidden) {
+        void load();
+        void loadAlerts();
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [load, loadManual]);
+  }, [load, loadManual, loadAlerts]);
 
   // While any provider is mid-refresh, poll faster so the spinner clears promptly.
   useEffect(() => {
@@ -116,6 +160,28 @@ export function Dashboard({
     return () => window.clearTimeout(id);
   }, [toast]);
 
+  // The active view is announced in the tab title, and to screen readers when it changes.
+  useEffect(() => {
+    const label = VIEWS.find((v) => v.id === view)?.label ?? 'Overview';
+    document.title = `${label} · ${APP_NAME}`;
+    if (firstView.current) {
+      firstView.current = false;
+      return;
+    }
+    setAnnouncement(`${label} view`);
+    window.scrollTo({ top: 0 });
+  }, [view]);
+
+  // Offer the first-run checklist while nothing is connected. Once it has been shown it stays
+  // until finished, so connecting a provider doesn't make it vanish half way through.
+  const eligibleForOnboarding = Boolean(
+    data && settings && !settings.onboardingCompleted && !data.providers.some((p) => p.connection === 'connected'),
+  );
+  useEffect(() => {
+    if (eligibleForOnboarding) setOnboardingOpen(true);
+  }, [eligibleForOnboarding]);
+  const showOnboarding = Boolean(onboardingOpen && data && settings && !settings.onboardingCompleted && canEdit && onThisPc);
+
   const report = (err: unknown) => setToast({ text: err instanceof ApiError ? err.message : 'Something went wrong.', tone: 'error' });
 
   const refreshAll = async () => {
@@ -123,6 +189,7 @@ export function Dashboard({
     try {
       accept(await api.refresh());
       setHistoryKey((k) => k + 1);
+      void loadAlerts();
     } catch (err) {
       report(err);
     } finally {
@@ -135,6 +202,7 @@ export function Dashboard({
       if (action === 'refresh') {
         accept(await api.refresh(id));
         setHistoryKey((k) => k + 1);
+        void loadAlerts();
       } else if (action === 'signIn') {
         const r = await api.signIn(id);
         setToast({ text: r.message, tone: 'info' });
@@ -157,23 +225,60 @@ export function Dashboard({
     }
   };
 
+  const openSettings = (section?: string) => {
+    setSettingsFocus(null);
+    setSettingsOpen(true);
+    if (section) scrollSettingsTo(section);
+  };
+
+  const markAlertsRead = async () => {
+    try {
+      await api.ackAlerts();
+      await loadAlerts();
+    } catch (err) {
+      report(err);
+    }
+  };
+
   // <History> is remounted (key={historyKey}) after refreshes, so this loader can stay stable.
   const loadHistory = useCallback(async (days: number) => (await api.history(days)).series, []);
 
+  const applySettings = (s: AppSettings) => {
+    setSettings(s);
+    applyTheme(s.theme);
+    void load();
+  };
+
   return (
-    <div className="mx-auto w-full max-w-[1320px] px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-8">
+    <div className="mx-auto w-full max-w-[1320px] px-4 pb-16 pt-5 sm:px-6 lg:px-8 lg:pt-8">
+      <button
+        type="button"
+        onClick={() => mainRef.current?.focus()}
+        className="sr-only z-50 rounded-lg bg-surface-3 px-3 py-2 text-[13.5px] font-medium text-ink focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+      >
+        Skip to main content
+      </button>
+
       <Header
         data={data}
         now={now}
+        view={view}
+        canEdit={canEdit}
         refreshing={refreshingAll}
+        alerts={alerts}
+        alertSettings={settings?.alerts ?? null}
         onRefreshAll={() => void refreshAll()}
-        onOpenSettings={() => {
-          setSettingsFocus(null);
-          setSettingsOpen(true);
-        }}
+        onOpenSettings={() => openSettings()}
+        onOpenAlertSettings={() => openSettings('Alerts')}
+        onMarkAlertsRead={markAlertsRead}
+        onAlertsOpened={() => void loadAlerts()}
         onLogout={() => void logout()}
         canSignOut={!passwordless}
       />
+
+      <div className="sr-only" role="status" aria-live="polite" data-testid="view-announcement">
+        {announcement}
+      </div>
 
       {loadError && (
         <div role="alert" className="mt-6 rounded-xl border border-line-strong bg-surface-2 px-4 py-3 text-[13.5px] text-ink-2">
@@ -181,61 +286,100 @@ export function Dashboard({
         </div>
       )}
 
-      <main className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-        {data
-          ? data.providers.map((p, i) => (
-              <ProviderCard
-                key={p.provider}
-                p={p}
-                now={now}
-                index={i}
-                onThisPc={onThisPc}
-                actions={{
-                  refresh: () => providerAction(p.provider, 'refresh'),
-                  connect: () => providerAction(p.provider, 'connect'),
-                  disconnect: () => providerAction(p.provider, 'disconnect'),
-                  signIn: () => providerAction(p.provider, 'signIn'),
-                  addManual: () => setManualDialog({ provider: p.provider, entry: null }),
-                  editManual: (allowanceId) => {
-                    const entry = manual.find((m) => `manual.${m.id}` === allowanceId) ?? null;
-                    if (entry) setManualDialog({ provider: p.provider, entry });
-                  },
-                  showSources: () => {
-                    setSettingsFocus(p.provider);
-                    setSettingsOpen(true);
-                  },
-                }}
+      <main id="main-content" ref={mainRef} tabIndex={-1} className="mt-6 flex flex-col gap-6 focus:outline-none" data-view={view}>
+        {view === 'overview' && (
+          <>
+            {showOnboarding && data && settings && (
+              <Onboarding
+                data={data}
+                settings={settings}
+                onSettingsChange={applySettings}
+                onProviderAction={providerAction}
+                onOpenSettings={() => openSettings('Access')}
+                onError={report}
               />
-            ))
-          : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
+            )}
+
+            <Headline data={data} now={now} />
+
+            {data && <ProviderStrip providers={data.providers} />}
+
+            {data?.recommendation && <Recommendation rec={data.recommendation} now={now} />}
+
+            <h2 className="sr-only">Your providers</h2>
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+              {data
+                ? data.providers.map((p, i) => (
+                    <ProviderCard
+                      key={p.provider}
+                      p={p}
+                      now={now}
+                      index={i}
+                      onThisPc={onThisPc}
+                      canEdit={canEdit}
+                      actions={{
+                        refresh: () => providerAction(p.provider, 'refresh'),
+                        connect: () => providerAction(p.provider, 'connect'),
+                        disconnect: () => providerAction(p.provider, 'disconnect'),
+                        signIn: () => providerAction(p.provider, 'signIn'),
+                        addManual: () => setManualDialog({ provider: p.provider, entry: null }),
+                        editManual: (allowanceId) => {
+                          const entry = manual.find((m) => `manual.${m.id}` === allowanceId) ?? null;
+                          if (entry) setManualDialog({ provider: p.provider, entry });
+                        },
+                        showSources: () => {
+                          setSettingsFocus(p.provider);
+                          setSettingsOpen(true);
+                        },
+                      }}
+                    />
+                  ))
+                : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
+            </div>
+
+            {data && <History key={historyKey} load={loadHistory} />}
+          </>
+        )}
+
+        {view === 'activity' && <ActivityView now={now} canEdit={canEdit} />}
+
+        {view === 'credits' &&
+          (data ? (
+            <CreditsView data={data} now={now} />
+          ) : (
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2" aria-busy>
+              <CardSkeleton />
+              <CardSkeleton />
+            </div>
+          ))}
       </main>
 
-      {data && <History key={historyKey} load={loadHistory} />}
-
-      <footer className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 text-[12.5px] text-ink-3">
-        <span>Runs only on this PC. Times shown in Eastern Time (America/New_York).</span>
-        <span>Numbers come from each provider's own tools. Nothing is estimated.</span>
+      <footer className="mt-10 grid gap-2 border-t border-line pt-5 text-[12.5px] leading-relaxed text-ink-3 md:grid-cols-2 md:gap-8">
+        <p>
+          Runs only on this PC. Times are shown in your device&apos;s time zone ({TZ}).
+          {data && data.timezone && data.timezone !== TZ ? ` The computer running the monitor is in ${data.timezone}.` : ''}
+        </p>
+        <p className="md:text-right">
+          Numbers come from each provider&apos;s own tools. Estimates and values you typed in are labeled as such.
+        </p>
       </footer>
 
       <SettingsSheet
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         settings={settings}
-        onSettingsChange={(s) => {
-          setSettings(s);
-          applyTheme(s.theme);
-          void load();
-        }}
+        onSettingsChange={applySettings}
         data={data}
         onProviderAction={providerAction}
         onHistoryCleared={() => setHistoryKey((k) => k + 1)}
         now={now}
         focusProvider={settingsFocus}
         onThisPc={onThisPc}
+        canEdit={canEdit}
         onSessionChanged={onSessionChanged}
       />
 
-      {manualDialog && (
+      {manualDialog && canEdit && (
         <ManualEntryDialog
           open
           onOpenChange={(o) => !o && setManualDialog(null)}
@@ -260,7 +404,7 @@ export function Dashboard({
               style={{ background: toast.tone === 'error' ? 'var(--crit)' : 'var(--ok)' }}
             />
             <span className="leading-relaxed">{toast.text}</span>
-            <IconButton label="Dismiss" className="size-7" onClick={() => setToast(null)}>
+            <IconButton label="Dismiss" onClick={() => setToast(null)}>
               <X className="size-3.5" />
             </IconButton>
           </div>

@@ -1,0 +1,12 @@
+# Issue chooser settings. Issue forms need absolute URLs here.
+# Security reports never go through public issues: the first link is the security policy, which
+# explains how to report privately (GitHub private vulnerability reporting, once it is turned on).
+
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/TechALynch/ai-bucket-monitor/security/policy
+    about: Read the security policy and report it privately. Never open a public issue for a vulnerability.
+  - name: Documentation and troubleshooting
+    url: https://github.com/TechALynch/ai-bucket-monitor#readme
+    about: Setup, provider sign-in, phone access through Tailscale, and common problems.

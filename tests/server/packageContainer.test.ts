@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { desktopStartPlan, privateCopyNote } from '../../server/cli/aiusage.ts';
@@ -159,8 +159,11 @@ describe('probeContainer (is %LOCALAPPDATA% redirected into a package?)', () => 
     });
     const short = (r.stdout ?? '').trim();
     if (!short || short.toLowerCase() === long.toLowerCase()) return; // 8.3 names are turned off on this drive
-    expect(systemProbeDeps().realpath(short).toLowerCase()).toBe(long.toLowerCase());
-    expect(systemSplitDeps().realpath(short).toLowerCase()).toBe(long.toLowerCase());
+    // The temporary folder itself may be given in its short form (CI: C:\Users\RUNNER~1\...), and the
+    // real path expands that too: expect the fully resolved parent plus the long folder name.
+    const expected = path.join(realpathSync.native(path.dirname(long)), path.basename(long)).toLowerCase();
+    expect(systemProbeDeps().realpath(short).toLowerCase()).toBe(expected);
+    expect(systemSplitDeps().realpath(short).toLowerCase()).toBe(expected);
   });
 
   it.skipIf(process.platform !== 'win32')('agrees with where Windows really put the probe folder (as seen in the Packages folder)', () => {

@@ -189,8 +189,10 @@ server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (
   const url = `http://${config.host === '::1' ? '[::1]' : config.host}:${info.port}`;
   writeRuntimeFile(paths.shutdownToken, shutdownToken, { mode: 0o600 });
   writeRuntimeFile(paths.localToken, localToken, { mode: 0o600 });
-  writeRuntimeFile(paths.pidFile, String(process.pid));
+  // The address before the process number: whoever finds a new server.pid also finds its server.url
+  // (servers sharing a data folder share these files; the tray tells them apart by the port).
   writeRuntimeFile(paths.urlFile, url);
+  writeRuntimeFile(paths.pidFile, String(process.pid));
   log.info(`AI Bucket Monitor running at ${url}${config.fixtureScenario ? ` (DEMO DATA: ${config.fixtureScenario})` : ''}`);
   log.info(`data folder: ${config.dataDir}`);
   monitor.start();

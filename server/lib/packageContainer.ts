@@ -23,7 +23,7 @@
 // prints the probe as JSON (the PowerShell launcher uses this).
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { windowsPowerShellEnv } from './exec.ts';
 
@@ -71,6 +71,8 @@ export interface StaleProbeDeps {
   /** How long ago the folder was made, in milliseconds. */
   ageMs(p: string): number;
   rmdir(p: string): void;
+  /** True for a link or junction (never followed or removed). */
+  isLink?(p: string): boolean;
 }
 
 /**
@@ -89,6 +91,7 @@ export function removeStaleProbes(dir: string, deps: StaleProbeDeps = systemStal
     if (!PROBE_NAME.test(name)) continue;
     const p = win.join(dir, name);
     try {
+      if (deps.isLink?.(p)) continue; // never a link someone put there
       if (deps.ageMs(p) < 10 * 60 * 1000) continue;
       deps.rmdir(p);
       removed++;
@@ -103,6 +106,7 @@ const systemStaleProbeDeps = (): StaleProbeDeps => ({
   list: (dir) => readdirSync(dir).filter((n) => n.startsWith('.abm-probe-')),
   ageMs: (p) => Date.now() - statSync(p).birthtimeMs,
   rmdir: (p) => rmdirSync(p),
+  isLink: (p) => lstatSync(p).isSymbolicLink(), // junctions too, on Windows
 });
 
 /** "\\?\C:\x\" and "C:\X" compare equal; nothing else is assumed about the two paths. */
@@ -384,10 +388,15 @@ export function startViaDesktop(start: DesktopStart, powershell: string, run: Sp
 
 /**
  * Settings a start handed to the desktop gets anyway: on its command line (port, data folder, no
- * browser), or not needed (log output, and the ones the tray and the launcher never pass to the
- * server). The tray host has the same list.
+ * browser), or not needed (log output, the ones the tray and the launcher never pass to the server,
+ * and the build scripts' own settings, which the app never reads). The tray host and the launcher
+ * have the same list.
  */
-export const CARRIED_SETTINGS = ['ABM_PORT', 'ABM_DATA_DIR', 'ABM_NO_BROWSER', 'ABM_QUIET', 'ABM_FIXTURES', 'ABM_HOST', 'ABM_EXTRA_HOSTS'];
+export const CARRIED_SETTINGS = [
+  'ABM_PORT', 'ABM_DATA_DIR', 'ABM_NO_BROWSER', 'ABM_QUIET', 'ABM_FIXTURES', 'ABM_HOST', 'ABM_EXTRA_HOSTS',
+  'ABM_RELEASE_DIR', 'ABM_ISCC', 'ABM_SIGN_PFX', 'ABM_SIGN_PFX_PASSWORD', 'ABM_SIGN_THUMBPRINT', 'ABM_SIGN_TIMESTAMP_URL',
+  'ABM_NODE_LICENSE', 'ABM_STRICT_NODE_LICENSE',
+];
 
 /**
  * ABM_ settings of this process that a program started by the desktop would not get: Explorer passes

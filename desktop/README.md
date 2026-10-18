@@ -71,8 +71,11 @@ written to a file or printed.
 
 Exit, and `--exit`, only stop a server that was started from this program folder (a `node.exe` running from
 `node\node.exe`); a source checkout's server on the same port is left alone. A copy run with another port or data
-folder than the defaults (its tooltip shows the port) stops only the server its own data folder recorded, since the
-normal server of this program folder may be running too.
+folder than the defaults (its tooltip shows the port) stops only the server its data folder recorded for its port,
+since the normal server of this program folder may be running too. A copy that changed only the port shares the
+default data folder: when the server on the default port wrote its runtime files last, Exit leaves both servers
+running (`tray.log` says so), and `--exit` with that `--port` exits with code 2. A plain `--exit` (no `--port` or `--data-dir`), as the installer runs it, ends every
+server of this program folder whatever `ABM_PORT` and `ABM_DATA_DIR` say.
 
 ### Command line
 
@@ -82,12 +85,12 @@ normal server of this program folder may be running too.
 | `--no-browser` | Start without opening the dashboard; when a copy is already running, ask it to make sure the server runs. Used by "Start with Windows". |
 | `--port N`, `--data-dir PATH` | The same as `ABM_PORT` and `ABM_DATA_DIR`, which they override. Used when a start is handed to the Windows desktop (see below), because environment variables don't go with it. |
 | `--via-desktop` | This copy was started through the Windows desktop on purpose: if it still finds itself inside a package, it refuses (exit code 3) instead of handing over again. |
+| `--exit` | Stop the running copy and its server. Exit code 0: nothing was running; 10: a running copy was stopped; 2: something could not be stopped; 4: given `--port` or `--data-dir`, and the copy that runs has other ones (it is left running). Used by the installer and uninstaller, without `--port` or `--data-dir`. |
+| `--reset-password` | Run the admin-password reset in a console window. |
 
 A start inside a package is not handed over, and says why, when `ABM_` settings were set that a program the desktop
-starts would not get (anything but the port, the data folder, `ABM_NO_BROWSER`, `ABM_QUIET` and the ones the server
-never inherits, unless the same value is stored for the account or the PC).
-| `--exit` | Stop the running copy and its server. Exit code 0: nothing was running; 10: a running copy was stopped; 2: something could not be stopped. Used by the installer and uninstaller. |
-| `--reset-password` | Run the admin-password reset in a console window. |
+starts would not get (anything but the port, the data folder, `ABM_NO_BROWSER`, `ABM_QUIET`, the ones the server
+never inherits and the build scripts' own, unless the same value is stored for the account or the PC).
 
 Environment: `ABM_DATA_DIR`, `ABM_PORT` (as for the server), and `ABM_NO_BROWSER=1` (the launcher runs but
 never opens a browser; for tests).

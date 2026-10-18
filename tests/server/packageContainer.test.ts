@@ -108,6 +108,7 @@ describe('probeContainer (is %LOCALAPPDATA% redirected into a package?)', () => 
       '.abm-probe-fedcba9876543210': 60 * 1000, // a probe running right now
       '.abm-probe-notours': 60 * 60 * 1000,
       '.abm-probe-aaaaaaaaaaaaaaaa': 60 * 60 * 1000, // not empty
+      '.abm-probe-bbbbbbbbbbbbbbbb': 60 * 60 * 1000, // a link
     };
     const n = removeStaleProbes(LOCAL, {
       list: () => Object.keys(ages),
@@ -116,6 +117,7 @@ describe('probeContainer (is %LOCALAPPDATA% redirected into a package?)', () => 
         if (p.endsWith('aaaaaaaaaaaaaaaa')) throw new Error('ENOTEMPTY');
         removed.push(p);
       },
+      isLink: (p) => p.endsWith('bbbbbbbbbbbbbbbb'),
     });
     expect(removed).toEqual([`${LOCAL}\\.abm-probe-0123456789abcdef`]);
     expect(n).toBe(1);
@@ -157,6 +159,8 @@ describe('probeContainer (is %LOCALAPPDATA% redirected into a package?)', () => 
       windowsHide: true,
       timeout: 60000,
     });
+    expect(r.error ?? null, 'the PowerShell helper did not run').toBeNull();
+    expect(r.status, r.stderr).toBe(0);
     const short = (r.stdout ?? '').trim();
     if (!short || short.toLowerCase() === long.toLowerCase()) return; // 8.3 names are turned off on this drive
     // The temporary folder itself may be given in its short form (CI: C:\Users\RUNNER~1\...), and the
@@ -329,7 +333,7 @@ describe('quoting for a command line handed to the desktop', () => {
       '[Console]::Out.Write((ConvertTo-Json -InputObject $out -Compress))',
     ].join('\n');
     const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-      env: { ...process.env, ABM_TEST_LAUNCHER: path.join(APP_ROOT, 'scripts', 'Start-AIBucketMonitor.ps1'), ABM_TEST_VALUES: JSON.stringify(awkward) },
+      env: windowsPowerShellEnv({ ABM_TEST_LAUNCHER: path.join(APP_ROOT, 'scripts', 'Start-AIBucketMonitor.ps1'), ABM_TEST_VALUES: JSON.stringify(awkward) }),
       encoding: 'utf8',
       windowsHide: true,
       timeout: 60000,
@@ -403,6 +407,7 @@ describe('/aiusage inside a packaged app', () => {
     const env: NodeJS.ProcessEnv = {
       ABM_PORT: '4990', ABM_DATA_DIR: 'C:\\T', abm_quiet: '1', ABM_FIXTURES: 'mixed',
       ABM_NO_PROVIDER_PROCESSES: '1', ABM_DIST_DIR: 'C:\\T\\dist', ABM_TIMEZONE: 'UTC', ABM_CLAUDE_CONFIG_DIR: 'C:\\T\\claude',
+      ABM_RELEASE_DIR: 'C:\\T\\release', ABM_STRICT_NODE_LICENSE: '1', // the build scripts' own: the app never reads them
       PATH: 'C:\\Windows',
     };
     const stored = (n: string) => ({ ABM_TIMEZONE: 'UTC', ABM_DIST_DIR: 'C:\\other' } as Record<string, string>)[n.toUpperCase()];

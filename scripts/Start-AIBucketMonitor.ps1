@@ -220,8 +220,11 @@ if ($container -and $container.redirected) {
   }
   # A program the desktop starts gets only what is stored for the account or the PC, not what was set in
   # this window: refuse rather than start a test copy without its settings (the tray host and
-  # server\lib\packageContainer.ts use the same list).
-  $carried = @('ABM_PORT', 'ABM_DATA_DIR', 'ABM_NO_BROWSER', 'ABM_QUIET', 'ABM_FIXTURES', 'ABM_HOST', 'ABM_EXTRA_HOSTS')
+  # server\lib\packageContainer.ts use the same list; the build scripts' own settings are on it too, as the
+  # app never reads them).
+  $carried = @('ABM_PORT', 'ABM_DATA_DIR', 'ABM_NO_BROWSER', 'ABM_QUIET', 'ABM_FIXTURES', 'ABM_HOST', 'ABM_EXTRA_HOSTS',
+    'ABM_RELEASE_DIR', 'ABM_ISCC', 'ABM_SIGN_PFX', 'ABM_SIGN_PFX_PASSWORD', 'ABM_SIGN_THUMBPRINT', 'ABM_SIGN_TIMESTAMP_URL',
+    'ABM_NODE_LICENSE', 'ABM_STRICT_NODE_LICENSE')
   $lost = @(Get-ChildItem Env: | Where-Object { $_.Name -like 'ABM_*' -and $carried -notcontains $_.Name.ToUpperInvariant() } | Where-Object {
       $stored = [Environment]::GetEnvironmentVariable($_.Name, 'User')
       if ($null -eq $stored) { $stored = [Environment]::GetEnvironmentVariable($_.Name, 'Machine') }

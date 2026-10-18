@@ -17,7 +17,8 @@
 //   --exit             ask the running copy to stop the server and exit, then make sure the server
 //                      from this folder is gone (used by the installer and uninstaller).
 //                      Exit code 0 = nothing was running, 10 = a running copy was stopped, 2 = something
-//                      from this folder could not be stopped.
+//                      from this folder could not be stopped, 4 = given --port or --data-dir, and the
+//                      running copy has other ones (it is left running).
 //   --reset-password   run the admin-password reset in a console window
 //   --port N           server port, like ABM_PORT
 //   --data-dir PATH    data folder, like ABM_DATA_DIR
@@ -527,12 +528,22 @@ namespace AIBucketMonitor
                 else
                 {
                     somethingThere = Probe() != ServerState.Down || File.Exists(AppEnv.PidFile);
+                    // An installed copy with other settings deals only with the server its data folder recorded
+                    // for its port, and only when that is this folder's node.exe: a source checkout's server run
+                    // with the same settings is left alone too.
+                    if (somethingThere && AppEnv.UsesBundledNode && !RecordedServerIsOwnNode(Path.GetFullPath(AppEnv.BundledNode)))
+                    {
+                        if (Probe() != ServerState.Down)
+                            Log.Write("this data folder records no server of this program folder on port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + "; leaving the port alone");
+                        return;
+                    }
                 }
                 if (!somethingThere) return;
 
                 // 1. The shutdown endpoint, for a server that has just proved it is this account's. This is
                 //    quick and lets the server close its database cleanly.
-                if (Probe() == ServerState.Ours)
+                bool proved = Probe() == ServerState.Ours;
+                if (proved)
                 {
                     string token = ReadToken();
                     if (token.Length > 0)
@@ -548,6 +559,17 @@ namespace AIBucketMonitor
                 string bundled = wholeFolder ? Path.GetFullPath(AppEnv.BundledNode) : null;
                 for (int i = 0; i < 10 && bundled != null && CountOwnNode(bundled) > 0; i++) Thread.Sleep(200);
                 bool stillThere = Probe() != ServerState.Down || (bundled != null && CountOwnNode(bundled) > 0);
+                if (stillThere && !AppEnv.IsDefaultConfig && (!proved || RecordedPort() != AppEnv.Port))
+                {
+                    // The stop script takes its port and process from the runtime files, and failing those (stale
+                    // ones too) whatever of this app answers on the port. Unless the server on this port proved it
+                    // holds this data folder's token and the files name this port, it could end another server: one
+                    // on another port that shares this data folder, or one with another data folder on this port.
+                    // A leftover of this copy's own is still ended afterwards, by its recorded process number
+                    // (EndOwnNodeProcesses).
+                    Log.Write("no server on port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + " proved it uses this data folder; not running the stop script");
+                    stillThere = false;
+                }
                 if (stillThere && File.Exists(AppEnv.StopScript))
                 {
                     try
@@ -567,14 +589,14 @@ namespace AIBucketMonitor
 
         /// <summary>
         /// Ends any node.exe that is this program folder's own bundled runtime (never any other node
-        /// process). Returns how many are still running afterwards. A copy with another port or data folder
-        /// ends only the server its own data folder recorded.
+        /// process), or, unless wholeFolder, only the server this copy's data folder recorded for its port.
+        /// Returns how many are still running afterwards.
         /// </summary>
-        public static int EndOwnNodeProcesses()
+        public static int EndOwnNodeProcesses(bool wholeFolder)
         {
             if (!File.Exists(AppEnv.BundledNode)) return 0;
             string mine = Path.GetFullPath(AppEnv.BundledNode);
-            if (!AppEnv.IsDefaultConfig) return EndRecordedServer(mine);
+            if (!wholeFolder) return EndRecordedServer(mine);
             // A server that was just told to stop gets a few seconds to finish on its own.
             for (int i = 0; i < 25 && CountOwnNode(mine) > 0; i++) Thread.Sleep(200);
             foreach (Process p in Process.GetProcessesByName("node"))
@@ -599,20 +621,35 @@ namespace AIBucketMonitor
             return CountOwnNode(mine);
         }
 
-        /// <summary>The server in this copy's runtime\server.pid, if that process is this folder's node.exe.</summary>
+        /// <summary>
+        /// The server in this copy's runtime\server.pid, if that process is this folder's node.exe and was
+        /// already running when the file was written (a process that got the same number later is not it).
+        /// </summary>
         private static int EndRecordedServer(string bundledNodeFullPath)
         {
+            // Servers that share a data folder (a copy that changed only the port shares the default one) share
+            // server.pid: one recorded for another port is not this copy's to end. This copy's own server, if
+            // it still answers, can't be told apart then: it is left running, and counted as not stopped.
+            if (RuntimeFilesOfAnotherPort())
+            {
+                if (Probe() != ServerState.Unproven || CountOwnNode(bundledNodeFullPath) == 0) return 0;
+                Log.Write("a server still answers on port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + ", but the runtime files belong to the server on port "
+                    + RecordedPort().ToString(CultureInfo.InvariantCulture) + "; left running");
+                return 1;
+            }
             int pid;
+            DateTime writtenUtc;
             try
             {
+                writtenUtc = File.GetLastWriteTimeUtc(AppEnv.PidFile);
                 if (!int.TryParse(File.ReadAllText(AppEnv.PidFile).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out pid)) return 0;
             }
             catch (Exception)
             {
                 return 0; // a server that stopped cleanly removed the file
             }
-            for (int i = 0; i < 25 && IsOwnNode(pid, bundledNodeFullPath); i++) Thread.Sleep(200);
-            if (!IsOwnNode(pid, bundledNodeFullPath)) return 0;
+            for (int i = 0; i < 25 && IsOwnNode(pid, bundledNodeFullPath, writtenUtc); i++) Thread.Sleep(200);
+            if (!IsOwnNode(pid, bundledNodeFullPath, writtenUtc)) return 0;
             try
             {
                 using (Process p = Process.GetProcessById(pid))
@@ -623,15 +660,59 @@ namespace AIBucketMonitor
                 }
             }
             catch (Exception) { }
-            return IsOwnNode(pid, bundledNodeFullPath) ? 1 : 0;
+            return IsOwnNode(pid, bundledNodeFullPath, writtenUtc) ? 1 : 0;
         }
 
-        private static bool IsOwnNode(int pid, string bundledNodeFullPath)
+        /// <summary>The port in runtime\server.url, which a server writes next to server.pid as it starts; 0 when none.</summary>
+        private static int RecordedPort()
+        {
+            try
+            {
+                Uri url;
+                return Uri.TryCreate(File.ReadAllText(Path.Combine(AppEnv.RuntimeDir, "server.url")).Trim(), UriKind.Absolute, out url) ? url.Port : 0;
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// True when this data folder's runtime files record a server on this copy's port that is this folder's
+        /// node.exe and was already running when server.pid was written.
+        /// </summary>
+        private static bool RecordedServerIsOwnNode(string bundledNodeFullPath)
+        {
+            if (RecordedPort() != AppEnv.Port) return false;
+            try
+            {
+                DateTime writtenUtc = File.GetLastWriteTimeUtc(AppEnv.PidFile);
+                int pid;
+                return int.TryParse(File.ReadAllText(AppEnv.PidFile).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out pid)
+                    && IsOwnNode(pid, bundledNodeFullPath, writtenUtc);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>True when a server on another port than this copy's wrote the runtime files last.</summary>
+        private static bool RuntimeFilesOfAnotherPort()
+        {
+            int recorded = RecordedPort();
+            return recorded != 0 && recorded != AppEnv.Port;
+        }
+
+        private static bool IsOwnNode(int pid, string bundledNodeFullPath, DateTime pidFileWrittenUtc)
         {
             try
             {
                 using (Process p = Process.GetProcessById(pid))
-                    return !p.HasExited && string.Equals(Path.GetFullPath(p.MainModule.FileName), bundledNodeFullPath, StringComparison.OrdinalIgnoreCase);
+                    return !p.HasExited
+                        && string.Equals(Path.GetFullPath(p.MainModule.FileName), bundledNodeFullPath, StringComparison.OrdinalIgnoreCase)
+                        // Same rule as scripts\ServerProcess.ps1: started no later than the file was written.
+                        && p.StartTime.ToUniversalTime() <= pidFileWrittenUtc.AddSeconds(5);
             }
             catch (Exception)
             {
@@ -908,6 +989,7 @@ namespace AIBucketMonitor
                 foreach (string dir in Directory.GetDirectories(local, ".abm-probe-*"))
                 {
                     if (!Regex.IsMatch(Path.GetFileName(dir), "^\\.abm-probe-[0-9a-f]{16}$")) continue;
+                    if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) continue; // never a link someone put there
                     if (DateTime.UtcNow - Directory.GetCreationTimeUtc(dir) < TimeSpan.FromMinutes(10)) continue;
                     try { Directory.Delete(dir); }
                     catch (Exception) { /* not empty, or in use: leave it */ }
@@ -917,8 +999,14 @@ namespace AIBucketMonitor
         }
 
         // Settings a copy started through the desktop gets anyway: on its command line (port, data folder, no
-        // browser), or not needed (log output, and the ones the tray and the launcher never pass to the server).
-        private static readonly string[] Carried = { "ABM_PORT", "ABM_DATA_DIR", "ABM_NO_BROWSER", "ABM_QUIET", "ABM_FIXTURES", "ABM_HOST", "ABM_EXTRA_HOSTS" };
+        // browser), or not needed (log output, the ones the tray and the launcher never pass to the server, and
+        // the build scripts' own settings, which the app never reads).
+        private static readonly string[] Carried =
+        {
+            "ABM_PORT", "ABM_DATA_DIR", "ABM_NO_BROWSER", "ABM_QUIET", "ABM_FIXTURES", "ABM_HOST", "ABM_EXTRA_HOSTS",
+            "ABM_RELEASE_DIR", "ABM_ISCC", "ABM_SIGN_PFX", "ABM_SIGN_PFX_PASSWORD", "ABM_SIGN_THUMBPRINT", "ABM_SIGN_TIMESTAMP_URL",
+            "ABM_NODE_LICENSE", "ABM_STRICT_NODE_LICENSE",
+        };
 
         /// <summary>
         /// ABM_ settings of this process that a program started by the desktop would not get: Explorer passes on
@@ -1080,8 +1168,30 @@ namespace AIBucketMonitor
             }
             else
             {
-                bool markerIsNew;
-                using (Mutex probe = new Mutex(false, name + ".settings." + settings, out markerIsNew)) sameSettings = !markerIsNew;
+                sameSettings = MarkerExists(name + ".settings." + settings);
+                // The running copy creates its marker just after the mutex: a copy started in between looks again.
+                if (!sameSettings)
+                {
+                    Thread.Sleep(300);
+                    sameSettings = MarkerExists(name + ".settings." + settings);
+                }
+            }
+        }
+
+        private static bool MarkerExists(string markerName)
+        {
+            // Only looks: a marker made here, even for a moment, could make another copy that looks at the same
+            // time think the running copy has these settings.
+            try
+            {
+                Mutex existing;
+                if (!Mutex.TryOpenExisting(markerName, out existing)) return false;
+                existing.Close();
+                return true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return true; // it exists, though this process may not open it
             }
         }
 
@@ -1562,7 +1672,7 @@ namespace AIBucketMonitor
                 {
                     Log.Write("exit requested: stopping the server");
                     Server.StopAll();
-                    Server.EndOwnNodeProcesses();
+                    Server.EndOwnNodeProcesses(AppEnv.IsDefaultConfig);
                 }
                 catch (Exception ex)
                 {
@@ -1691,12 +1801,13 @@ namespace AIBucketMonitor
             if (!string.IsNullOrEmpty(dataDir))
                 Environment.SetEnvironmentVariable("ABM_DATA_DIR", dataDir);
 
-            return Run(exit, noBrowser, reset, viaDesktop);
+            bool explicitSettings = port != null || !string.IsNullOrEmpty(dataDir);
+            return Run(exit, noBrowser, reset, viaDesktop, explicitSettings);
         }
 
         // Kept apart from Main so nothing reads AppEnv before Main has applied --port and --data-dir.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int Run(bool exit, bool noBrowser, bool reset, bool viaDesktop)
+        private static int Run(bool exit, bool noBrowser, bool reset, bool viaDesktop, bool explicitSettings)
         {
             ServicePointManager.Expect100Continue = false;
             Application.EnableVisualStyles();
@@ -1721,12 +1832,14 @@ namespace AIBucketMonitor
 
             using (SingleInstance instance = new SingleInstance())
             {
-                if (exit) return RunExitCommand(instance);
+                if (exit) return RunExitCommand(instance, explicitSettings);
 
                 if (!instance.IsFirst && !instance.SameSettingsAsRunning)
                 {
                     // Never a second tray, and never a request the running copy would carry out with its own
-                    // port and data folder instead.
+                    // port and data folder instead. Let go of the named objects first: the running copy may
+                    // exit while the message is open, and a start after that must not think it still runs.
+                    instance.Dispose();
                     MessageBox.Show(
                         "AI Bucket Monitor is already running from this program folder, with a different port or data folder.\r\n\r\nExit it from its tray icon (or run AIBucketMonitor.exe --exit), then start it again to use port "
                             + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + " and the data folder " + AppEnv.DataDir + ".",
@@ -1820,9 +1933,16 @@ namespace AIBucketMonitor
         }
 
         /// <summary>--exit: stop the running copy and the server of this program folder; report what happened.</summary>
-        private static int RunExitCommand(SingleInstance instance)
+        private static int RunExitCommand(SingleInstance instance, bool explicitSettings)
         {
             bool wasRunning = false;
+            if (!instance.IsFirst && explicitSettings && !instance.SameSettingsAsRunning)
+            {
+                // --exit with a port or data folder of its own asks for that copy only. A plain --exit (the
+                // installer's, the uninstaller's, the Start menu's) still stops whatever runs from this folder.
+                Log.Write("--exit: the running copy has a different port or data folder; left running");
+                return ExitOtherSettingsRunning;
+            }
             if (!instance.IsFirst)
             {
                 wasRunning = true;
@@ -1841,7 +1961,9 @@ namespace AIBucketMonitor
                 // No tray is running. A server started from this folder by the launcher may still be.
                 Server.StopAll();
             }
-            int left = Server.EndOwnNodeProcesses();
+            // A plain --exit (the installer's) ends every server of this program folder, whatever ABM_PORT or
+            // ABM_DATA_DIR say; one given its own --port or --data-dir only that copy's.
+            int left = Server.EndOwnNodeProcesses(!explicitSettings || AppEnv.IsDefaultConfig);
             if (left > 0) return ExitCouldNotStop;
             return wasRunning ? ExitStoppedRunningCopy : ExitOk;
         }

@@ -111,11 +111,15 @@ describe('database safety', () => {
     const url = pathToFileURL(path.resolve('server/db.ts')).href;
     const script = `import(${JSON.stringify(url)}).then((m) => m.openDb(process.argv[1]).close())`;
     const open = () =>
-      new Promise<number>((resolve) => {
-        const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', script, file], { stdio: 'ignore' });
-        p.on('exit', (code) => resolve(code ?? -1));
+      new Promise<{ code: number; stderr: string }>((resolve) => {
+        const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', script, file], { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        p.stderr!.on('data', (d) => (stderr += d));
+        p.on('exit', (code) => resolve({ code: code ?? -1, stderr }));
       });
-    expect(await Promise.all([open(), open()])).toEqual([0, 0]);
+    const results = await Promise.all([open(), open()]);
+    // A failure shows what the process that failed said.
+    expect(results.map((r) => r.code), results.map((r) => r.stderr).join('\n')).toEqual([0, 0]);
     const check = new DatabaseSync(file, { readOnly: true });
     try {
       expect((check.prepare('SELECT SUM(samples) AS n FROM usage_daily').get() as { n: number }).n).toBe(3000);

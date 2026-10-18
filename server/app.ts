@@ -53,6 +53,7 @@ import { desktopToast } from './lib/toast.ts';
 import { weeklySummary } from './summary.ts';
 import { checkForUpdate } from './updates.ts';
 import { kvSet, type Db } from './db.ts';
+import { diagnosticsEnabled, timeRequests } from './lib/diagnostics.ts';
 import { log } from './lib/log.ts';
 import { clearResolveCache, openLoginTerminal } from './lib/exec.ts';
 import type { Monitor } from './monitor.ts';
@@ -137,6 +138,9 @@ const MIME: Record<string, string> = {
 export function createApp(deps: AppDeps) {
   const { db, config, monitor } = deps;
   const app = new Hono<Env>();
+
+  // 0. Timing for diagnosing a slow server (ABM_DIAGNOSTICS=1 only).
+  if (diagnosticsEnabled) app.use('*', timeRequests);
 
   // 1. Host allow-list: blocks DNS-rebinding attacks. Loopback always; the owner's tailnet
   //    name only while phone access is on (read per request, so turning it off takes effect at once).

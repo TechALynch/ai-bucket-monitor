@@ -5,6 +5,7 @@ import { createApp, removeSetupCodeFile } from './app.ts';
 import { getAdmin, pruneSessions, randomToken } from './auth/store.ts';
 import { dataPaths, ensureDir, loadConfig } from './config.ts';
 import { checkpoint, dailyBackup, openDb } from './db.ts';
+import { startDiagnostics } from './lib/diagnostics.ts';
 import { restrictToOwner } from './lib/exec.ts';
 import { log } from './lib/log.ts';
 import { Monitor } from './monitor.ts';
@@ -18,6 +19,7 @@ import { openaiAdapter } from './providers/openai.ts';
 import { getAccess, NO_WIFI, setAccess } from './access.ts';
 import { createWifiController } from './wifi.ts';
 
+startDiagnostics();
 const config = loadConfig();
 const paths = dataPaths(config.dataDir);
 ensureDir(config.dataDir);

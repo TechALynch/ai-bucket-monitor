@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,10 @@ import { TEST_ADMIN_PASSWORD } from './test-credentials.ts';
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SHOTS = path.join(ROOT, 'test-results', 'screens');
 mkdirSync(SHOTS, { recursive: true });
+/** Each test server's own log (its data folder is deleted when it stops). CI keeps this folder. */
+export const SERVER_LOGS = path.join(ROOT, 'test-results', 'servers');
+mkdirSync(SERVER_LOGS, { recursive: true });
+let serversStarted = 0;
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -56,9 +60,11 @@ export async function startServer(scenario: string | null, opts: StartOptions = 
     ...process.env,
     ABM_PORT: String(port),
     ABM_DATA_DIR: baseDir,
-    ABM_QUIET: '1',
+    // Slow database calls, a blocked event loop and slow requests are logged (server/lib/diagnostics.ts).
+    ABM_DIAGNOSTICS: '1',
     ABM_NO_PROVIDER_PROCESSES: scenario ? '0' : '1',
   };
+  delete env.ABM_QUIET;
   if (scenario) env.ABM_FIXTURES = scenario;
   else delete env.ABM_FIXTURES;
   for (const [k, v] of Object.entries(opts.env ?? {})) {
@@ -71,9 +77,24 @@ export async function startServer(scenario: string | null, opts: StartOptions = 
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  // The whole output goes to the server's log file. Lines naming something slow are also shown with
+  // the test output, so a CI log says when the server stalled without downloading anything.
+  serversStarted += 1;
+  const logFile = path.join(SERVER_LOGS, `${String(serversStarted).padStart(2, '0')}-${scenario ?? 'live'}-port${port}.log`);
+  const logStream = createWriteStream(logFile);
   let output = '';
-  proc.stdout!.on('data', (d) => (output += d));
-  proc.stderr!.on('data', (d) => (output += d));
+  let partial = '';
+  const onOutput = (d: Buffer) => {
+    const text = d.toString();
+    if (output.length < 64 * 1024) output += text;
+    logStream.write(text);
+    const lines = (partial + text).split(/\r?\n/);
+    partial = lines.pop() ?? '';
+    for (const line of lines) if (line.includes(' DIAG ')) process.stdout.write(`[test server :${port}] ${line}\n`);
+  };
+  proc.stdout!.on('data', onOutput);
+  proc.stderr!.on('data', onOutput);
+  proc.once('exit', (code, signal) => logStream.end(`${new Date().toISOString()} (test harness) server exited: ${signal ?? `code ${code}`}\n`));
   const url = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 20_000;
   for (;;) {

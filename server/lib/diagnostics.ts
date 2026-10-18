@@ -1,0 +1,114 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { performance } from 'node:perf_hooks';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
+import type { MiddlewareHandler } from 'hono';
+
+// Timing for finding out why the server was slow to answer (ABM_DIAGNOSTICS=1; the browser tests
+// turn it on). Off by default, and then nothing here runs. Lines tagged DIAG name one slow thing
+// (a database call, a blocked event loop, a slow request); STATS lines sum up each half minute.
+// Only SQL text is logged, never the values bound to it, so no password or token can appear.
+
+export const diagnosticsEnabled = process.env.ABM_DIAGNOSTICS === '1';
+
+const SLOW_SQL_MS = 200;
+const SLOW_REQUEST_MS = 2000;
+const SLOW_HASH_MS = 1000;
+const BLOCKED_LOOP_MS = 500;
+const LOOP_TICK_MS = 100;
+const STATS_MS = 30 * 1000;
+
+/** What the server was doing when a database call ran: the request, or nothing (background work). */
+const activity = new AsyncLocalStorage<string>();
+
+const stamp = () => new Date().toISOString();
+const report = (line: string) => process.stderr.write(`${stamp()} DIAG  ${line}\n`);
+const during = () => activity.getStore() ?? 'background work';
+const shortSql = (sql: string) => {
+  const one = sql.replace(/\s+/g, ' ').trim();
+  return one.length > 140 ? `${one.slice(0, 140)}…` : one;
+};
+
+/** Calls that only read (get, all), and calls that can write (run, exec): a commit waits for the disk. */
+const totals = { read: { calls: 0, ms: 0 }, write: { calls: 0, ms: 0 } };
+let slowestMs = 0;
+let slowestSql = '';
+let worstLoopMs = 0;
+
+type Method = (this: unknown, ...args: unknown[]) => unknown;
+
+function timed(fn: Method, kind: keyof typeof totals, sqlOf: (self: unknown, args: unknown[]) => string): Method {
+  return function (this: unknown, ...args: unknown[]): unknown {
+    const started = performance.now();
+    try {
+      return fn.apply(this, args);
+    } finally {
+      const ms = performance.now() - started;
+      totals[kind].calls += 1;
+      totals[kind].ms += ms;
+      if (ms > slowestMs) {
+        slowestMs = ms;
+        slowestSql = shortSql(sqlOf(this, args));
+      }
+      if (ms >= SLOW_SQL_MS) report(`slow database call: ${Math.round(ms)} ms during ${during()}: ${shortSql(sqlOf(this, args))}`);
+    }
+  };
+}
+
+function instrumentSqlite(): void {
+  const statement = StatementSync.prototype as unknown as Record<'run' | 'get' | 'all', Method>;
+  const sqlOfStatement = (self: unknown) => (self as StatementSync).sourceSQL;
+  statement.run = timed(statement.run, 'write', sqlOfStatement);
+  statement.get = timed(statement.get, 'read', sqlOfStatement);
+  statement.all = timed(statement.all, 'read', sqlOfStatement);
+  const database = DatabaseSync.prototype as unknown as Record<'exec', Method>;
+  database.exec = timed(database.exec, 'write', (_self, args) => String(args[0]));
+}
+
+function watchEventLoop(): void {
+  let last = performance.now();
+  setInterval(() => {
+    const now = performance.now();
+    const late = now - last - LOOP_TICK_MS;
+    last = now;
+    worstLoopMs = Math.max(worstLoopMs, late);
+    if (late >= BLOCKED_LOOP_MS) report(`event loop was blocked for ${Math.round(late)} ms`);
+  }, LOOP_TICK_MS).unref();
+  setInterval(() => {
+    const { read, write } = totals;
+    if (read.calls + write.calls > 0 || worstLoopMs >= BLOCKED_LOOP_MS) {
+      const slowest = slowestSql ? `; slowest ${Math.round(slowestMs)} ms: ${slowestSql}` : '';
+      process.stdout.write(
+        `${stamp()} STATS database: ${read.calls} reads in ${Math.round(read.ms)} ms, ${write.calls} writes in ${Math.round(write.ms)} ms${slowest}; event loop late by up to ${Math.round(worstLoopMs)} ms\n`,
+      );
+    }
+    for (const t of [read, write]) {
+      t.calls = 0;
+      t.ms = 0;
+    }
+    slowestMs = 0;
+    slowestSql = '';
+    worstLoopMs = 0;
+  }, STATS_MS).unref();
+}
+
+/** Starts the timing. Call before the database is opened, so opening and migrating it are timed too. */
+export function startDiagnostics(): void {
+  if (!diagnosticsEnabled) return;
+  instrumentSqlite();
+  watchEventLoop();
+  report(`diagnostics on (pid ${process.pid}, libuv thread pool ${process.env.UV_THREADPOOL_SIZE ?? 4})`);
+}
+
+/** Hono middleware: names the request for the database timing, and reports requests that took long. */
+export const timeRequests: MiddlewareHandler = async (c, next) => {
+  const label = `${c.req.method} ${c.req.path}`;
+  const started = performance.now();
+  await activity.run(label, next);
+  const ms = performance.now() - started;
+  if (ms >= SLOW_REQUEST_MS) report(`slow request: ${label} took ${Math.round(ms)} ms (status ${c.res.status})`);
+};
+
+/** Reports a password hash (Argon2, run on libuv's thread pool) that took long. */
+export function noteHashTime(ms: number): void {
+  if (diagnosticsEnabled && ms >= SLOW_HASH_MS) report(`slow password hash: ${Math.round(ms)} ms during ${during()}`);
+}

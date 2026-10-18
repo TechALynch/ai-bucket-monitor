@@ -1,6 +1,8 @@
-import { argon2, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import { Worker } from 'node:worker_threads';
 import { noteHashTime } from '../lib/diagnostics.ts';
+import type { Argon2Job, Argon2Reply } from './argon2-worker.ts';
 
 // Argon2id via Node's built-in implementation (Node >= 24.7). Parameters follow
 // RFC 9106 §4 "second recommended option": 64 MiB, 3 passes. Stored as a PHC string.
@@ -9,25 +11,61 @@ const PARAMS = { memory: 65536, passes: 3, parallelism: 1, tagLength: 32 } as co
 export const PASSWORD_MIN_LENGTH = 10;
 export const PASSWORD_MAX_LENGTH = 256;
 
+// The hash runs on a worker thread. Node before 24.16 runs a whole derivation on the calling thread
+// inside the async crypto.argon2() before queuing the real one (nodejs/node#62863), which held up
+// every request for a few hundred ms. One worker is enough: password checks already wait their turn
+// (withAuthLock in app.ts). It is started on first use and does not keep the process alive when idle.
+interface Argon2Thread {
+  worker: Worker;
+  jobs: Map<number, { resolve: (key: Buffer) => void; reject: (err: Error) => void }>;
+}
+let thread: Argon2Thread | null = null;
+let nextJobId = 0;
+
+function startThread(): Argon2Thread {
+  const worker = new Worker(new URL('./argon2-worker.ts', import.meta.url), { name: 'argon2' });
+  const t: Argon2Thread = { worker, jobs: new Map() };
+  worker.on('message', (reply: Argon2Reply) => {
+    const job = t.jobs.get(reply.id);
+    if (!job) return;
+    t.jobs.delete(reply.id);
+    if (t.jobs.size === 0) worker.unref();
+    if ('error' in reply) job.reject(reply.error);
+    else job.resolve(Buffer.from(reply.key.buffer, reply.key.byteOffset, reply.key.byteLength));
+  });
+  const fail = (err: Error) => {
+    if (thread === t) thread = null;
+    for (const job of t.jobs.values()) job.reject(err);
+    t.jobs.clear();
+  };
+  worker.on('error', fail);
+  worker.on('exit', (code) => fail(new Error(`The password hashing thread stopped (exit code ${code}).`)));
+  worker.unref();
+  return t;
+}
+
 function derive(
   password: string,
   salt: Buffer,
   p: { memory: number; passes: number; parallelism: number; tagLength: number },
 ): Promise<Buffer> {
   const started = performance.now();
+  thread ??= startThread();
+  const t = thread;
+  const id = nextJobId++;
+  const job: Argon2Job = {
+    id,
+    message: Buffer.from(password.normalize('NFKC'), 'utf8'),
+    nonce: salt,
+    memory: p.memory,
+    passes: p.passes,
+    parallelism: p.parallelism,
+    tagLength: p.tagLength,
+  };
   return new Promise<Buffer>((resolve, reject) => {
-    argon2(
-      'argon2id',
-      {
-        message: Buffer.from(password.normalize('NFKC'), 'utf8'),
-        nonce: salt,
-        memory: p.memory,
-        passes: p.passes,
-        parallelism: p.parallelism,
-        tagLength: p.tagLength,
-      },
-      (err, key) => (err ? reject(err) : resolve(key)),
-    );
+    t.jobs.set(id, { resolve, reject });
+    t.worker.ref(); // a pending hash keeps the process alive (the reset-password CLI awaits one)
+    t.worker.postMessage(job);
   }).finally(() => noteHashTime(performance.now() - started));
 }
 

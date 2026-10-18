@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { describe, expect, it } from 'vitest';
 import { hashPassword, validateNewPassword, verifyPassword } from '../../server/auth/password.ts';
 import {
@@ -25,6 +26,20 @@ describe('password hashing', () => {
     expect(await verifyPassword('correct horse batterz', h)).toBe(false);
     expect(await verifyPassword('anything', 'not-a-hash')).toBe(false);
     expect(await hashPassword('same input')).not.toBe(await hashPassword('same input'));
+  });
+  it('keeps the event loop free while it hashes and verifies', async () => {
+    // Node before 24.16 runs a whole Argon2 derivation on the calling thread inside the async
+    // crypto.argon2() (nodejs/node#62863), which held up every request for a few hundred ms.
+    const lag = monitorEventLoopDelay({ resolution: 5 });
+    lag.enable();
+    const started = performance.now();
+    const h = await hashPassword('correct horse battery');
+    const hashMs = performance.now() - started;
+    expect(await verifyPassword('correct horse battery', h)).toBe(true);
+    lag.disable();
+    // Windows timers tick every ~16 ms, so an idle loop already shows that much; the floor keeps a
+    // fast machine's short hash from making that tick look like a stall.
+    expect(lag.max / 1e6).toBeLessThan(Math.max(hashMs / 4, 50));
   });
   it('validates new passwords', () => {
     expect(validateNewPassword('short')).toMatch(/at least/);

@@ -16,7 +16,7 @@ import {
   NO_ANSWER_KEY, TURN_LATCH_KEY,
 } from '../../server/providers/gemini.ts';
 import { kvGet, kvSet } from '../../server/db.ts';
-import { copyFileSync, readFileSync, existsSync } from 'node:fs';
+import { copyFileSync, readFileSync, existsSync, realpathSync } from 'node:fs';
 import { applyTimeStatus, windowLabel, type ProviderAdapter } from '../../server/providers/types.ts';
 import { Monitor } from '../../server/monitor.ts';
 import type { Allowance } from '../../shared/types.ts';
@@ -482,7 +482,9 @@ describe('finding provider tools', () => {
       clearResolveCache();
       const found = await resolveCli('abm-path-probe');
       expect(found).not.toBeNull();
-      expect(found!.display.toLowerCase()).toContain(dir.toLowerCase());
+      // Compare real paths: the temporary folder can be named in its short 8.3 form (RUNNER~1),
+      // while where.exe reports the long one.
+      expect(realpathSync.native(path.dirname(found!.display)).toLowerCase()).toBe(realpathSync.native(dir).toLowerCase());
     } finally {
       process.env.PATH = before;
       clearResolveCache();

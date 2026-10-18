@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import path from 'node:path';
 import { loadConfig } from '../../server/config.ts';
 import { openDb } from '../../server/db.ts';
-import { clearResolveCache, resolveCli } from '../../server/lib/exec.ts';
+import { clearResolveCache, resolveCli, restrictToOwner, windowsPowerShellEnv } from '../../server/lib/exec.ts';
 import { invalidateTailscaleStatus } from '../../server/access.ts';
 import { bucketDisplayName, mapCodexRateLimits, openaiAdapter } from '../../server/providers/openai.ts';
 import {
@@ -16,7 +16,7 @@ import {
   NO_ANSWER_KEY, TURN_LATCH_KEY,
 } from '../../server/providers/gemini.ts';
 import { kvGet, kvSet } from '../../server/db.ts';
-import { copyFileSync, readFileSync, existsSync, realpathSync } from 'node:fs';
+import { copyFileSync, readFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { applyTimeStatus, windowLabel, type ProviderAdapter } from '../../server/providers/types.ts';
 import { Monitor } from '../../server/monitor.ts';
 import type { Allowance } from '../../shared/types.ts';
@@ -490,4 +490,31 @@ describe('finding provider tools', () => {
       clearResolveCache();
     }
   });
+});
+
+describe('Windows PowerShell children', () => {
+  it('still work when PowerShell 7 module folders are on PSModulePath (a PowerShell 7 terminal, or CI)', () => {
+    // A Microsoft.PowerShell.Security module that only PowerShell 7 can load, first on the path, as
+    // PowerShell 7 puts its own: without the fix, Get-Acl fails to load and the data folder can't be
+    // made private (no-password mode is then refused).
+    const root = tempDir('abm-psmod-');
+    const mod = path.join(root, 'Modules', 'Microsoft.PowerShell.Security', '7.0.0.0');
+    mkdirSync(mod, { recursive: true });
+    writeFileSync(
+      path.join(mod, 'Microsoft.PowerShell.Security.psd1'),
+      "@{ ModuleVersion = '7.0.0.0'; GUID = 'a94c8c7e-9810-47c0-b8af-65089c13a35a'; PowerShellVersion = '7.0'; CompatiblePSEditions = @('Core'); CmdletsToExport = @('Get-Acl','Set-Acl') }",
+    );
+    const target = path.join(root, 'data');
+    mkdirSync(target);
+    const before = process.env.PSModulePath;
+    process.env.PSModulePath = `${path.join(root, 'Modules')};${before ?? ''}`;
+    try {
+      expect(Object.keys(windowsPowerShellEnv()).some((k) => k.toLowerCase() === 'psmodulepath')).toBe(false);
+      expect(windowsPowerShellEnv({ ABM_X: '1' }).ABM_X).toBe('1');
+      if (process.platform === 'win32') expect(restrictToOwner(target)).toBeNull();
+    } finally {
+      if (before === undefined) delete process.env.PSModulePath;
+      else process.env.PSModulePath = before;
+    }
+  }, 60000);
 });

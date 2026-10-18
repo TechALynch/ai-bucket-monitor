@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
-import { POWERSHELL } from './exec.ts';
+import { POWERSHELL, windowsPowerShellEnv } from './exec.ts';
 import { log } from './log.ts';
 
 // A Windows desktop notification (toast) through Windows PowerShell's own toast support. The
@@ -35,12 +35,11 @@ export function desktopToast(title: string, body: string): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(SCRIPT, 'utf16le').toString('base64')], {
       cwd: homedir(),
-      env: {
-        ...process.env,
+      env: windowsPowerShellEnv({
         ABM_TOAST_TITLE: clip(title, 120),
         ABM_TOAST_BODY: clip(body, 300),
         ABM_TOAST_AUMID: process.env.ABM_TOAST_AUMID || POWERSHELL_AUMID,
-      },
+      }),
       windowsHide: true,
       stdio: 'ignore',
     });

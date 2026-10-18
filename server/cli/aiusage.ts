@@ -13,7 +13,7 @@ import { renderUnicodeCompact } from 'uqr';
 import type { Allowance, LocalSummary, ProviderSnapshot } from '../../shared/types.ts';
 import { connectionLabel, formatAgo, formatAmount, formatDuration, formatPercent, formatWhen } from '../../src/lib/format.ts';
 import { APP_ROOT, dataPaths, defaultDataRoot } from '../config.ts';
-import { POWERSHELL } from '../lib/exec.ts';
+import { POWERSHELL, windowsPowerShellEnv } from '../lib/exec.ts';
 import { stripControl } from '../settings.ts';
 
 export const MODES = ['open', 'phone', 'status', 'start', 'stop', 'wifi', 'wifi-off'] as const;
@@ -126,6 +126,7 @@ async function fetchSummary(state: { url: string; token: string }, tailscale = f
 function runScript(script: string, args: string[], timeoutMs: number): { ok: boolean; output: string } {
   const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(APP_ROOT, 'scripts', script), ...args], {
     cwd: APP_ROOT,
+    env: windowsPowerShellEnv(),
     encoding: 'utf8',
     timeout: timeoutMs,
     windowsHide: true,
@@ -149,6 +150,7 @@ function iconBrowser(): { browser: 'chrome' | 'default'; profile: string } {
     `if (Test-Path -LiteralPath $l) { (New-Object -ComObject WScript.Shell).CreateShortcut($l).Arguments }`,
   ].join('\n');
   const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    env: windowsPowerShellEnv(),
     encoding: 'utf8',
     timeout: 15000,
     windowsHide: true,

@@ -6,7 +6,7 @@ import { homedir, networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { serve, type ServerType } from '@hono/node-server';
 import { ensureDir, type AppConfig } from './config.ts';
-import { POWERSHELL } from './lib/exec.ts';
+import { POWERSHELL, windowsPowerShellEnv } from './lib/exec.ts';
 import { log } from './lib/log.ts';
 
 // Home Wi-Fi access: an extra HTTPS listener on the local network, used only while the owner has
@@ -70,7 +70,7 @@ function runPowerShell(script: string, env: Record<string, string>): Promise<str
   return new Promise((resolve) => {
     const child = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
       cwd: homedir(),
-      env: { ...process.env, ...env },
+      env: windowsPowerShellEnv(env),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });

@@ -11,6 +11,19 @@ const SYSTEM32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
 const sys = (exe: string) => (isWindows ? path.join(SYSTEM32, exe) : exe);
 export const POWERSHELL = path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
+/**
+ * The environment for a Windows PowerShell (5.1) child process. PowerShell 7 puts its own module
+ * folders on PSModulePath, and a Windows PowerShell started from it (a PowerShell 7 terminal, or a
+ * GitHub Actions step) would pick up PowerShell 7's built-in modules and fail, for example "The
+ * 'Get-Acl' command was found in the module 'Microsoft.PowerShell.Security', but the module could not
+ * be loaded". Without PSModulePath, Windows PowerShell uses its own default module folders.
+ */
+export function windowsPowerShellEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
+  for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
+  return env;
+}
+
 export interface ResolvedCommand {
   /** Executable to spawn. */
   file: string;
@@ -186,6 +199,7 @@ export function openLoginTerminal(flow: SignInFlow): void {
     const child = spawn(sys('cmd.exe'), ['/d', '/c', 'start', '""', POWERSHELL, '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
       detached: true,
       cwd: homedir(),
+      env: windowsPowerShellEnv(),
       stdio: 'ignore',
       windowsHide: false,
     });
@@ -260,7 +274,7 @@ export function restrictToOwner(dir: string): string | null {
   const encoded = Buffer.from(RESTRICT_SCRIPT, 'utf16le').toString('base64');
   const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
     cwd: homedir(),
-    env: { ...process.env, ABM_PRIVATE_DIR: dir },
+    env: windowsPowerShellEnv({ ABM_PRIVATE_DIR: dir }),
     encoding: 'utf8',
     timeout: 30000,
     windowsHide: true,

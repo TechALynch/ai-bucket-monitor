@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import net from 'node:net';
-import { tmpdir } from 'node:os';
+import { constants as osConstants, setPriority, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -77,6 +77,17 @@ export async function startServer(scenario: string | null, opts: StartOptions = 
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  // The server needs little processor time, but needs it at once. On CI (two processors) the
+  // browser keeps both busy, and a normal-priority server waited for a turn: its diagnostics
+  // showed the event loop stalled for up to 18 s, and the server using no CPU at all during such
+  // stalls. That is how requests took 16 s or never came back. Above normal it gets its turn
+  // first; the browser and the app's code are unchanged. (The installed app keeps normal
+  // priority, as a background app should.)
+  try {
+    setPriority(proc.pid!, osConstants.priority.PRIORITY_ABOVE_NORMAL);
+  } catch {
+    /* not allowed here: the server runs at normal priority */
+  }
   // The whole output goes to the server's log file. Lines naming something slow are also shown with
   // the test output, so a CI log says when the server stalled without downloading anything.
   serversStarted += 1;

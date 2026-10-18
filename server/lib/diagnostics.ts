@@ -5,7 +5,7 @@ import type { MiddlewareHandler } from 'hono';
 
 // Timing for finding out why the server was slow to answer (ABM_DIAGNOSTICS=1; the browser tests
 // turn it on). Off by default, and then nothing here runs. Lines tagged DIAG name one slow thing
-// (a database call, a blocked event loop, a slow request); STATS lines sum up each half minute.
+// (a database call, a blocked event loop, a slow request); STATS lines sum up every 10 seconds.
 // Only SQL text is logged, never the values bound to it, so no password or token can appear.
 
 export const diagnosticsEnabled = process.env.ABM_DIAGNOSTICS === '1';
@@ -15,13 +15,16 @@ const SLOW_REQUEST_MS = 2000;
 const SLOW_HASH_MS = 1000;
 const BLOCKED_LOOP_MS = 500;
 const LOOP_TICK_MS = 100;
-const STATS_MS = 30 * 1000;
+const STATS_MS = 10 * 1000;
 
 /** What the server was doing when a database call ran: the request, or nothing (background work). */
 const activity = new AsyncLocalStorage<string>();
 
 const stamp = () => new Date().toISOString();
-const report = (line: string) => process.stderr.write(`${stamp()} DIAG  ${line}\n`);
+/** Until the port is bound nobody is waiting for an answer, so slow start-up work is only noted. */
+let serving = false;
+const report = (line: string) =>
+  serving ? process.stderr.write(`${stamp()} DIAG  ${line}\n`) : process.stdout.write(`${stamp()} NOTE  while starting: ${line}\n`);
 const during = () => activity.getStore() ?? 'background work';
 const shortSql = (sql: string) => {
   const one = sql.replace(/\s+/g, ' ').trim();
@@ -64,15 +67,20 @@ function instrumentSqlite(): void {
   database.exec = timed(database.exec, 'write', (_self, args) => String(args[0]));
 }
 
+let lastTick = 0;
+
+/** How late the event loop is since the last look; a timer that fires late means it was blocked. */
+function checkLoop(): void {
+  const now = performance.now();
+  const late = now - lastTick - LOOP_TICK_MS;
+  lastTick = now;
+  worstLoopMs = Math.max(worstLoopMs, late);
+  if (late >= BLOCKED_LOOP_MS) report(`event loop was blocked for ${Math.round(late)} ms`);
+}
+
 function watchEventLoop(): void {
-  let last = performance.now();
-  setInterval(() => {
-    const now = performance.now();
-    const late = now - last - LOOP_TICK_MS;
-    last = now;
-    worstLoopMs = Math.max(worstLoopMs, late);
-    if (late >= BLOCKED_LOOP_MS) report(`event loop was blocked for ${Math.round(late)} ms`);
-  }, LOOP_TICK_MS).unref();
+  lastTick = performance.now();
+  setInterval(checkLoop, LOOP_TICK_MS).unref();
   setInterval(() => {
     const { read, write } = totals;
     if (read.calls + write.calls > 0 || worstLoopMs >= BLOCKED_LOOP_MS) {
@@ -97,6 +105,15 @@ export function startDiagnostics(): void {
   instrumentSqlite();
   watchEventLoop();
   report(`diagnostics on (pid ${process.pid}, libuv thread pool ${process.env.UV_THREADPOOL_SIZE ?? 4})`);
+}
+
+/** The server is answering requests: from now on, slow work is reported (DIAG). */
+export function noteServing(): void {
+  if (!diagnosticsEnabled) return;
+  // Start-up work since the last look (the folder permissions, opening the database) counts as start-up.
+  checkLoop();
+  worstLoopMs = 0;
+  serving = true;
 }
 
 /** Hono middleware: names the request for the database timing, and reports requests that took long. */

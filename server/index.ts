@@ -5,7 +5,7 @@ import { createApp, removeSetupCodeFile } from './app.ts';
 import { getAdmin, pruneSessions, randomToken } from './auth/store.ts';
 import { dataPaths, ensureDir, loadConfig } from './config.ts';
 import { checkpoint, dailyBackup, openDb } from './db.ts';
-import { startDiagnostics } from './lib/diagnostics.ts';
+import { noteServing, startDiagnostics } from './lib/diagnostics.ts';
 import { restrictToOwner } from './lib/exec.ts';
 import { log } from './lib/log.ts';
 import { Monitor } from './monitor.ts';
@@ -189,6 +189,7 @@ server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (
   writeRuntimeFile(paths.urlFile, url);
   log.info(`AI Bucket Monitor running at ${url}${config.fixtureScenario ? ` (DEMO DATA: ${config.fixtureScenario})` : ''}`);
   log.info(`data folder: ${config.dataDir}`);
+  noteServing();
   monitor.start();
   // Wi-Fi access stays on across restarts; the laptop's address may have changed meanwhile.
   if (getAccess(db).wifi.enabled && !config.fixtureScenario) {

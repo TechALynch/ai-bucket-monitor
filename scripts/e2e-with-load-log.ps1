@@ -30,8 +30,7 @@ $counters = @(
   '\PhysicalDisk(_Total)\Avg. Disk sec/Transfer', '\PhysicalDisk(_Total)\Current Disk Queue Length'
 )
 $typeperfArgs = @($counters | ForEach-Object { '"' + $_ + '"' }) + @('-si', '1', '-f', 'CSV', '-o', ('"' + $loadCsv + '"'), '-y')
-# No console window of its own: on the runner that would be a Windows Terminal, which cost 7% of the
-# CPU in the first run with this script.
+# No console of its own: it shares this step's output handles, and its own output goes to files.
 $typeperf = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\typeperf.exe') -ArgumentList $typeperfArgs -PassThru -NoNewWindow `
   -RedirectStandardOutput (Join-Path $work 'typeperf.out') -RedirectStandardError (Join-Path $work 'typeperf.err')
 

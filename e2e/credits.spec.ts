@@ -2,11 +2,14 @@ import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import type { Allowance, DashboardPayload } from '../shared/types.ts';
-import { SHOTS, adoptToken, noHorizontalOverflow, startServer, type RunningServer } from './harness.ts';
+import { SHOTS, adoptToken, dropRoutes, noHorizontalOverflow, startServer, type RunningServer } from './harness.ts';
 import { TEST_ADMIN_PASSWORD } from './test-credentials.ts';
 
 // Credits view: balances and spend per provider, each in its own unit, with where the number came
 // from and how old it is. Nothing is ever added across units or providers.
+
+// A request still inside a route handler when a test ends must not fail it (see dropRoutes).
+test.afterEach(dropRoutes);
 
 /** The token of the latest API sign-in; the server wants it with the cookie on every call. */
 let token = '';

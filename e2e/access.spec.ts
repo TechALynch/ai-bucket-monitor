@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import { SHOTS, login, setupViaLink, startServer, waitForCards, type RunningServer } from './harness.ts';
+import { SHOTS, dropRoutes, login, setupViaLink, startServer, waitForCards, type RunningServer } from './harness.ts';
 import { TEST_ADMIN_PASSWORD } from './test-credentials.ts';
 
 // Demo mode simulates Tailscale (no real Tailscale is touched).
@@ -12,6 +12,8 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => s.stop());
 test.describe.configure({ mode: 'serial' });
+// A request still inside a route handler when a test ends must not fail it (see dropRoutes).
+test.afterEach(dropRoutes);
 
 test('keep me signed in is offered on the sign-in screen', async ({ page }) => {
   await setupViaLink(page, s);

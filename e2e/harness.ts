@@ -180,6 +180,16 @@ export async function noHorizontalOverflow(page: Page): Promise<boolean> {
   return page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 }
 
+/**
+ * For test.afterEach in specs that intercept requests: the dashboard keeps polling, so a request
+ * can still be inside a route handler (waiting for route.fetch) when a test ends, and Playwright
+ * would fail the test with "route.fetch: Test ended". The routes are dropped first, and whatever
+ * they were still answering is ignored.
+ */
+export async function dropRoutes({ page }: { page: Page }) {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+}
+
 /** Reads a field of the real /api/session response, with `canEdit` replaced, for view-only tests. */
 export async function mockCanEdit(page: Page, canEdit: boolean) {
   await page.route('**/api/session', async (route) => {

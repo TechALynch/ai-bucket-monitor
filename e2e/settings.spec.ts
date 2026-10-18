@@ -3,7 +3,7 @@ import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AppSettings } from '../shared/types.ts';
-import { ROOT, SHOTS, csrfOf, login, noHorizontalOverflow, setupViaLink, startServer, waitForCards, type RunningServer } from './harness.ts';
+import { ROOT, SHOTS, csrfOf, dropRoutes, login, noHorizontalOverflow, setupViaLink, startServer, waitForCards, type RunningServer } from './harness.ts';
 import { TEST_ADMIN_PASSWORD } from './test-credentials.ts';
 
 // The settings sheet: sections, alerts, devices, access policy, data and about. Runs against the
@@ -15,6 +15,8 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => s.stop());
 test.describe.configure({ mode: 'serial' });
+// A request still inside a route handler when a test ends must not fail it (see dropRoutes).
+test.afterEach(dropRoutes);
 
 // Screenshots must not carry this machine's folder names: the data folder line is masked.
 test.beforeEach(async ({ page }) => {

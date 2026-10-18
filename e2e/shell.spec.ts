@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import {
   SHOTS,
+  dropRoutes,
   login,
   mockCanEdit,
   noHorizontalOverflow,
@@ -19,6 +20,9 @@ async function axe(page: Page, label: string) {
   const serious = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
   expect(serious.map((v) => `${label}: ${v.id} - ${v.nodes.length} node(s): ${v.nodes[0]?.target.join(' ')}`)).toEqual([]);
 }
+
+// A request still inside a route handler when a test ends must not fail it (see dropRoutes).
+test.afterEach(dropRoutes);
 
 // The first test on a server creates the admin password; the rest sign in. Each test therefore
 // works alone or in any order.

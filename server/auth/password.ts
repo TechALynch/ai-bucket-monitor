@@ -1,4 +1,6 @@
 import { argon2, randomBytes, timingSafeEqual } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import { noteHashTime } from '../lib/diagnostics.ts';
 
 // Argon2id via Node's built-in implementation (Node >= 24.7). Parameters follow
 // RFC 9106 §4 "second recommended option": 64 MiB, 3 passes. Stored as a PHC string.
@@ -12,7 +14,8 @@ function derive(
   salt: Buffer,
   p: { memory: number; passes: number; parallelism: number; tagLength: number },
 ): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
+  const started = performance.now();
+  return new Promise<Buffer>((resolve, reject) => {
     argon2(
       'argon2id',
       {
@@ -25,7 +28,7 @@ function derive(
       },
       (err, key) => (err ? reject(err) : resolve(key)),
     );
-  });
+  }).finally(() => noteHashTime(performance.now() - started));
 }
 
 const b64 = (buf: Buffer) => buf.toString('base64').replace(/=+$/, '');

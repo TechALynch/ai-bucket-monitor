@@ -122,11 +122,17 @@ const MIGRATIONS: string[] = [
   `,
 ];
 
-/** Opens and checks that the database can be read; a connection that fails is closed again. */
+/**
+ * Opens and checks that the database can be read; a connection that fails is closed again.
+ *
+ * busy_timeout comes first: the journal_mode pragma already reads the database, and while another
+ * process holds it (the first one to open it rebuilds the journal index) that read fails at once
+ * with "database is locked" unless SQLite has been told to wait.
+ */
 function open(file: string): Db {
   const db = new DatabaseSync(file);
   try {
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
+    db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     db.prepare('PRAGMA user_version').get();
     return db;
   } catch (err) {

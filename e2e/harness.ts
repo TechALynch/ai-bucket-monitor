@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import net from 'node:net';
-import { tmpdir } from 'node:os';
+import { constants as osConstants, setPriority, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,6 +12,10 @@ import { TEST_ADMIN_PASSWORD } from './test-credentials.ts';
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SHOTS = path.join(ROOT, 'test-results', 'screens');
 mkdirSync(SHOTS, { recursive: true });
+/** Each test server's own log (its data folder is deleted when it stops). CI keeps this folder. */
+export const SERVER_LOGS = path.join(ROOT, 'test-results', 'servers');
+mkdirSync(SERVER_LOGS, { recursive: true });
+let serversStarted = 0;
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -56,9 +60,11 @@ export async function startServer(scenario: string | null, opts: StartOptions = 
     ...process.env,
     ABM_PORT: String(port),
     ABM_DATA_DIR: baseDir,
-    ABM_QUIET: '1',
+    // Slow database calls, a blocked event loop and slow requests are logged (server/lib/diagnostics.ts).
+    ABM_DIAGNOSTICS: '1',
     ABM_NO_PROVIDER_PROCESSES: scenario ? '0' : '1',
   };
+  delete env.ABM_QUIET;
   if (scenario) env.ABM_FIXTURES = scenario;
   else delete env.ABM_FIXTURES;
   for (const [k, v] of Object.entries(opts.env ?? {})) {
@@ -71,9 +77,35 @@ export async function startServer(scenario: string | null, opts: StartOptions = 
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  // The server needs little processor time, but needs it at once. On CI (two processors) the
+  // browser keeps both busy, and a normal-priority server waited for a turn: its diagnostics
+  // showed the event loop stalled for up to 18 s, and the server using no CPU at all during such
+  // stalls. That is how requests took 16 s or never came back. Above normal it gets its turn
+  // first; the browser and the app's code are unchanged. (The installed app keeps normal
+  // priority, as a background app should.)
+  try {
+    setPriority(proc.pid!, osConstants.priority.PRIORITY_ABOVE_NORMAL);
+  } catch {
+    /* not allowed here: the server runs at normal priority */
+  }
+  // The whole output goes to the server's log file. Lines naming something slow are also shown with
+  // the test output, so a CI log says when the server stalled without downloading anything.
+  serversStarted += 1;
+  const logFile = path.join(SERVER_LOGS, `${String(serversStarted).padStart(2, '0')}-${scenario ?? 'live'}-port${port}.log`);
+  const logStream = createWriteStream(logFile);
   let output = '';
-  proc.stdout!.on('data', (d) => (output += d));
-  proc.stderr!.on('data', (d) => (output += d));
+  let partial = '';
+  const onOutput = (d: Buffer) => {
+    const text = d.toString();
+    if (output.length < 64 * 1024) output += text;
+    logStream.write(text);
+    const lines = (partial + text).split(/\r?\n/);
+    partial = lines.pop() ?? '';
+    for (const line of lines) if (line.includes(' DIAG ')) process.stdout.write(`[test server :${port}] ${line}\n`);
+  };
+  proc.stdout!.on('data', onOutput);
+  proc.stderr!.on('data', onOutput);
+  proc.once('exit', (code, signal) => logStream.end(`${new Date().toISOString()} (test harness) server exited: ${signal ?? `code ${code}`}\n`));
   const url = `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 20_000;
   for (;;) {
@@ -157,6 +189,16 @@ export async function waitForCards(page: Page) {
 
 export async function noHorizontalOverflow(page: Page): Promise<boolean> {
   return page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+}
+
+/**
+ * For test.afterEach in specs that intercept requests: the dashboard keeps polling, so a request
+ * can still be inside a route handler (waiting for route.fetch) when a test ends, and Playwright
+ * would fail the test with "route.fetch: Test ended". The routes are dropped first, and whatever
+ * they were still answering is ignored.
+ */
+export async function dropRoutes({ page }: { page: Page }) {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 }
 
 /** Reads a field of the real /api/session response, with `canEdit` replaced, for view-only tests. */

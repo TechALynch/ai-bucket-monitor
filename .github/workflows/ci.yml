@@ -97,8 +97,11 @@ jobs:
       - name: Install Playwright Chromium
         run: npx --no-install playwright install chromium
 
+      # npm run test:e2e, with the runner's CPU, memory and disk load and its busiest processes
+      # recorded next to the test servers' logs, so a test server that stalled can be matched with
+      # what the machine was doing at that moment.
       - name: Browser tests and accessibility scans
-        run: npm run test:e2e
+        run: ./scripts/e2e-with-load-log.ps1
 
       - name: Upload test results
         if: ${{ failure() }}
@@ -106,6 +109,17 @@ jobs:
         with:
           name: e2e-test-results
           path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # Each test server's log, with its timing lines (slow database calls, a blocked event loop),
+      # also when every test passed: a slow server shows up here before it fails a test.
+      - name: Upload test server logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: e2e-server-logs
+          path: test-results/servers/
           retention-days: 7
           if-no-files-found: ignore
 

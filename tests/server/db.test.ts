@@ -105,6 +105,26 @@ describe('database safety', () => {
     expect(() => openDb(file)).toThrow(/damaged/);
   });
 
+  it('a server killed right after a commit loses nothing', async () => {
+    const file = path.join(tempDir('abm-db-'), 'monitor.db');
+    openDb(file).close();
+    const url = pathToFileURL(path.resolve('server/db.ts')).href;
+    // Commits, says so, then waits to be killed: no close, no checkpoint.
+    const script = `import(${JSON.stringify(url)}).then((m) => { const db = m.openDb(process.argv[1]); db.exec("INSERT INTO kv (key, value) VALUES ('kept', '1')"); process.stdout.write('committed'); setInterval(() => {}, 1000); })`;
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', script, file], { stdio: ['ignore', 'pipe', 'ignore'] });
+    await new Promise<void>((resolve, reject) => {
+      child.stdout!.on('data', (d) => String(d).includes('committed') && resolve());
+      child.on('exit', (code) => reject(new Error(`exited early (${code})`)));
+    });
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    child.kill('SIGKILL');
+    await exited;
+    expect(statSync(`${file}-wal`).size).toBeGreaterThan(0); // left behind, as after a crash
+    const db = openDb(file);
+    expect((db.prepare("SELECT value FROM kv WHERE key = 'kept'").get() as { value: string } | undefined)?.value).toBe('1');
+    db.close();
+  });
+
   it('empties the journal in place on checkpoint', () => {
     const file = path.join(tempDir('abm-db-'), 'monitor.db');
     const db = openDb(file);
@@ -132,11 +152,15 @@ describe('database safety', () => {
     const url = pathToFileURL(path.resolve('server/db.ts')).href;
     const script = `import(${JSON.stringify(url)}).then((m) => m.openDb(process.argv[1]).close())`;
     const open = () =>
-      new Promise<number>((resolve) => {
-        const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', script, file], { stdio: 'ignore' });
-        p.on('exit', (code) => resolve(code ?? -1));
+      new Promise<{ code: number; stderr: string }>((resolve) => {
+        const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', script, file], { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        p.stderr!.on('data', (d) => (stderr += d));
+        p.on('exit', (code) => resolve({ code: code ?? -1, stderr }));
       });
-    expect(await Promise.all([open(), open()])).toEqual([0, 0]);
+    const results = await Promise.all([open(), open()]);
+    // A failure shows what the process that failed said.
+    expect(results.map((r) => r.code), results.map((r) => r.stderr).join('\n')).toEqual([0, 0]);
     const check = new DatabaseSync(file, { readOnly: true });
     try {
       expect((check.prepare('SELECT SUM(samples) AS n FROM usage_daily').get() as { n: number }).n).toBe(3000);

@@ -97,8 +97,30 @@ jobs:
       - name: Install Playwright Chromium
         run: npx --no-install playwright install chromium
 
+      # The runner's own load is sampled once a second while the tests run (typeperf, built into
+      # Windows) and kept next to the test servers' logs, so a test server that stalled can be
+      # matched with what the machine was doing at that moment.
       - name: Browser tests and accessibility scans
-        run: npm run test:e2e
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          Write-Host "Runner: $([Environment]::ProcessorCount) logical processors, $([math]::Round($os.TotalVisibleMemorySize / 1MB, 1)) GB memory, TEMP = $env:TEMP"
+          $load = Join-Path $env:RUNNER_TEMP 'runner-load.csv'
+          $counters = @(
+            '\Processor(_Total)\% Processor Time', '\System\Processor Queue Length',
+            '\Memory\Available MBytes', '\Memory\Pages Input/sec', '\Memory\Committed Bytes',
+            '\PhysicalDisk(_Total)\Avg. Disk sec/Transfer', '\PhysicalDisk(_Total)\Current Disk Queue Length'
+          )
+          $sampler = Start-Process typeperf -ArgumentList (@($counters | ForEach-Object { "`"$_`"" }) + @('-si', '1', '-f', 'CSV', '-o', "`"$load`"", '-y')) -PassThru -WindowStyle Hidden
+          try {
+            npm run test:e2e
+            $code = $LASTEXITCODE
+          } finally {
+            Stop-Process -Id $sampler.Id -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 500
+            New-Item -ItemType Directory -Force test-results/servers | Out-Null
+            if (Test-Path $load) { Move-Item $load test-results/servers/runner-load.csv -Force }
+          }
+          exit $code
 
       - name: Upload test results
         if: ${{ failure() }}

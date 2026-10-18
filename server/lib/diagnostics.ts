@@ -68,18 +68,34 @@ function instrumentSqlite(): void {
 }
 
 let lastTick = 0;
+let lastCpu = process.cpuUsage();
+let lastFaults = 0;
 
-/** How late the event loop is since the last look; a timer that fires late means it was blocked. */
+/**
+ * How late the event loop is since the last look; a timer that fires late means it was blocked.
+ * The CPU time the process used meanwhile tells the two kinds of block apart: about as much CPU as
+ * the block lasted means the server was busy working; much less means it was waiting (for the disk,
+ * for memory paged out, or for the machine to give it a processor at all).
+ */
 function checkLoop(): void {
   const now = performance.now();
   const late = now - lastTick - LOOP_TICK_MS;
-  lastTick = now;
+  const cpu = process.cpuUsage(lastCpu);
+  const faults = process.resourceUsage().majorPageFault;
+  if (late >= BLOCKED_LOOP_MS) {
+    const cpuMs = Math.round((cpu.user + cpu.system) / 1000);
+    report(`event loop was blocked for ${Math.round(late)} ms; the server used ${cpuMs} ms of CPU meanwhile and had ${faults - lastFaults} page faults`);
+  }
   worstLoopMs = Math.max(worstLoopMs, late);
-  if (late >= BLOCKED_LOOP_MS) report(`event loop was blocked for ${Math.round(late)} ms`);
+  lastTick = now;
+  lastCpu = process.cpuUsage();
+  lastFaults = faults;
 }
 
 function watchEventLoop(): void {
   lastTick = performance.now();
+  lastCpu = process.cpuUsage();
+  lastFaults = process.resourceUsage().majorPageFault;
   setInterval(checkLoop, LOOP_TICK_MS).unref();
   setInterval(() => {
     const { read, write } = totals;

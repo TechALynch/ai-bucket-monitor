@@ -33,6 +33,27 @@ function databaseWithStaleJournal(): string {
 }
 
 describe('database safety', () => {
+  it('refuses a database seen half from a packaged app\'s private copy before touching a single file', () => {
+    // The journal check, the stale-scratch cleanup and setting a journal aside all come after the
+    // check: with a mixed view any of them could damage the real files (server/lib/packageContainer.ts).
+    const file = databaseWithStaleJournal();
+    const dir = path.dirname(file);
+    mkdirSync(path.join(dir, '.db-check-999999-0')); // another process's leftover scratch folder
+    const snapshot = () => readdirSync(dir).map((n) => `${n}:${statSync(path.join(dir, n)).size}`).sort();
+    const before = snapshot();
+    let checked = '';
+    expect(() =>
+      openDb(file, undefined, {
+        splitCheck: (f) => {
+          checked = f;
+          return 'mixed view: refused';
+        },
+      }),
+    ).toThrow('mixed view: refused');
+    expect(checked).toBe(path.resolve(file));
+    expect(snapshot()).toEqual(before);
+  });
+
   it('sets aside a stale journal that would damage the database, keeping the newer data', () => {
     const file = databaseWithStaleJournal();
     const before = readFileSync(file);

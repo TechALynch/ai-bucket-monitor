@@ -119,6 +119,8 @@ Only provider-reported readings are written to history; manual values are never 
 
 Everything is under the data folder, `%LOCALAPPDATA%\AIBucketMonitor` by default (set `ABM_DATA_DIR` to change it). It is deliberately outside the app folder, because the app folder may sit in a OneDrive or Google Drive synced Documents folder. Demo mode uses a `demo` subfolder; `npm run dev` uses a `dev` subfolder.
 
+**Packaged apps.** Windows gives an app installed as a package (MSIX, Microsoft Store) and everything it starts a private copy of `%LOCALAPPDATA%`; the Claude desktop app's Code tab is inside one. A folder created there goes to `%LOCALAPPDATA%\Packages\<family>\LocalCache\Local`, and where a private copy and the real folder both have a file, programs in the package see the private one and save new files to the private copy. Those programs report no package identity, so `server/lib/packageContainer.ts` checks where Windows really puts a new folder (`GetFinalPathNameByHandle`, which `fs.realpathSync.native` uses). The launcher, the tray host and `/aiusage` then hand the start to the Windows desktop (Explorer's `ShellExecute`), the server logs a warning, and `openDb` refuses a database whose files are a mix of the two.
+
 | Path (under the data folder) | Contents |
 |---|---|
 | `monitor.db` (and `-wal`, `-shm`) | SQLite: the admin password hash, hashed session tokens, sign-in throttle counters, settings, access settings, the last reading per provider, history samples, manual values. **(in this release)** also the daily roll-up and the alert log. |

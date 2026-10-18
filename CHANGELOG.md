@@ -8,7 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **Started from inside the Claude desktop app, AI Bucket Monitor no longer gets a separate data folder.** Windows gives an app installed as a package (MSIX, Microsoft Store) and everything it starts a private copy of `%LOCALAPPDATA%`; the terminals in the Claude desktop app's Code tab are inside one. The launcher, the tray program and `/aiusage` (`open`, `start`, and the other commands when they have to start the app) now notice this and ask the Windows desktop to start the app instead, so it runs outside the package and uses the real data folder. The port and the data folder go on the command line, since nothing set only in the terminal reaches a program the desktop starts; when other `ABM_` settings were set there (a scratch Claude Code folder or `ABM_NO_PROVIDER_PROCESSES` for a test, say), they refuse instead of starting a copy without them. If the desktop can't take over, they say so and start nothing, and a copy started this way that still finds itself inside refuses instead of trying again. The check looks at where Windows really puts a new folder, because programs inside the Claude desktop app report no package identity.
+- **The server warns about private copies of its data folder.** At start it logs a warning when it was started inside a package, and when a packaged app has a private copy of its data folder, which programs inside that app (such as Claude Code's status line, with its Claude readings) use instead of the real one. `/aiusage` run inside the package shows the same note.
+- **A database seen half from a private copy is never opened.** Inside a package that has a private copy of the data folder, a program sees the private `monitor.db` together with the running server's real journal files. That looked like a damaged database on 2026-10-17, and opening it could damage both copies. The server and the command-line tools now refuse before touching the database's files, and say why, where the private copy is, and how to fix it.
+- **Starting the tray program again with `--no-browser` makes sure the server runs.** While a tray was running, a second copy with `--no-browser` (Start with Windows, or a start handed over from the Claude desktop app) did nothing, so a server stopped by the stop script or `/aiusage stop` stayed stopped. Started with another port or data folder than the copy that is running, it now says so and exits instead of passing on a request that copy would carry out with its own settings. A copy run with a port or data folder other than the defaults ends only its own server on Exit, and its tooltip shows the port.
+- **A source checkout's launcher no longer takes over the installed app's desktop icon.** It re-points the icon only when the icon belongs to a source checkout whose folder is gone, which is what that step was for.
+
+### Added
+
+- Launcher `-DataDir`, and tray program `--port` and `--data-dir`: the same as `ABM_DATA_DIR` and `ABM_PORT`, on the command line.
 
 ## [1.0.0-beta.1] - not yet published
 

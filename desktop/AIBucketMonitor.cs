@@ -19,11 +19,19 @@
 //                      Exit code 0 = nothing was running, 10 = a running copy was stopped, 2 = something
 //                      from this folder could not be stopped.
 //   --reset-password   run the admin-password reset in a console window
+//   --port N           server port, like ABM_PORT
+//   --data-dir PATH    data folder, like ABM_DATA_DIR
+//   --via-desktop      this copy was started through the Windows desktop on purpose (see below)
 //
 // Environment (the same ones the server and the PowerShell launcher honour):
 //   ABM_DATA_DIR       data folder (default %LOCALAPPDATA%\AIBucketMonitor)
 //   ABM_PORT           server port (default 4829)
 //   ABM_NO_BROWSER=1   never open a browser (testing)
+//
+// Started from inside a packaged app (the Claude desktop app's Code tab, or an installer run from
+// there), Windows would give this program and the server a private copy of %LOCALAPPDATA%, and so a
+// separate data folder. This program then asks the Windows desktop to start it again, outside the
+// package, and exits (see PackageContainer below and server\lib\packageContainer.ts).
 
 using System;
 using System.Collections;
@@ -34,12 +42,16 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace AIBucketMonitor
 {
@@ -76,6 +88,10 @@ namespace AIBucketMonitor
 
         public static readonly int Port = ReadPort();
         public static readonly string DataDir = ReadDataDir();
+
+        // An explicit static constructor makes the fields above initialise exactly when first used, never
+        // earlier: Program.Main puts --port and --data-dir into the environment before that.
+        static AppEnv() { }
 
         public static string RuntimeDir { get { return Path.Combine(DataDir, "runtime"); } }
         public static string LogDir { get { return Path.Combine(DataDir, "logs"); } }
@@ -135,6 +151,33 @@ namespace AIBucketMonitor
             return 4829;
         }
 
+        /// <summary>
+        /// True for the default port and data folder. Only such a copy ends every server of this program folder
+        /// on Exit; a copy run with others (a test copy, say) ends only the server its own data folder records.
+        /// </summary>
+        public static bool IsDefaultConfig
+        {
+            get
+            {
+                if (Port != 4829) return false;
+                try
+                {
+                    return string.Equals(Path.GetFullPath(DataDir).TrimEnd('\\'), Path.GetFullPath(DefaultDataDir()).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+                }
+                catch (Exception)
+                {
+                    return false;
+                }
+            }
+        }
+
+        private static string DefaultDataDir()
+        {
+            string local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (string.IsNullOrEmpty(local)) local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(local, "AIBucketMonitor");
+        }
+
         private static string ReadDataDir()
         {
             string raw = Environment.GetEnvironmentVariable("ABM_DATA_DIR");
@@ -143,9 +186,7 @@ namespace AIBucketMonitor
                 try { return Path.GetFullPath(Path.Combine(AppDir, raw)); }
                 catch (Exception) { }
             }
-            string local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
-            if (string.IsNullOrEmpty(local)) local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(local, "AIBucketMonitor");
+            return DefaultDataDir();
         }
     }
 
@@ -469,7 +510,10 @@ namespace AIBucketMonitor
             lock (StartGate)
             {
                 bool somethingThere;
-                if (AppEnv.UsesBundledNode)
+                // With other settings, this program folder's normal server may be running too: only this copy's
+                // own port and data folder count.
+                bool wholeFolder = AppEnv.UsesBundledNode && AppEnv.IsDefaultConfig;
+                if (wholeFolder)
                 {
                     // This folder's own server is a node.exe run from this folder's node\node.exe.
                     somethingThere = CountOwnNode(Path.GetFullPath(AppEnv.BundledNode)) > 0;
@@ -501,7 +545,7 @@ namespace AIBucketMonitor
                 // 2. Still there: the app's own stop script, which ends only a process it can verify is this
                 //    app's server. (The process of a server that has just answered its last request may take
                 //    a moment to leave, so it is given a couple of seconds first.)
-                string bundled = AppEnv.UsesBundledNode ? Path.GetFullPath(AppEnv.BundledNode) : null;
+                string bundled = wholeFolder ? Path.GetFullPath(AppEnv.BundledNode) : null;
                 for (int i = 0; i < 10 && bundled != null && CountOwnNode(bundled) > 0; i++) Thread.Sleep(200);
                 bool stillThere = Probe() != ServerState.Down || (bundled != null && CountOwnNode(bundled) > 0);
                 if (stillThere && File.Exists(AppEnv.StopScript))
@@ -523,12 +567,14 @@ namespace AIBucketMonitor
 
         /// <summary>
         /// Ends any node.exe that is this program folder's own bundled runtime (never any other node
-        /// process). Returns how many are still running afterwards.
+        /// process). Returns how many are still running afterwards. A copy with another port or data folder
+        /// ends only the server its own data folder recorded.
         /// </summary>
         public static int EndOwnNodeProcesses()
         {
             if (!File.Exists(AppEnv.BundledNode)) return 0;
             string mine = Path.GetFullPath(AppEnv.BundledNode);
+            if (!AppEnv.IsDefaultConfig) return EndRecordedServer(mine);
             // A server that was just told to stop gets a few seconds to finish on its own.
             for (int i = 0; i < 25 && CountOwnNode(mine) > 0; i++) Thread.Sleep(200);
             foreach (Process p in Process.GetProcessesByName("node"))
@@ -551,6 +597,46 @@ namespace AIBucketMonitor
                 }
             }
             return CountOwnNode(mine);
+        }
+
+        /// <summary>The server in this copy's runtime\server.pid, if that process is this folder's node.exe.</summary>
+        private static int EndRecordedServer(string bundledNodeFullPath)
+        {
+            int pid;
+            try
+            {
+                if (!int.TryParse(File.ReadAllText(AppEnv.PidFile).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out pid)) return 0;
+            }
+            catch (Exception)
+            {
+                return 0; // a server that stopped cleanly removed the file
+            }
+            for (int i = 0; i < 25 && IsOwnNode(pid, bundledNodeFullPath); i++) Thread.Sleep(200);
+            if (!IsOwnNode(pid, bundledNodeFullPath)) return 0;
+            try
+            {
+                using (Process p = Process.GetProcessById(pid))
+                {
+                    Log.Write("ending a leftover server process (" + pid.ToString(CultureInfo.InvariantCulture) + ")");
+                    p.Kill();
+                    p.WaitForExit(5000);
+                }
+            }
+            catch (Exception) { }
+            return IsOwnNode(pid, bundledNodeFullPath) ? 1 : 0;
+        }
+
+        private static bool IsOwnNode(int pid, string bundledNodeFullPath)
+        {
+            try
+            {
+                using (Process p = Process.GetProcessById(pid))
+                    return !p.HasExited && string.Equals(Path.GetFullPath(p.MainModule.FileName), bundledNodeFullPath, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         private static int CountOwnNode(string bundledNodeFullPath)
@@ -721,46 +807,311 @@ namespace AIBucketMonitor
     }
 
     // ------------------------------------------------------------------------------------------
-    // One running copy per program folder, found by a named mutex; the second copy talks to the
-    // first through two named events.
+    // Inside a packaged app? Windows gives an MSIX package (the Claude desktop app, for one) and every
+    // program it starts a private copy of %LOCALAPPDATA%. Such programs report no package identity, so
+    // the probe looks at the redirect itself: a new, uniquely named folder in %LOCALAPPDATA%, and where
+    // Windows really put it (GetFinalPathNameByHandle). Same check as server\lib\packageContainer.ts.
+    // ------------------------------------------------------------------------------------------
+    internal static class PackageContainer
+    {
+        private const uint FileReadAttributes = 0x80;
+        private const uint FileShareAll = 0x7; // read, write, delete
+        private const uint OpenExisting = 3;
+        private const uint FileFlagBackupSemantics = 0x02000000; // needed to open a folder
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(string fileName, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+        /// <summary>Where a file or folder really is, following any redirection. Null when it can't be told.</summary>
+        public static string FinalPath(string path)
+        {
+            using (SafeFileHandle h = CreateFileW(path, FileReadAttributes, FileShareAll, IntPtr.Zero, OpenExisting, FileFlagBackupSemantics, IntPtr.Zero))
+            {
+                if (h.IsInvalid) return null;
+                StringBuilder sb = new StringBuilder(1024);
+                uint n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
+                if (n >= sb.Capacity)
+                {
+                    sb = new StringBuilder((int)n + 1);
+                    n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
+                }
+                if (n == 0 || n >= sb.Capacity) return null;
+                string s = sb.ToString();
+                if (s.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + s.Substring(8);
+                if (s.StartsWith(@"\\?\", StringComparison.Ordinal)) return s.Substring(4);
+                return s;
+            }
+        }
+
+        /// <summary>
+        /// Where a folder this process makes in %LOCALAPPDATA% really goes when it is redirected (and the
+        /// package that receives it, when that is where it went); null when it is not redirected or this
+        /// can't be told. Writes nothing else: from inside a package, even a log line in the data folder
+        /// could start a private copy of it.
+        /// </summary>
+        public static string RedirectTarget(out string family)
+        {
+            family = null;
+            try
+            {
+                string local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+                if (string.IsNullOrEmpty(local)) return null;
+                string parent = FinalPath(local);
+                if (parent == null) return null;
+                byte[] b = new byte[8];
+                using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider()) rng.GetBytes(b);
+                string name = ".abm-probe-" + BitConverter.ToString(b).Replace("-", string.Empty).ToLowerInvariant();
+                string probe = Path.Combine(local, name);
+                Directory.CreateDirectory(probe);
+                string target;
+                try { target = FinalPath(probe); }
+                finally
+                {
+                    try { Directory.Delete(probe); }
+                    catch (Exception) { /* an empty .abm-probe- folder is all that can be left */ }
+                }
+                RemoveStaleProbes(local);
+                if (target == null) return null;
+                bool? same = SamePath(target, Path.Combine(parent, name));
+                if (same != false) return null; // the same place, or it can't be told: start as before
+                Match m = Regex.Match(target, @"\\Packages\\([^\\]+)\\(?:LocalCache|AC|SystemAppData)\\", RegexOptions.IgnoreCase);
+                if (m.Success) family = m.Groups[1].Value;
+                return target;
+            }
+            catch (Exception)
+            {
+                return null; // a safeguard: when it can't run, start as before
+            }
+        }
+
+        /// <summary>Null when the two can't be compared (a path too long for .NET Framework, say).</summary>
+        private static bool? SamePath(string a, string b)
+        {
+            try
+            {
+                return string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>Empty probe folders left by a copy that was ended halfway (older than ten minutes).</summary>
+        private static void RemoveStaleProbes(string local)
+        {
+            try
+            {
+                foreach (string dir in Directory.GetDirectories(local, ".abm-probe-*"))
+                {
+                    if (!Regex.IsMatch(Path.GetFileName(dir), "^\\.abm-probe-[0-9a-f]{16}$")) continue;
+                    if (DateTime.UtcNow - Directory.GetCreationTimeUtc(dir) < TimeSpan.FromMinutes(10)) continue;
+                    try { Directory.Delete(dir); }
+                    catch (Exception) { /* not empty, or in use: leave it */ }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        // Settings a copy started through the desktop gets anyway: on its command line (port, data folder, no
+        // browser), or not needed (log output, and the ones the tray and the launcher never pass to the server).
+        private static readonly string[] Carried = { "ABM_PORT", "ABM_DATA_DIR", "ABM_NO_BROWSER", "ABM_QUIET", "ABM_FIXTURES", "ABM_HOST", "ABM_EXTRA_HOSTS" };
+
+        /// <summary>
+        /// ABM_ settings of this process that a program started by the desktop would not get: Explorer passes on
+        /// only what is stored for the account or the PC, not what was set in a terminal.
+        /// </summary>
+        public static List<string> SettingsLostByHandOver()
+        {
+            List<string> lost = new List<string>();
+            foreach (DictionaryEntry e in Environment.GetEnvironmentVariables())
+            {
+                string name = (string)e.Key;
+                if (!name.StartsWith("ABM_", StringComparison.OrdinalIgnoreCase)) continue;
+                bool carried = false;
+                foreach (string c in Carried) if (string.Equals(c, name, StringComparison.OrdinalIgnoreCase)) carried = true;
+                if (carried) continue;
+                string value = e.Value as string;
+                string stored = Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User) ?? Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.Machine);
+                if (stored != null && string.Equals(stored, value, StringComparison.Ordinal)) continue;
+                lost.Add(name.ToUpperInvariant());
+            }
+            lost.Sort(StringComparer.Ordinal);
+            return lost;
+        }
+
+        /// <summary>"the Claude app" for Claude_pzs8sxrjxfjjc; otherwise the package's own name.</summary>
+        public static string Label(string family)
+        {
+            if (string.IsNullOrEmpty(family)) return "a packaged app";
+            string name = Regex.Replace(family, "_[a-z0-9]{13}$", string.Empty, RegexOptions.IgnoreCase);
+            return string.Equals(name, "Claude", StringComparison.OrdinalIgnoreCase) ? "the Claude app" : "the " + name + " app";
+        }
+
+        /// <summary>One argument quoted the way .NET and PowerShell read it back (CommandLineToArgvW rules).</summary>
+        public static string QuoteArg(string arg)
+        {
+            if (arg.Length > 0 && arg.IndexOfAny(new char[] { ' ', '\t', '\n', '\v', '"' }) < 0) return arg;
+            StringBuilder sb = new StringBuilder("\"");
+            int slashes = 0;
+            foreach (char ch in arg)
+            {
+                if (ch == '\\') { slashes++; continue; }
+                if (ch == '"') sb.Append('\\', slashes * 2 + 1).Append('"');
+                else sb.Append('\\', slashes).Append(ch);
+                slashes = 0;
+            }
+            return sb.Append('\\', slashes * 2).Append('"').ToString();
+        }
+
+        /// <summary>
+        /// Asks the running desktop (explorer.exe) to start a program, as Raymond Chen describes for starting
+        /// a program unelevated: the desktop window → its Shell.Application → ShellExecute. The program then
+        /// runs outside any package, with Explorer as its parent and Explorer's environment. Null when Explorer
+        /// accepted it, otherwise why not.
+        /// </summary>
+        public static string StartViaDesktop(string file, string arguments, string directory, int show)
+        {
+            // A few tries, in case Explorer is restarting.
+            string problem = null;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                if (attempt > 0) Thread.Sleep(attempt * 1000);
+                bool noDesktop;
+                problem = TryStartViaDesktop(file, arguments, directory, show, out noDesktop);
+                if (problem == null || !noDesktop) break;
+            }
+            return problem;
+        }
+
+        private static string TryStartViaDesktop(string file, string arguments, string directory, int show, out bool noDesktop)
+        {
+            noDesktop = false;
+            List<object> com = new List<object>();
+            try
+            {
+                Type shellType = Type.GetTypeFromProgID("Shell.Application");
+                if (shellType == null) return "the Windows shell is not available";
+                object shell = Activator.CreateInstance(shellType);
+                com.Add(shell);
+                object windows = Call(shell, "Windows", BindingFlags.InvokeMethod, null);
+                com.Add(windows);
+                // FindWindowSW(CSIDL_DESKTOP, empty, SWC_DESKTOP = 8, out hwnd, SWFO_NEEDDISPATCH = 1)
+                object[] findArgs = new object[] { 0, null, 8, 0, 1 };
+                ParameterModifier byRefHwnd = new ParameterModifier(5);
+                byRefHwnd[3] = true;
+                object desktop = windows.GetType().InvokeMember("FindWindowSW", BindingFlags.InvokeMethod, null, windows, findArgs, new ParameterModifier[] { byRefHwnd }, null, null);
+                if (desktop == null)
+                {
+                    noDesktop = true;
+                    return "the Windows desktop (Explorer) is not running";
+                }
+                com.Add(desktop);
+                object document = Call(desktop, "Document", BindingFlags.GetProperty, null);
+                com.Add(document);
+                object app = Call(document, "Application", BindingFlags.GetProperty, null);
+                com.Add(app);
+                Call(app, "ShellExecute", BindingFlags.InvokeMethod, new object[] { file, arguments, directory, "open", show });
+                return null;
+            }
+            catch (TargetInvocationException ex)
+            {
+                return (ex.InnerException ?? ex).Message;
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+            finally
+            {
+                com.Reverse();
+                foreach (object o in com)
+                {
+                    try { if (o != null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); }
+                    catch (Exception) { }
+                }
+            }
+        }
+
+        private static object Call(object target, string member, BindingFlags kind, object[] args)
+        {
+            if (target == null) throw new InvalidOperationException("The Windows shell did not answer (" + member + ").");
+            return target.GetType().InvokeMember(member, kind, null, target, args);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // One running copy per program file, found by a named mutex; the second copy talks to the first
+    // through named events. The running copy also holds a marker named after its port and data folder,
+    // so a second copy can tell whether it was started with the same ones.
     // ------------------------------------------------------------------------------------------
     internal sealed class SingleInstance : IDisposable
     {
         private readonly Mutex mutex;
         private readonly EventWaitHandle openEvent;
         private readonly EventWaitHandle exitEvent;
+        private readonly EventWaitHandle ensureEvent;
+        private readonly Mutex settingsMarker;
         private readonly bool owner;
+        private readonly bool sameSettings;
         private bool released;
 
         public SingleInstance()
         {
-            string key;
-            using (SHA256 sha = SHA256.Create())
-            {
-                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(AppEnv.ExePath.ToLowerInvariant()));
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < 8; i++) sb.Append(h[i].ToString("x2", CultureInfo.InvariantCulture));
-                key = sb.ToString();
-            }
+            // The program file alone names the copy, so --exit (the installer's, the uninstaller's, the Start
+            // menu's) always reaches the one that runs, whatever port or data folder it was started with.
+            string key = ShortHash(AppEnv.ExePath.ToLowerInvariant());
+            string settings = ShortHash(AppEnv.Port.ToString(CultureInfo.InvariantCulture) + "|" + Path.GetFullPath(AppEnv.DataDir).TrimEnd('\\').ToLowerInvariant());
             string name = "Local\\AIBucketMonitor." + key;
             // Events first: a second copy that starts right after the mutex exists must find them.
             openEvent = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".open");
             exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".exit");
+            ensureEvent = new EventWaitHandle(false, EventResetMode.AutoReset, name + ".ensure");
             bool created;
             mutex = new Mutex(true, name + ".mutex", out created);
             owner = created;
+            if (owner)
+            {
+                settingsMarker = new Mutex(false, name + ".settings." + settings);
+                sameSettings = true;
+            }
+            else
+            {
+                bool markerIsNew;
+                using (Mutex probe = new Mutex(false, name + ".settings." + settings, out markerIsNew)) sameSettings = !markerIsNew;
+            }
         }
+
+        private static string ShortHash(string text)
+        {
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(text));
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < 8; i++) sb.Append(h[i].ToString("x2", CultureInfo.InvariantCulture));
+                return sb.ToString();
+            }
+        }
+
+        /// <summary>For a second copy: whether the running one has the same port and data folder.</summary>
+        public bool SameSettingsAsRunning { get { return sameSettings; } }
 
         /// <summary>True when this process is the running copy.</summary>
         public bool IsFirst { get { return owner; } }
 
         public void SignalOpen() { openEvent.Set(); }
         public void SignalExit() { exitEvent.Set(); }
+        /// <summary>Asks the running copy to make sure the server runs, without opening anything.</summary>
+        public void SignalEnsure() { ensureEvent.Set(); }
 
-        public void Listen(Action onOpen, Action onExit)
+        public void Listen(Action onOpen, Action onExit, Action onEnsure)
         {
             ThreadPool.RegisterWaitForSingleObject(openEvent, delegate(object state, bool timedOut) { if (!timedOut) onOpen(); }, null, Timeout.Infinite, false);
             ThreadPool.RegisterWaitForSingleObject(exitEvent, delegate(object state, bool timedOut) { if (!timedOut) onExit(); }, null, Timeout.Infinite, false);
+            ThreadPool.RegisterWaitForSingleObject(ensureEvent, delegate(object state, bool timedOut) { if (!timedOut) onEnsure(); }, null, Timeout.Infinite, false);
         }
 
         /// <summary>Waits until the running copy has gone (it releases or abandons the mutex).</summary>
@@ -795,8 +1146,10 @@ namespace AIBucketMonitor
         {
             Release();
             mutex.Close();
+            if (settingsMarker != null) settingsMarker.Close();
             openEvent.Close();
             exitEvent.Close();
+            ensureEvent.Close();
         }
     }
 
@@ -865,7 +1218,7 @@ namespace AIBucketMonitor
 
             tray = new NotifyIcon();
             tray.Icon = LoadIcon();
-            tray.Text = Clip(AppEnv.Product + " - starting...");
+            tray.Text = Clip(TrayLabel() + " - starting...");
             tray.ContextMenuStrip = menu;
             tray.MouseDoubleClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenDashboard(); };
             tray.Visible = true;
@@ -911,6 +1264,22 @@ namespace AIBucketMonitor
         {
             try { ui.Post(delegate { ExitApplication(); }, null); }
             catch (Exception) { /* the message loop is already gone: this copy is exiting */ }
+        }
+
+        /// <summary>
+        /// A second copy started with --no-browser (Start with Windows, /aiusage start, a start handed over from
+        /// inside a packaged app): make sure the server runs, for example after the stop script stopped it.
+        /// </summary>
+        public void RequestEnsureRunning()
+        {
+            if (exiting) return;
+            QueueWork(delegate
+            {
+                if (exiting) return;
+                if (Server.EnsureRunning(true) == ServerState.Down)
+                    Balloon("AI Bucket Monitor could not start", "The local server did not start. See the logs folder in the data folder.", ToolTipIcon.Error);
+                PollOnce();
+            });
         }
 
         // ----- background work -----
@@ -1073,18 +1442,19 @@ namespace AIBucketMonitor
         private void ApplyStatus()
         {
             TrayStatus s = status;
+            string product = TrayLabel();
             string text;
-            if (s.Starting) text = AppEnv.Product + " - starting...";
+            if (s.Starting) text = product + " - starting...";
             else if (s.State == ServerState.Ours && s.HaveSummary)
             {
-                if (s.Paused) text = AppEnv.Product + " - paused";
-                else if (s.Total == 0) text = AppEnv.Product + " - no providers on";
-                else text = AppEnv.Product + " - " + s.Live.ToString(CultureInfo.InvariantCulture) + " of " + s.Total.ToString(CultureInfo.InvariantCulture) + " providers live";
+                if (s.Paused) text = product + " - paused";
+                else if (s.Total == 0) text = product + " - no providers on";
+                else text = product + " - " + s.Live.ToString(CultureInfo.InvariantCulture) + " of " + s.Total.ToString(CultureInfo.InvariantCulture) + " providers live";
             }
-            else if (s.State == ServerState.Ours) text = AppEnv.Product + " - running";
-            else if (s.State == ServerState.Down) text = AppEnv.Product + " - server not running";
-            else if (s.State == ServerState.Foreign) text = AppEnv.Product + " - port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + " is in use";
-            else text = AppEnv.Product + " - checking the server";
+            else if (s.State == ServerState.Ours) text = product + " - running";
+            else if (s.State == ServerState.Down) text = product + " - server not running";
+            else if (s.State == ServerState.Foreign) text = product + " - port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + " is in use";
+            else text = product + " - checking the server";
             text = Clip(text);
             if (text != lastLoggedStatus)
             {
@@ -1092,6 +1462,12 @@ namespace AIBucketMonitor
                 Log.Write("status: " + text);
             }
             tray.Text = text;
+        }
+
+        /// <summary>The product name, with the port when it is not the default one (a test copy, say).</summary>
+        private static string TrayLabel()
+        {
+            return AppEnv.IsDefaultConfig ? AppEnv.Product : AppEnv.Product + " (port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + ")";
         }
 
         private void RefreshMenu()
@@ -1284,6 +1660,8 @@ namespace AIBucketMonitor
         private const int ExitOk = 0;
         private const int ExitStoppedRunningCopy = 10;
         private const int ExitCouldNotStop = 2;
+        private const int ExitStillInPackage = 3;
+        private const int ExitOtherSettingsRunning = 4;
 
         [STAThread]
         private static int Main(string[] args)
@@ -1291,14 +1669,35 @@ namespace AIBucketMonitor
             bool exit = false;
             bool noBrowser = false;
             bool reset = false;
-            foreach (string a in args)
+            bool viaDesktop = false;
+            string port = null;
+            string dataDir = null;
+            for (int i = 0; i < args.Length; i++)
             {
-                string arg = a.Trim().ToLowerInvariant();
+                string arg = args[i].Trim().ToLowerInvariant();
                 if (arg == "--exit" || arg == "--stop") exit = true;
                 else if (arg == "--no-browser") noBrowser = true;
                 else if (arg == "--reset-password") reset = true;
+                else if (arg == "--via-desktop") viaDesktop = true;
+                else if (arg == "--port" && i + 1 < args.Length) port = args[++i].Trim();
+                else if (arg == "--data-dir" && i + 1 < args.Length) dataDir = args[++i].Trim();
             }
 
+            // The command line wins over the environment. Set before AppEnv is first used, so it, the server
+            // and the launcher (which inherit the environment) all see the same port and data folder.
+            int n;
+            if (port != null && int.TryParse(port, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n > 0 && n < 65536)
+                Environment.SetEnvironmentVariable("ABM_PORT", n.ToString(CultureInfo.InvariantCulture));
+            if (!string.IsNullOrEmpty(dataDir))
+                Environment.SetEnvironmentVariable("ABM_DATA_DIR", dataDir);
+
+            return Run(exit, noBrowser, reset, viaDesktop);
+        }
+
+        // Kept apart from Main so nothing reads AppEnv before Main has applied --port and --data-dir.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int Run(bool exit, bool noBrowser, bool reset, bool viaDesktop)
+        {
             ServicePointManager.Expect100Continue = false;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -1310,16 +1709,37 @@ namespace AIBucketMonitor
                 Log.Write("unexpected error: " + (ex == null ? "unknown" : ex.Message));
             };
 
+            // --exit only signals the running copy and ends processes, which works across a package boundary
+            // (and the installer needs its exit code). Everything else runs outside any package.
+            if (!exit)
+            {
+                int handed;
+                if (HandOverIfInPackage(noBrowser, reset, viaDesktop, out handed)) return handed;
+            }
+
             if (reset) return RunPasswordReset();
 
             using (SingleInstance instance = new SingleInstance())
             {
                 if (exit) return RunExitCommand(instance);
 
+                if (!instance.IsFirst && !instance.SameSettingsAsRunning)
+                {
+                    // Never a second tray, and never a request the running copy would carry out with its own
+                    // port and data folder instead.
+                    MessageBox.Show(
+                        "AI Bucket Monitor is already running from this program folder, with a different port or data folder.\r\n\r\nExit it from its tray icon (or run AIBucketMonitor.exe --exit), then start it again to use port "
+                            + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + " and the data folder " + AppEnv.DataDir + ".",
+                        AppEnv.Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return ExitOtherSettingsRunning;
+                }
+
                 if (!instance.IsFirst)
                 {
-                    // Already running: ask that copy to open the dashboard (unless this was an autostart).
+                    // Already running: ask that copy to open the dashboard, or with --no-browser just to make sure
+                    // the server runs (it may have been stopped on its own, by the stop script or /aiusage stop).
                     if (!noBrowser) instance.SignalOpen();
+                    else instance.SignalEnsure();
                     return ExitOk;
                 }
 
@@ -1335,12 +1755,68 @@ namespace AIBucketMonitor
                 // ABM_NO_BROWSER=1 still runs the launcher (which then skips the browser), so it exercises
                 // the same path as a normal start.
                 TrayContext context = new TrayContext(!noBrowser);
-                instance.Listen(context.RequestOpen, context.RequestExit);
+                instance.Listen(context.RequestOpen, context.RequestExit, context.RequestEnsureRunning);
                 Log.Write("started (version " + AppEnv.Version + ", port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + ")");
                 Application.Run(context);
                 Log.Write("exited");
                 return ExitOk;
             }
+        }
+
+        /// <summary>
+        /// Inside a packaged app, asks the Windows desktop to start this program again, outside it, with the
+        /// same switches and the port and data folder on the command line (nothing set only in this process's
+        /// environment reaches it). Returns false when this copy is not inside a package and should carry on.
+        /// </summary>
+        private static bool HandOverIfInPackage(bool noBrowser, bool reset, bool viaDesktop, out int exitCode)
+        {
+            exitCode = ExitOk;
+            string family;
+            string target = PackageContainer.RedirectTarget(out family);
+            if (target == null) return false;
+            string app = PackageContainer.Label(family);
+            if (viaDesktop)
+            {
+                // Started through the desktop and still inside: refuse instead of going round in circles.
+                MessageBox.Show(
+                    "AI Bucket Monitor was started through the Windows desktop, but Windows still runs it inside " + app + ", where it would get a separate data folder.\r\n\r\nStart it from the Start menu or its desktop icon instead.",
+                    AppEnv.Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                exitCode = ExitStillInPackage;
+                return true;
+            }
+            List<string> lost = PackageContainer.SettingsLostByHandOver();
+            if (lost.Count > 0)
+            {
+                MessageBox.Show(
+                    "AI Bucket Monitor can't run inside " + app + ": Windows would give it a separate data folder there. It also can't hand the start to the Windows desktop, because the program the desktop starts would not get these settings: " + string.Join(", ", lost.ToArray()) + ".\r\n\r\nStart it from a terminal outside " + app + ", or clear those settings.",
+                    AppEnv.Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                exitCode = 1;
+                return true;
+            }
+            List<string> forward = new List<string>();
+            if (reset) forward.Add("--reset-password");
+            else if (noBrowser || AppEnv.NoBrowserRequested()) forward.Add("--no-browser");
+            forward.Add("--port");
+            forward.Add(AppEnv.Port.ToString(CultureInfo.InvariantCulture));
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ABM_DATA_DIR")))
+            {
+                forward.Add("--data-dir");
+                forward.Add(AppEnv.DataDir);
+            }
+            forward.Add("--via-desktop");
+            StringBuilder line = new StringBuilder();
+            foreach (string a in forward)
+            {
+                if (line.Length > 0) line.Append(' ');
+                line.Append(PackageContainer.QuoteArg(a));
+            }
+            string problem = PackageContainer.StartViaDesktop(AppEnv.ExePath, line.ToString(), AppEnv.AppDir, 1);
+            if (problem == null) return true;
+            MessageBox.Show(
+                "AI Bucket Monitor can't run inside " + app + ": Windows would give it a separate data folder there. The Windows desktop did not take over the start (" + problem + ").\r\n\r\nStart it from the Start menu or its desktop icon instead.",
+                AppEnv.Product, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            exitCode = 1;
+            return true;
         }
 
         /// <summary>--exit: stop the running copy and the server of this program folder; report what happened.</summary>

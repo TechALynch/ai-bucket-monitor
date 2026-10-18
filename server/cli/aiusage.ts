@@ -6,7 +6,7 @@
 // Windows account started (the same challenge the launcher uses).
 import { spawnSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { renderUnicodeCompact } from 'uqr';
@@ -14,13 +14,27 @@ import type { Allowance, LocalSummary, ProviderSnapshot } from '../../shared/typ
 import { connectionLabel, formatAgo, formatAmount, formatDuration, formatPercent, formatWhen } from '../../src/lib/format.ts';
 import { APP_ROOT, dataPaths, defaultDataRoot } from '../config.ts';
 import { POWERSHELL, windowsPowerShellEnv } from '../lib/exec.ts';
+import {
+  packageFamilyOf,
+  packageLabel,
+  privateCopies,
+  probeContainerOnce,
+  settingsLostByHandOver,
+  startViaDesktop,
+  storedSettings,
+  WINDOWS_POWERSHELL,
+  CARRIED_SETTINGS,
+  type ContainerProbe,
+  type DesktopStart,
+} from '../lib/packageContainer.ts';
 import { stripControl } from '../settings.ts';
 
 export const MODES = ['open', 'phone', 'status', 'start', 'stop', 'wifi', 'wifi-off'] as const;
 export type Mode = (typeof MODES)[number];
 
 const isWindows = process.platform === 'win32';
-const paths = dataPaths(path.resolve(process.env.ABM_DATA_DIR || defaultDataRoot()));
+const dataDir = path.resolve(process.env.ABM_DATA_DIR || defaultDataRoot());
+const paths = dataPaths(dataDir);
 const LOOPBACK_URL = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/;
 
 const out = (line = '') => process.stdout.write(line + '\n');
@@ -69,7 +83,8 @@ function getJson(url: string, headers: Record<string, string>, timeoutMs: number
 type ServerState =
   | { kind: 'ours'; url: string; token: string }
   | { kind: 'down'; url: string }
-  | { kind: 'other'; url: string }
+  /** `app`: it answered as AI Bucket Monitor, but without this account's proof. */
+  | { kind: 'other'; url: string; app: boolean }
   /** Something accepted the connection but didn't answer in time. */
   | { kind: 'unresponsive'; url: string };
 
@@ -82,10 +97,11 @@ async function probe(): Promise<ServerState> {
   if (res.status === 0) return { kind: 'unresponsive', url };
   const body = (res.body ?? {}) as { app?: string; proof?: string };
   const token = readTrimmed(paths.shutdownToken);
-  if (body.app !== 'ai-bucket-monitor' || !token) return { kind: 'other', url };
+  const app = body.app === 'ai-bucket-monitor';
+  if (!app || !token) return { kind: 'other', url, app };
   const port = new URL(url).port || '80';
   const expected = createHmac('sha256', token).update(`abm-health:${port}:${challenge}`).digest('hex');
-  return body.proof === expected ? { kind: 'ours', url, token } : { kind: 'other', url };
+  return body.proof === expected ? { kind: 'ours', url, token } : { kind: 'other', url, app };
 }
 
 /** One-shot JSON POST to the local server (no keep-alive, like getJson). */
@@ -167,6 +183,92 @@ const portArgs = (url: string) => ['-Port', new URL(url).port || '4829'];
 function startServer(url: string): { ok: boolean; output: string } {
   // First run may install dependencies and build the dashboard, so allow a few minutes.
   return runScript('Start-AIBucketMonitor.ps1', [...portArgs(url), '-NoBrowser', '-NoPause'], 5 * 60 * 1000);
+}
+
+// ---------- inside a packaged app (the Claude desktop app) ----------
+
+export interface DesktopPlanOptions {
+  appRoot: string;
+  /** An installed copy: its tray program (AIBucketMonitor.exe) sits in the program folder. */
+  trayExists: boolean;
+  /** Open the dashboard too (otherwise only make sure the server runs). */
+  open: boolean;
+  port: number;
+  /** ABM_DATA_DIR, when it is set: nothing set only in this process reaches a program the desktop starts. */
+  dataDir: string | null;
+  browser: 'chrome' | 'default';
+  profile: string;
+}
+
+/**
+ * What to hand to the Windows desktop: an installed copy's tray program (it starts the server, keeps
+ * it running and opens the dashboard), or, in a source checkout, the PowerShell launcher. The port
+ * and data folder always go on the command line, and -ViaDesktop / --via-desktop tell the program it
+ * was started this way, so it refuses instead of handing over again if it still finds itself inside.
+ */
+export function desktopStartPlan(o: DesktopPlanOptions): DesktopStart {
+  const port = String(o.port);
+  if (o.trayExists) {
+    return {
+      file: path.join(o.appRoot, 'AIBucketMonitor.exe'),
+      args: [...(o.open ? [] : ['--no-browser']), '--port', port, ...(o.dataDir ? ['--data-dir', o.dataDir] : []), '--via-desktop'],
+      dir: o.appRoot,
+      show: 1,
+    };
+  }
+  return {
+    // Found in the system folder by the desktop-start script, not taken from the environment.
+    file: WINDOWS_POWERSHELL,
+    args: [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+      '-File', path.join(o.appRoot, 'scripts', 'Start-AIBucketMonitor.ps1'),
+      '-Port', port,
+      ...(o.dataDir ? ['-DataDir', o.dataDir] : []),
+      ...(o.open ? ['-Browser', o.browser, ...(o.profile ? ['-ChromeProfile', o.profile] : [])] : ['-NoBrowser']),
+      // Problems then show in a message box on the desktop, where the launcher runs.
+      '-Quiet', '-NoPause', '-ViaDesktop',
+    ],
+    dir: o.appRoot,
+    show: 0,
+  };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Waits for the server to answer and prove itself; gives up early on one that answers but can't. */
+async function waitForServer(timeoutMs: number): Promise<ServerState> {
+  const deadline = Date.now() + timeoutMs;
+  let state = await probe();
+  let unprovenSince = 0;
+  while (state.kind !== 'ours' && Date.now() < deadline) {
+    if (state.kind === 'other') {
+      unprovenSince ||= Date.now();
+      if (Date.now() - unprovenSince > 20000) break;
+    } else unprovenSince = 0;
+    await sleep(500);
+    state = await probe();
+  }
+  return state;
+}
+
+/** True when the shutdown token this process reads is a packaged app's private copy, not the server's. */
+function tokenIsPrivateCopy(): boolean {
+  try {
+    return packageFamilyOf(realpathSync.native(paths.shutdownToken)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Lines explaining a private copy of the data folder that programs in this package see. */
+export function privateCopyNote(probe: ContainerProbe, copies: { path: string }[], realDir: string): string[] {
+  if (!probe.redirected || copies.length === 0) return [];
+  const app = packageLabel(probe.packageFamily);
+  return [
+    `Note: Windows keeps a private copy of AI Bucket Monitor's data folder for ${app}: ${copies[0].path}`,
+    `Programs running inside ${app}, including Claude Code's status line, use the files there instead of ${realDir}, so Claude readings from here may not reach the dashboard. To fix it, move that folder somewhere else (keep it: it may hold settings or history from a time the app was started inside ${app}), then start AI Bucket Monitor from the Start menu or its desktop icon.`,
+    '',
+  ];
 }
 
 // ---------- text summary ----------
@@ -273,12 +375,62 @@ export function formatPhone(s: LocalSummary): string[] {
 // ---------- modes ----------
 
 async function main(mode: Mode): Promise<number> {
+  // Inside a packaged app (the Claude desktop app's Code tab), anything this command started would get
+  // a private data folder of its own: starts go through the Windows desktop instead.
+  const container = isWindows && mode !== 'stop' ? probeContainerOnce() : null;
+  const inPackage = container?.redirected === true;
+  const app = packageLabel(container?.packageFamily ?? null);
+  if (container && inPackage) {
+    for (const l of privateCopyNote(container, privateCopies(dataDir).filter((c) => c.packageFamily === container.packageFamily), dataDir)) out(l);
+  }
+
   let state = await probe();
   const other = () => {
+    if (inPackage && state.kind === 'other' && state.app && tokenIsPrivateCopy()) {
+      out(
+        `Something answering as AI Bucket Monitor is at ${state.url}, but this command can't check it from inside ${app}: Windows shows it an old private copy of the app's sign-in files instead of the real ones. Open the dashboard from the tray icon, the Start menu or the desktop icon. Moving the private copy named above out of the way fixes this.`,
+      );
+      return 1;
+    }
     out(
       `Something else is answering at ${state.url}, and it can't prove it is the AI Bucket Monitor this Windows account started. If an older version of AI Bucket Monitor is running, run /aiusage stop (or "Stop AI Bucket Monitor.cmd") and try again. Otherwise close that program, or restart the PC.`,
     );
     return 1;
+  };
+  const notStarted = () =>
+    out(
+      inPackage
+        ? `AI Bucket Monitor was started through the Windows desktop (outside ${app}) but hasn't answered yet. Check its tray icon or message, or logs\\server.log in its data folder.`
+        : 'AI Bucket Monitor did not start. Check logs\\server.log in its data folder.',
+    );
+  /** Hands the start to the Windows desktop and waits for the server. False (after saying why) when it could not. */
+  const startOutside = async (open: boolean, browser: 'chrome' | 'default' = 'default', profile = ''): Promise<boolean> => {
+    const candidates = Object.keys(process.env).filter((n) => /^ABM_/i.test(n) && !CARRIED_SETTINGS.includes(n.toUpperCase()));
+    const lost = settingsLostByHandOver(process.env, storedSettings(candidates, POWERSHELL));
+    if (lost.length > 0) {
+      out(
+        `AI Bucket Monitor can't be started from inside ${app} (Windows would give it a separate data folder there), and a start handed to the Windows desktop would not get these settings: ${lost.join(', ')}. Start it from a terminal outside ${app}, or clear them.`,
+      );
+      return false;
+    }
+    const trayExists = existsSync(path.join(APP_ROOT, 'AIBucketMonitor.exe'));
+    const plan = desktopStartPlan({
+      appRoot: APP_ROOT,
+      trayExists,
+      open,
+      port: Number(new URL(state.url).port) || 4829,
+      dataDir: process.env.ABM_DATA_DIR ? dataDir : null,
+      browser,
+      profile,
+    });
+    const problem = startViaDesktop(plan, POWERSHELL);
+    if (problem) {
+      out(`AI Bucket Monitor can't be started from inside ${app} (Windows would give it a separate data folder there), and the Windows desktop did not take over the start: ${problem}\nStart AI Bucket Monitor from the Start menu or its desktop icon instead.`);
+      return false;
+    }
+    // A first run from a source checkout installs packages and builds the dashboard first.
+    state = await waitForServer(trayExists ? 90 * 1000 : 5 * 60 * 1000);
+    return true;
   };
 
   if (mode === 'stop') {
@@ -314,24 +466,35 @@ async function main(mode: Mode): Promise<number> {
     // The launcher starts the server if needed, checks it, and opens the browser the icon uses,
     // with a single-use sign-in link when no-password mode is on.
     const { browser, profile } = iconBrowser();
-    const r = runScript('Start-AIBucketMonitor.ps1', [...portArgs(state.url), '-Browser', browser, ...(profile ? ['-ChromeProfile', profile] : []), '-NoPause'], 5 * 60 * 1000);
-    if (!r.ok) {
-      out(`The dashboard could not be opened:\n${lastLines(r.output)}`);
-      return 1;
+    if (inPackage) {
+      // Even with the server already running: a browser started from in here would be inside too.
+      if (!(await startOutside(true, browser, profile))) return 1;
+      opened = `Asked Windows to open the dashboard on this laptop. It runs outside ${app}, so it uses your normal data folder.`;
+    } else {
+      const r = runScript('Start-AIBucketMonitor.ps1', [...portArgs(state.url), '-Browser', browser, ...(profile ? ['-ChromeProfile', profile] : []), '-NoPause'], 5 * 60 * 1000);
+      if (!r.ok) {
+        out(`The dashboard could not be opened:\n${lastLines(r.output)}`);
+        return 1;
+      }
+      opened = `Opened the dashboard in ${browser === 'chrome' ? 'Chrome' : 'your browser'} on this laptop.`;
     }
-    opened = `Opened the dashboard in ${browser === 'chrome' ? 'Chrome' : 'your browser'} on this laptop.`;
   } else if (state.kind === 'down') {
-    const r = startServer(state.url);
-    if (!r.ok) {
-      out(`AI Bucket Monitor could not be started:\n${lastLines(r.output)}`);
-      return 1;
+    if (inPackage) {
+      if (!(await startOutside(false))) return 1;
+    } else {
+      const r = startServer(state.url);
+      if (!r.ok) {
+        out(`AI Bucket Monitor could not be started:\n${lastLines(r.output)}`);
+        return 1;
+      }
     }
   }
 
   if (mode === 'wifi' || mode === 'wifi-off') {
     state = await probe();
+    if (state.kind === 'other') return other();
     if (state.kind !== 'ours') {
-      out('AI Bucket Monitor did not start. Check logs\\server.log in its data folder.');
+      notStarted();
       return 1;
     }
     const r = await postJson(`${state.url}/api/internal/wifi`, { 'x-shutdown-token': state.token }, { enabled: mode === 'wifi' }, 90000);
@@ -351,14 +514,19 @@ async function main(mode: Mode): Promise<number> {
 
   if (mode === 'start') {
     state = await probe();
-    out(state.kind === 'ours' ? `AI Bucket Monitor is running at ${state.url}.` : 'AI Bucket Monitor did not start. Check logs\\server.log in its data folder.');
-    return state.kind === 'ours' ? 0 : 1;
+    if (state.kind === 'other') return other();
+    if (state.kind !== 'ours') {
+      notStarted();
+      return 1;
+    }
+    out(`AI Bucket Monitor is running at ${state.url}.`);
+    return 0;
   }
 
   state = await probe();
   if (state.kind === 'other') return other();
   if (state.kind !== 'ours') {
-    out('AI Bucket Monitor did not start. Check logs\\server.log in its data folder.');
+    notStarted();
     return 1;
   }
   const summary = await fetchSummary(state, mode === 'phone');

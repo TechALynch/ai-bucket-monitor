@@ -7,6 +7,7 @@ import { dataPaths, ensureDir, loadConfig } from './config.ts';
 import { checkpoint, dailyBackup, openDb } from './db.ts';
 import { restrictToOwner } from './lib/exec.ts';
 import { log } from './lib/log.ts';
+import { dataFolderWarnings, privateCopies, probeContainerOnce } from './lib/packageContainer.ts';
 import { Monitor } from './monitor.ts';
 import { claudeAdapter } from './providers/claude.ts';
 import { repairClaudeIntegration } from './providers/claudeBridge.ts';
@@ -23,6 +24,11 @@ const paths = dataPaths(config.dataDir);
 ensureDir(config.dataDir);
 ensureDir(paths.runtimeDir);
 ensureDir(paths.logsDir);
+
+// Started from inside a packaged app (the Claude desktop app's Code tab), Windows redirects new folders
+// in %LOCALAPPDATA% to that app's private copy, and programs inside it see private copies of this data
+// folder: say so plainly, since it otherwise looks like a lost password or history.
+for (const warning of dataFolderWarnings(config.dataDir, probeContainerOnce(), privateCopies(config.dataDir))) log.warn(warning);
 
 // Loopback only. Phone access goes through the owner's Tailscale, never a wider bind.
 if (!['127.0.0.1', 'localhost', '::1'].includes(config.host)) {

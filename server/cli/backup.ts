@@ -11,10 +11,17 @@ if (!existsSync(paths.db)) {
   console.log(`No database found at ${paths.db}. Nothing to back up.`);
   process.exit(1);
 }
+// Opened first, so a database that must not be opened from here (see openDb) leaves nothing behind.
+let db: ReturnType<typeof openDbForTool>;
+try {
+  db = openDbForTool(paths.db, paths.pidFile, path.join(paths.logsDir, 'server.log'));
+} catch (err) {
+  console.error(`Backup not made: ${(err as Error).message}`);
+  process.exit(1);
+}
 const dir = ensureDir(paths.backupsDir);
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const dest = path.join(dir, `monitor-${stamp}.db`);
-const db = openDbForTool(paths.db, paths.pidFile, path.join(paths.logsDir, 'server.log'));
 db.prepare('VACUUM INTO ?').run(dest);
 db.close();
 scrubBackup(dest);

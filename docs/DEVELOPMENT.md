@@ -64,6 +64,8 @@ In development the Vite dev server proxies `/api` to the API port, and the serve
 
 **Keep development away from a real install.** If you also run the real app on the same PC, set `ABM_DATA_DIR` to a scratch folder before `npm run dev`. The default dev and demo folders are subfolders of the real data folder.
 
+**Terminals inside a packaged app.** In the Claude desktop app's Code tab (or any MSIX-packaged app), Windows redirects new folders in `%LOCALAPPDATA%` to the app's private copy. Use a scratch data folder under `%TEMP%`, which is not redirected. The launcher, the tray host and `/aiusage` hand their starts to the Windows desktop there; `npm start` and `npm run dev` don't, and the server logs a warning. Anything the desktop starts gets Explorer's environment, so only the port and the data folder (passed as `-Port`/`-DataDir`, `--port`/`--data-dir`) carry over. If other `ABM_` settings are set only in that terminal (`ABM_CLAUDE_CONFIG_DIR`, `ABM_NO_PROVIDER_PROCESSES`, `ABM_DIST_DIR`, ...), they refuse to hand over rather than start a copy without them: run that test from a terminal outside the packaged app.
+
 **Be careful with Connect.** Pressing Connect on the Claude card in development edits the Claude Code `settings.json` and installs the plugin, for real. Point `ABM_CLAUDE_CONFIG_DIR` at a scratch folder while testing that, or use demo mode.
 
 ## Environment variables

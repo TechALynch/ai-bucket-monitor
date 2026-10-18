@@ -69,7 +69,8 @@ Never run the tests against the folder of a running real app, and never point th
 | `claude.test.ts` | Status-line bridge install and removal, chained status lines, the bridge script, plugin detection, the live `get_usage` check and its pauses, adapter states |
 | `providers.test.ts` | Codex mapping and adapter, Antigravity parsing and adapter, safety latches, time-based status, manual entries, a partly failed check |
 | `monitor-auth.test.ts` | Argon2id, session lifetimes, lockout escalation, one in-flight refresh, stale-not-zero on failure, history recording |
-| `db.test.ts` | Journal checks on copies, setting a damaged journal aside, refusing a damaged database, checkpoint, daily backups |
+| `db.test.ts` | Journal checks on copies, setting a damaged journal aside, refusing a damaged database, refusing a mixed view before touching a file, checkpoint, daily backups |
+| `packageContainer.test.ts` | Telling that `%LOCALAPPDATA%` is redirected into a packaged app (with stand-ins, and for real on this PC), private copies of the data folder, refusing a database seen half from a private copy, command-line quoting for starts handed to the desktop (including the launcher's PowerShell version), the `/aiusage` hand-over plan and note, the server's start-up warnings |
 | `skill.test.ts` | The `/aiusage` skill file, never overwriting someone else's skill, following a moved app folder, the local summary and its honest text |
 | `insights.test.ts` **(in this release)** | Local days, daily history and backfill, pace, alerts, recommendation, weekly summary, CSV export |
 | `remote-policy.test.ts` **(in this release)** | View-only remote devices and the opt-in, device list and revoke, Funnel detection, tray endpoints, export and alert endpoints, the update check |
@@ -160,6 +161,7 @@ Run this before publishing a build, on a Windows 11 PC. Use a throwaway data fol
 - [ ] Every tray menu entry does what it says: Open dashboard, Pause monitoring, Start with Windows, Open data folder, About, Exit.
 - [ ] Start with Windows: restart and confirm the app starts quietly; turn it off and confirm it does not.
 - [ ] Exit stops the server. Running the tray program again starts it.
+- [ ] From a terminal in the Claude desktop app's Code tab, with a throwaway `ABM_DATA_DIR` under `%TEMP%` and a spare port, start the app three ways: `/aiusage start` (it reports the server running), the launcher (it prints "Handing the start to the Windows desktop"), and the tray program with `--port` and `--data-dir` while no other copy of that program file runs (it exits at once, and a new `AIBucketMonitor.exe` appears whose parent is `explorer.exe`; with a copy already running on other settings it says so and exits with code 4). Each time, the server's process tree starts under `explorer.exe` and its `logs\server.err.log` has no "started from inside" warning. `AIBucketMonitor.exe --exit` with the same `--port` and `--data-dir`, from that terminal, stops it with exit code 10. With the tray running, `/aiusage stop` then `/aiusage start` from the Code tab starts the server again. With `ABM_NO_PROVIDER_PROCESSES=1` set in that terminal, each of the three refuses to hand over and names the setting.
 - [ ] Install over an existing install. Data and settings are kept.
 - [ ] Uninstall. Confirm the data folder is kept unless you choose to delete it (as `installer/what-this-app-does.txt` says), that what is removed matches what the uninstaller says, and that nothing (plugin, status line, Tailscale forward) is left behind unannounced.
 

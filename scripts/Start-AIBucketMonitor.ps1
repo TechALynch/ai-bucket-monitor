@@ -5,10 +5,16 @@
 
   Usage:  .\scripts\Start-AIBucketMonitor.ps1 [-Port 4829] [-NoBrowser] [-Rebuild]
                                               [-Browser default|chrome] [-ChromeProfile Default] [-Quiet]
+                                              [-DataDir <folder>]
 
   -Browser chrome   open in Google Chrome (falls back to the default browser if Chrome is missing)
   -ChromeProfile    Chrome profile folder name, e.g. "Default" or "Profile 1"
   -Quiet            no console pauses; problems are shown in a message box (used by the desktop icon)
+  -DataDir          the data folder, like the ABM_DATA_DIR environment variable
+
+  Run from inside a packaged app (the Claude desktop app's Code tab, for example), it hands the whole
+  start to the Windows desktop instead, because Windows would give the server a separate data folder
+  there. See server\lib\packageContainer.ts.
 #>
 param(
   [int]$Port = 4829,
@@ -18,12 +24,18 @@ param(
   [string]$ChromeProfile = '',
   [switch]$Quiet,
   # Never wait for a keypress or pause before exiting (used by the /aiusage Claude Code skill).
-  [switch]$NoPause
+  [switch]$NoPause,
+  [string]$DataDir = '',
+  # Set when this run was handed to the Windows desktop on purpose: never hand it over again.
+  [switch]$ViaDesktop
 )
 
 $ErrorActionPreference = 'Stop'
 $AppRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'ServerProcess.ps1')
+# -DataDir is ABM_DATA_DIR on the command line: a start handed to the Windows desktop can't carry
+# environment variables. The server started below inherits it.
+if ($DataDir) { $env:ABM_DATA_DIR = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDir) }
 Set-Location -LiteralPath $AppRoot
 try { $Host.UI.RawUI.WindowTitle = 'AI Bucket Monitor' } catch { }
 
@@ -91,6 +103,38 @@ function Test-OurServer {
   }
 }
 
+# One command-line argument, quoted the way PowerShell's -File and .NET programs read it back
+# (CommandLineToArgvW rules): backslashes are doubled only before a quote.
+function ConvertTo-WindowsArg([string]$Value) {
+  if ($Value -ne '' -and $Value -notmatch '[\s"]') { return $Value }
+  $sb = New-Object Text.StringBuilder
+  [void]$sb.Append('"')
+  $slashes = 0
+  foreach ($ch in $Value.ToCharArray()) {
+    if ($ch -eq '\') { $slashes++; continue }
+    if ($ch -eq '"') { [void]$sb.Append('\' * ($slashes * 2 + 1)).Append('"') }
+    else { [void]$sb.Append('\' * $slashes).Append($ch) }
+    $slashes = 0
+  }
+  [void]$sb.Append('\' * ($slashes * 2)).Append('"')
+  return $sb.ToString()
+}
+
+# Asks the running desktop (explorer.exe) to start a program: it then runs outside any package, with
+# Explorer as its parent and Explorer's environment. Throws when there is no desktop to ask.
+function Start-ViaDesktop([string]$File, [string[]]$Arguments, [int]$Show) {
+  $desktop = $null
+  # A few tries, in case Explorer is restarting.
+  for ($i = 0; $i -lt 3 -and -not $desktop; $i++) {
+    if ($i) { Start-Sleep -Seconds $i }
+    $hwnd = 0
+    $desktop = (New-Object -ComObject Shell.Application).Windows().FindWindowSW(0, $null, 8, [ref]$hwnd, 1) # SWC_DESKTOP, SWFO_NEEDDISPATCH
+  }
+  if (-not $desktop) { throw 'The Windows desktop (Explorer) is not running.' }
+  $line = ($Arguments | ForEach-Object { ConvertTo-WindowsArg $_ }) -join ' '
+  $desktop.Document.Application.ShellExecute($File, $line, $AppRoot, 'open', $Show)
+}
+
 function Open-Dashboard {
   if ($NoBrowser) { return }
   $target = $Url + '/'
@@ -146,12 +190,100 @@ if ([version]$nodeVersion -lt [version]'24.7.0') {
   Stop-WithError "Node.js $nodeVersion is too old. AI Bucket Monitor needs Node.js 24.7 or newer (https://nodejs.org)."
 }
 
-# 1b. If the app folder moved, re-point the desktop icon (keeping its Chrome profile).
+# 1a. Inside a packaged app (the Claude desktop app's Code tab, for example) Windows gives everything a
+#     private copy of %LOCALAPPDATA%, so the server would get a separate data folder, and a browser
+#     started from here would be inside too. Hand the whole start to the Windows desktop instead.
+$container = $null
+try {
+  $probeOut = & $nodeCmd.Source --disable-warning=ExperimentalWarning (Join-Path $AppRoot 'server\lib\packageContainer.ts') $DataDir
+  if ($LASTEXITCODE -eq 0 -and $probeOut) { $container = ConvertFrom-Json (@($probeOut)[-1]) }
+} catch {
+  $container = $null
+}
+# The check is a safeguard: when it gives no answer, start as before, but say so.
+if (-not $container) { Write-Step 'Could not check whether this window runs inside a packaged app (such as the Claude desktop app); starting as usual.' }
+if ($container -and $container.redirected) {
+  $app = [string]$container.label
+  if ($ViaDesktop) {
+    Stop-WithError "AI Bucket Monitor was started through the Windows desktop, but Windows still runs it inside $app, where it would get a separate data folder. Start it from the Start menu or its desktop icon instead."
+  }
+  $trayExe = Join-Path $AppRoot 'AIBucketMonitor.exe'
+  $useTray = (-not (Test-Path -LiteralPath (Join-Path $AppRoot 'vite.config.ts'))) -and (Test-Path -LiteralPath $trayExe)
+  if ($useTray) {
+    # The tray program checks this itself before it runs this script; if it is our parent, that check
+    # failed, and handing back to it would go round in circles.
+    $parentId = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction SilentlyContinue).ParentProcessId
+    $parent = if ($parentId) { Get-Process -Id $parentId -ErrorAction SilentlyContinue } else { $null }
+    if ($parent -and $parent.ProcessName -eq 'AIBucketMonitor') {
+      Stop-WithError "AI Bucket Monitor is running inside $app, where it would get a separate data folder. Exit it from the tray icon, then start it from the Start menu or its desktop icon."
+    }
+  }
+  # A program the desktop starts gets only what is stored for the account or the PC, not what was set in
+  # this window: refuse rather than start a test copy without its settings (the tray host and
+  # server\lib\packageContainer.ts use the same list).
+  $carried = @('ABM_PORT', 'ABM_DATA_DIR', 'ABM_NO_BROWSER', 'ABM_QUIET', 'ABM_FIXTURES', 'ABM_HOST', 'ABM_EXTRA_HOSTS')
+  $lost = @(Get-ChildItem Env: | Where-Object { $_.Name -like 'ABM_*' -and $carried -notcontains $_.Name.ToUpperInvariant() } | Where-Object {
+      $stored = [Environment]::GetEnvironmentVariable($_.Name, 'User')
+      if ($null -eq $stored) { $stored = [Environment]::GetEnvironmentVariable($_.Name, 'Machine') }
+      $stored -cne $_.Value
+    } | ForEach-Object { $_.Name.ToUpperInvariant() } | Sort-Object)
+  if ($lost.Count -gt 0) {
+    Stop-WithError "This window runs inside $app, where Windows would give AI Bucket Monitor a separate data folder, and a start handed to the Windows desktop would not get these settings: $($lost -join ', '). Start it from a terminal outside $app, or clear them."
+  }
+  Write-Step "This window runs inside $app, where Windows would give AI Bucket Monitor a separate data folder."
+  Write-Step 'Handing the start to the Windows desktop...'
+  # A server that already answers was not started by this hand-over: it may even run inside $app.
+  $wasUp = Test-Health
+  try {
+    if ($useTray) {
+      # An installed copy: its tray program starts the server, keeps it running and opens the dashboard.
+      $trayArgs = @()
+      if ($NoBrowser) { $trayArgs += '--no-browser' }
+      $trayArgs += @('--port', "$Port")
+      if ($env:ABM_DATA_DIR) { $trayArgs += @('--data-dir', $env:ABM_DATA_DIR) }
+      $trayArgs += '--via-desktop'
+      Start-ViaDesktop $trayExe $trayArgs 1
+    } else {
+      # A source checkout: this same script, outside, with the same settings. Problems then show in a
+      # message box on the desktop.
+      $selfArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $PSCommandPath, '-Port', "$Port")
+      if ($env:ABM_DATA_DIR) { $selfArgs += @('-DataDir', $env:ABM_DATA_DIR) }
+      if ($NoBrowser) { $selfArgs += '-NoBrowser' }
+      if ($Rebuild) { $selfArgs += '-Rebuild' }
+      $selfArgs += @('-Browser', $Browser)
+      if ($ChromeProfile) { $selfArgs += @('-ChromeProfile', $ChromeProfile) }
+      $selfArgs += @('-Quiet', '-NoPause', '-ViaDesktop')
+      Start-ViaDesktop (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe') $selfArgs 0
+    }
+  } catch {
+    Stop-WithError "The Windows desktop did not take over the start ($($_.Exception.Message)). Start AI Bucket Monitor from the Start menu or its desktop icon instead."
+  }
+  # A first run of a source checkout installs packages and builds the dashboard before the server starts.
+  $deadline = (Get-Date).AddSeconds($(if ($useTray) { 90 } else { 300 }))
+  while ((Get-Date) -lt $deadline -and -not (Test-Health)) { Start-Sleep -Milliseconds 500 }
+  if (-not (Test-Health)) {
+    Stop-WithError "AI Bucket Monitor was handed to the Windows desktop but hasn't answered on $Url yet. Look for its tray icon or a message on the desktop, or check $LogDir."
+  }
+  $proven = $false
+  for ($i = 0; $i -lt 20 -and -not ($proven = Test-OurServer); $i++) { Start-Sleep -Milliseconds 500 }
+  if ($wasUp) { Write-Ok "Already running at $Url. If it was started from inside $app (with npm start in this window, for example), exit it and run this again." }
+  elseif ($proven) { Write-Ok "Running at $Url, outside $app" }
+  else { Write-Ok "Running at $Url, outside $app. (This window can't check the server: it may see an old private copy of the data folder.)" }
+  if (-not $NoBrowser) { Write-Host '  The dashboard opens from the desktop.' }
+  if (-not $Quiet -and -not $NoPause) { Start-Sleep -Seconds 3 }
+  exit 0
+}
+
+# 1b. If the app folder moved, re-point the desktop icon (keeping its Chrome profile). Only a source
+#     checkout's icon whose folder is gone counts: the installed app's icon, or one of another copy that
+#     still exists (a second checkout, a worktree), is left alone.
 try {
   $lnkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'AI Bucket Monitor.lnk'
   if (Test-Path -LiteralPath $lnkPath) {
     $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnkPath)
-    if ($sc.Arguments -notlike "*$AppRoot*") {
+    $iconVbs = [regex]::Match($sc.Arguments, '"([^"]*launch-hidden\.vbs)"')
+    if ($sc.TargetPath -like '*\wscript.exe' -and $iconVbs.Success -and $sc.Arguments -notlike "*$AppRoot*" -and
+        -not (Test-Path -LiteralPath $iconVbs.Groups[1].Value)) {
       $m = [regex]::Match($sc.Arguments, 'chrome\s+"([^"]*)"')
       $iconArgs = @{ ChromeProfile = $(if ($m.Success) { $m.Groups[1].Value } else { '' }) }
       if ($sc.Arguments -notmatch '\schrome\b') { $iconArgs.Browser = 'default' }

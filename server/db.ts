@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { ensureDir } from './config.ts';
 import { backfillDaily } from './history.ts';
+import { databaseSplit } from './lib/packageContainer.ts';
 import { hostTimeZone } from './lib/time.ts';
 
 export type Db = DatabaseSync;
@@ -226,8 +227,16 @@ function setAside(file: string, stamp: string): string {
  * Anything else is reported, never papered over. `checkJournal: false` skips the check, for tools
  * that run while the server has the database open (its journal is live, not left over).
  */
-export function openDb(file: string, onRecovered?: (detail: string) => void, opts: { checkJournal?: boolean } = {}): Db {
+export function openDb(
+  file: string,
+  onRecovered?: (detail: string) => void,
+  opts: { checkJournal?: boolean; splitCheck?: (file: string) => string | null } = {},
+): Db {
   if (file !== ':memory:') {
+    // First, before anything here touches the folder: from inside a packaged app (the Claude desktop
+    // app) the files may be a mix of a private copy and the real ones, and opening that damages both.
+    const split = (opts.splitCheck ?? databaseSplit)(path.resolve(file));
+    if (split) throw new Error(split);
     ensureDir(path.dirname(file));
     removeStaleScratch(path.dirname(file));
     const wal = `${file}-wal`;

@@ -43,7 +43,10 @@ written to a file or printed.
 
 ## What the tray host does
 
-- One copy per program folder (named mutex). Starting it again asks the running copy to open the dashboard.
+- One copy per program file (named mutex), so `--exit` always reaches the one that runs. Starting it again asks the
+  running copy to open the dashboard, or, with `--no-browser`, to make sure the server runs (after the stop script
+  stopped it, for example). Started with another port or data folder than the running copy's, it says so and exits
+  (code 4) instead of passing on a request that copy would carry out with its own settings.
 - Makes sure the local server is running (the bundled `node.exe` running `server\index.ts`, hidden, logs in
   `<data>\logs`). Before it trusts a server on the port it checks the HMAC proof against
   `runtime\shutdown.token`, the same check as `scripts/Start-AIBucketMonitor.ps1`.
@@ -54,6 +57,12 @@ written to a file or printed.
   Menu: Open dashboard, Pause/Resume monitoring (`/api/internal/monitoring`), Start with Windows (per-user
   `Run` key), Open data folder, About, Exit. Usage alerts queued by the server
   (`/api/internal/alerts/pending`) are shown as notifications.
+- Started from inside a packaged app (the Claude desktop app's Code tab, or an installer run from there), where
+  Windows would give it and the server a private copy of `%LOCALAPPDATA%` and so a separate data folder, it asks
+  the Windows desktop (Explorer) to start it again outside the package, with the same switches plus `--port`,
+  `--data-dir` and `--via-desktop`, and exits. It writes nothing before that, not even `tray.log`. `--exit` is not
+  handed over: it works across the package boundary and the installer needs its exit code. See
+  `server/lib/packageContainer.ts`.
 - Closing the browser never stops monitoring; only Exit does. On resume from sleep it re-checks the server
   and restarts it if it died. A crashed server (runtime files left behind) is restarted, at most three times
   in 30 minutes.
@@ -61,14 +70,22 @@ written to a file or printed.
   knows it. No telemetry.
 
 Exit, and `--exit`, only stop a server that was started from this program folder (a `node.exe` running from
-`node\node.exe`); a source checkout's server on the same port is left alone.
+`node\node.exe`); a source checkout's server on the same port is left alone. A copy run with another port or data
+folder than the defaults (its tooltip shows the port) stops only the server its own data folder recorded, since the
+normal server of this program folder may be running too.
 
 ### Command line
 
 | Switch | Effect |
 |---|---|
 | *(none)* | Start, or ask the running copy to open the dashboard. |
-| `--no-browser` | Start (or do nothing) without opening the dashboard. Used by "Start with Windows". |
+| `--no-browser` | Start without opening the dashboard; when a copy is already running, ask it to make sure the server runs. Used by "Start with Windows". |
+| `--port N`, `--data-dir PATH` | The same as `ABM_PORT` and `ABM_DATA_DIR`, which they override. Used when a start is handed to the Windows desktop (see below), because environment variables don't go with it. |
+| `--via-desktop` | This copy was started through the Windows desktop on purpose: if it still finds itself inside a package, it refuses (exit code 3) instead of handing over again. |
+
+A start inside a package is not handed over, and says why, when `ABM_` settings were set that a program the desktop
+starts would not get (anything but the port, the data folder, `ABM_NO_BROWSER`, `ABM_QUIET` and the ones the server
+never inherits, unless the same value is stored for the account or the PC).
 | `--exit` | Stop the running copy and its server. Exit code 0: nothing was running; 10: a running copy was stopped; 2: something could not be stopped. Used by the installer and uninstaller. |
 | `--reset-password` | Run the admin-password reset in a console window. |
 

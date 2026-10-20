@@ -46,6 +46,8 @@ The first pre-release. It is everything below plus the baseline. Release notes: 
 - The installer carries the official Node.js LICENSE for the bundled runtime (`desktop/node-LICENSE.txt`, Node.js 24.12.0); staging checks that it belongs to the runtime being bundled.
 - `package-lock.json` now marks the dashboard's packages as development dependencies, as `package.json` does (no version changed).
 - CodeQL and dependency review skip themselves while the repository is private (both need GitHub Code Security there) and run once it is public.
+- OpenAI is shown with a neutral terminal symbol instead of a logo, since no source with clear terms for that logo could be found. Settings → About says the app is not affiliated with Anthropic, OpenAI or Google.
+- The draft release takes its text from `docs/releases/<tag>.md`, with the checksums added, and the release workflow stops if those notes don't say correctly whether the installer is code-signed.
 
 ### Fixed
 
@@ -60,6 +62,7 @@ The first pre-release. It is everything below plus the baseline. Release notes: 
 - **CSV export is fast with a long history.** Readings are paged through a new index instead of sorting the whole table for every page, and other requests get a turn between pages.
 - **Update check on a beta.** GitHub's "latest release" leaves pre-releases out, so a beta now asks for the recent releases and offers the newest published one (never a draft). Pre-release numbers compare numerically, so beta.10 is newer than beta.2.
 - **Phone access no longer leaves you stuck at Tailscale's one-time approval.** The dashboard now reads whether HTTPS certificates are on for the tailnet, explains where to turn them on, checks every few seconds while it waits, and turns phone access on by itself once Tailscale is ready (one automatic try per approval, never a loop). Each attempt and Tailscale's answer is logged.
+- **Signing in no longer holds up the server.** Node.js before 24.16 runs part of every password hash on the calling thread, so each sign-in, password change or reset paused every other request for about a quarter of a second. Password hashing now runs on a thread of its own.
 
 ### Security
 

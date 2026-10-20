@@ -71,6 +71,10 @@ export function AboutSection({ laptop, now }: { laptop: boolean; now: Date }) {
               <dd className="text-ink">MIT</dd>
             </div>
           </dl>
+          <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-3">
+            Not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google. Claude, ChatGPT, Codex, Gemini and their logos
+            belong to their owners and are shown only to name the services this app reads.
+          </p>
         </PanelRow>
         <PanelRow>
           <h4 className="text-[14px] font-semibold text-ink">Updates</h4>

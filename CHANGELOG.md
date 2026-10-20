@@ -46,7 +46,7 @@ The first pre-release. It is everything below plus the baseline. Release notes: 
 - The installer carries the official Node.js LICENSE for the bundled runtime (`desktop/node-LICENSE.txt`, Node.js 24.12.0); staging checks that it belongs to the runtime being bundled.
 - `package-lock.json` now marks the dashboard's packages as development dependencies, as `package.json` does (no version changed).
 - CodeQL and dependency review skip themselves while the repository is private (both need GitHub Code Security there) and run once it is public.
-- OpenAI is shown with a neutral terminal symbol instead of a logo, since no source with clear terms for that logo could be found. Settings → About says the app is not affiliated with Anthropic, OpenAI or Google.
+- Providers are shown with their names and neutral symbols instead of their logos. Settings → About says the app is not affiliated with Anthropic, OpenAI or Google.
 - The draft release takes its text from `docs/releases/<tag>.md`, with the checksums added, and the release workflow stops if those notes don't say correctly whether the installer is code-signed.
 
 ### Fixed

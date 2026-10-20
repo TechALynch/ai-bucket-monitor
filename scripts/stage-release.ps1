@@ -290,7 +290,7 @@ function Get-PackageJson([string]$Name) {
 # The packages Vite bundles into dist\ are devDependencies of the project, so they are not in the
 # production node_modules; their licenses still have to travel with the bundle.
 # tailwindcss is listed because its base styles are compiled into the dashboard's CSS.
-$bundledRoots = @('react', 'react-dom', 'lucide-react', 'radix-ui', '@fontsource-variable/archivo', 'simple-icons', 'tailwindcss')
+$bundledRoots = @('react', 'react-dom', 'lucide-react', 'radix-ui', '@fontsource-variable/archivo', 'tailwindcss')
 $seen = New-Object 'System.Collections.Generic.HashSet[string]'
 $queue = New-Object 'System.Collections.Generic.Queue[string]'
 foreach ($r in $bundledRoots) { $queue.Enqueue($r) }

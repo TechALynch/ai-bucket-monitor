@@ -233,7 +233,8 @@ jobs:
         with:
           name: release-sbom
           path: sbom/
-          retention-days: 14
+          # 30 days: the publish job may be re-run on this run after the repository is made public.
+          retention-days: 30
           if-no-files-found: error
 
   package:
@@ -366,7 +367,8 @@ jobs:
           path: |
             release/AIBucketMonitor-Setup-${{ env.VERSION }}.exe
             release/SHA256SUMS.txt
-          retention-days: 14
+          # 30 days: the publish job may be re-run on this run after the repository is made public.
+          retention-days: 30
           if-no-files-found: error
 
   publish:
@@ -428,12 +430,27 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # The visibility now, not when the tag was pushed (a re-run keeps the original event). A tag pushed
+      # while the repository is private gets a draft without attestations; once the repository is
+      # public, re-running only this job on the same run attests these same files, and the step that
+      # creates the draft leaves the existing draft as it is (see docs/RELEASING.md, section 6).
+      - name: Check the repository's visibility now
+        id: visibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          private="$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)"
+          case "$private" in
+            true|false) echo "private=$private" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Could not read the repository's visibility (got '$private')."; exit 1 ;;
+          esac
+
       - name: Note that attestations are skipped for a private repository
-        if: ${{ github.event.repository.private == true }}
-        run: echo "::warning::Build-provenance and SBOM attestations were skipped because this repository is private. Re-run from a tag after the repository is public."
+        if: ${{ steps.visibility.outputs.private == 'true' }}
+        run: echo "::warning::Build-provenance and SBOM attestations were skipped because this repository is private. After making it public, re-run only this job on this run to add them."
 
       - name: Attest build provenance
-        if: ${{ github.event.repository.private == false }}
+        if: ${{ steps.visibility.outputs.private == 'false' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -442,7 +459,7 @@ jobs:
 
       # actions/attest-sbom is deprecated in favour of actions/attest with sbom-path.
       - name: Attest SBOM
-        if: ${{ github.event.repository.private == false }}
+        if: ${{ steps.visibility.outputs.private == 'false' }}
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: out/AIBucketMonitor-Setup-${{ env.VERSION }}.exe
@@ -490,9 +507,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          existing="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '[.[] | select(.tagName == env.TAG)] | length')"
-          if [ "$existing" != "0" ]; then
-            echo "::error::A release (or draft) for $TAG already exists. Delete it, or use a new tag."
+          # The releases API, not /releases/tags/<tag>: that one leaves drafts out.
+          found="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.tag_name == env.TAG)] | length')"
+          if [ "$found" != "0" ]; then
+            # A re-run of this job (to add attestations once the repository is public) finds the draft
+            # it made the first time. That is fine only if it is still a draft with exactly these files.
+            draft="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.tag_name == env.TAG)][0].draft')"
+            asset="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.tag_name == env.TAG)][0].assets[] | select(.name == "SHA256SUMS.txt") | .id')"
+            if [ "$found" = "1" ] && [ "$draft" = "true" ] && [ -n "$asset" ]; then
+              gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > existing-SHA256SUMS.txt
+              if cmp -s existing-SHA256SUMS.txt out/SHA256SUMS.txt; then
+                echo "The draft for $TAG already exists with exactly these files; it is left as it is."
+                exit 0
+              fi
+            fi
+            echo "::error::A release (or draft) for $TAG already exists with other files, or is already published. Delete the draft, or use a new tag."
             exit 1
           fi
           args=(--repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "AI Bucket Monitor ${VERSION}")

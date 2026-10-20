@@ -161,7 +161,7 @@ If you have commit signing set up, `git tag -s` makes a signed tag. The tag name
 
 To run the workflow by hand instead: Actions, Release, Run workflow, choose the **tag** (not a branch) in "Use workflow from", and type the tag name in the confirmation box.
 
-Do not push the tag while the repository is private if you want attestations: GitHub supports them for private repositories only on Enterprise Cloud, so the workflow skips those steps (with a warning) and the release would lack provenance. Order matters: see section 11.
+Attestations need a public repository (GitHub supports them for private ones only on Enterprise Cloud). A tag pushed while the repository is private still builds the installer and the draft, without attestations, so the draft can be tested before anything is public. After the repository is made public, add the attestations to that same build: re-run **only** the job "Attest and create the draft release" on that same workflow run (in the run, the job's re-run button, or `gh run rerun <run-id> --job <job-id>`). It attests the files that run built, and leaves the draft as it is when the draft still has exactly those files. Do it within 30 days of the tag, while the run's artifacts are kept. Then check the attestation (section 8) before publishing.
 
 ## 7. Review the draft release
 
@@ -268,7 +268,7 @@ Making the repository public is separate from releasing, and it is the owner's d
 
 **First release**
 
-- [ ] Tag the first release only after the switch, so attestations are produced (section 6).
+- [ ] The release has attestations: either it was tagged after the switch, or the draft was built while private and the publish job was re-run after the switch (section 6).
 - [ ] The draft was reviewed and tested on a clean Windows account (section 7).
 - [ ] The release notes say whether the installer is signed.
 

@@ -135,13 +135,13 @@ Windows 11 (64-bit) is the supported and tested platform. The installer also acc
 
 ### Windows installer
 
-The installer is built by the repository's release pipeline (see [Releases](#releases)). No installer has been published yet, and it will not be code-signed unless a publisher certificate is configured, so **Windows SmartScreen will show an "unrecognized app" warning for a downloaded copy** (and Smart App Control, if it is on, may block it). Until a release exists, [build the installer yourself](#build-the-installer) or [run from source](#run-from-source).
+The installer is built by the repository's release pipeline (see [Releases](#releases)). No installer has been published yet, and it will not be code-signed unless a publisher certificate is configured, so **Windows SmartScreen will show an "unrecognized app" warning for a downloaded copy** (and Smart App Control, if it is on, may block it). Until a release exists, [build the installer yourself](#build-the-installer) or [run from source](#run-from-source). Once one is published, [Troubleshooting](#troubleshooting) explains how to check the download and get past the SmartScreen warning.
 
 The installer:
 
 - installs for your account only, with no administrator rights, into `%LOCALAPPDATA%\Programs\AI Bucket Monitor`;
 - includes its own Node.js runtime, so you install nothing else;
-- offers a desktop shortcut and, off by default, **Start with Windows**;
+- offers a desktop shortcut and, off by default, **Start with Windows** (starts the app when you sign in to Windows);
 - keeps your settings and history when you update (they live in `%LOCALAPPDATA%\AIBucketMonitor`, outside the program folder);
 - stops a running copy before an update or uninstall, and restarts it after a silent update;
 - on uninstall, **keeps your data by default**. It asks before deleting it, and a silent uninstall deletes it only with `/DELETEDATA=1`. A data folder you chose yourself with `ABM_DATA_DIR` is always kept;
@@ -200,7 +200,7 @@ The Claude desktop app keeps its own sign-in, so the `claude` command can be sig
 
 ### OpenAI (Codex)
 
-1. Install the Codex CLI (`npm install -g @openai/codex`).
+1. Install the Codex CLI ([OpenAI's instructions](https://developers.openai.com/codex/cli)). The npm way, `npm install -g @openai/codex`, needs Node.js installed: the copy bundled with this app is only for the app itself.
 2. Sign in with ChatGPT. If you are signed out, the card's **Sign in with ChatGPT** runs `codex login` and sends you to OpenAI's own page.
 
 The app talks to Codex's official `app-server` protocol using Codex's own sign-in. It never reads your tokens. Codex CLI, IDE, desktop app, cloud tasks and ChatGPT Work share these limits.
@@ -263,6 +263,8 @@ There are two ways to open the dashboard on a phone or tablet. Both are **off un
 | Setup | Tailscale on the PC and the phone | None; compare the certificate fingerprint once, then accept the warning |
 | Encryption | Tailscale WireGuard, plus HTTPS when your tailnet has HTTPS certificates turned on (otherwise plain HTTP inside the WireGuard tunnel) | HTTPS with a certificate the PC makes itself |
 
+**The PC has to stay on.** The dashboard, phone access, alerts and history all run on your PC; nothing is kept online, and there is no central service. A phone can reach the dashboard, and readings are recorded, only while the PC is on, awake, online and signed in to Windows, with AI Bucket Monitor running (and, for phone access, Tailscale connected). The app does not keep the PC awake. To check from your phone while you're out, set **Settings → System → Power** (**Power & battery** on a laptop) so the PC doesn't sleep while plugged in, and tick **Start with Windows** in the tray menu so the app comes back after a restart. It starts when you sign in to Windows, not before.
+
 **Add it to your home screen:** on the phone, choose **Add to Home Screen** (Safari's Share menu on iPhone, Chrome's menu on Android). It opens full screen with its own icon. It still needs the PC to be reachable, and it does not cache your usage offline.
 
 **Other devices are view-only by default.** A phone can view usage, refresh and dismiss alerts. View-only is not "no information": a signed-in phone can still read all your usage data, the account email and plan the provider tools report, the data-source details (which include file paths such as your Windows user folder), and download the CSV export. It cannot change settings or manual values, unless you turn on **Other devices can change things** on the PC, with your password. Changing the password, signing out devices, deleting history, connecting providers and everything that runs a program stay PC-only whatever you choose. The list of signed-in devices, with a **Sign out** button for each, is under **Settings → Access → Devices**.
@@ -289,7 +291,7 @@ This is the **recommended** way to open the dashboard on your phone when you're 
 5. **Open it on the phone.** When phone access is on, Settings shows the address (like `https://my-pc.example-tailnet.ts.net/`) and a QR code. Scan the code with the phone's camera, or type the address. The page loads with a normal padlock: no certificate warning.
 6. **Sign in** with your dashboard username (`admin`) and password. Phones are view-only by default (see [Mobile access](#mobile-access)).
 7. **Optional:** choose **Add to Home Screen** in the phone's browser for an app-like icon.
-8. **Test it away from home:** on the phone, turn Wi-Fi off so it uses mobile data, keep the Tailscale app connected, and open the address again. It should load the same way. (The PC has to be on, awake and running AI Bucket Monitor.)
+8. **Test it away from home:** on the phone, turn Wi-Fi off so it uses mobile data, keep the Tailscale app connected, and open the address again. It should load the same way. (The PC has to be on, awake and running AI Bucket Monitor: see [The PC has to stay on](#mobile-access).)
 
 To stop sharing, press **Turn off phone access** on the PC. That removes the forward this app added, signs the phones out, and leaves your other Tailscale settings alone. Stopping the app does not turn phone access off, so turn it off explicitly if you want the forward removed.
 
@@ -309,7 +311,11 @@ How to check, and fix it:
    - move the PC to the account you want. Open the Tailscale menu near the clock, use the account section (for example **Add another account…**), sign in, and switch to it. Then sign the phone in to the same account. The other account stays saved, and you can switch back from the same menu.
 5. Press **Turn on phone access** again, or just wait: the dashboard notices the change within a few seconds.
 
-Other things to check: the PC is awake, Tailscale on the PC says it's connected, and the phone's Tailscale app is connected (it has an on/off switch). The app also writes each attempt, and what Tailscale answered, to `logs\server.log` in the data folder.
+Other things to check: the PC is awake, Tailscale on the PC says it's connected, and the phone's Tailscale app is connected (it has an on/off switch). The app also writes each attempt to `logs\server.log`, and what Tailscale answered when it failed or asked for approval to `logs\server.err.log`, in the data folder.
+
+If the phone stops reaching the PC after months of working, Tailscale on the PC may need you to sign in again: its device keys expire. To avoid that, turn off **key expiry** for the PC on the admin console's **Machines** page.
+
+Turning on HTTPS certificates makes Tailscale publish the PC's machine name and your tailnet name (like `my-pc.example-tailnet.ts.net`) in public certificate-transparency logs. If you mind, choose a neutral machine name in Tailscale before turning phone access on.
 
 *The Tailscale menu names above match the Windows and phone apps at the time of writing, and may differ slightly between Tailscale versions. They aren't covered by this project's automated tests.*
 
@@ -362,18 +368,22 @@ A consistent database backup is saved once a day in `backups\` (the newest seven
 
 ## Troubleshooting
 
-- **Windows SmartScreen or Smart App Control warns about the installer.** It is not code-signed. Check the SHA-256 against `SHA256SUMS.txt` from the release (`Get-FileHash .\AIBucketMonitor-Setup-<version>.exe`) before you run it.
+- **Windows SmartScreen or Smart App Control warns about the installer.** It is not code-signed. From the [Releases page](https://github.com/TechALynch/ai-bucket-monitor/releases), download `AIBucketMonitor-Setup-<version>.exe` and `SHA256SUMS.txt`. In PowerShell, in that folder, run `(Get-FileHash .\AIBucketMonitor-Setup-<version>.exe -Algorithm SHA256).Hash.ToLower()` and check that it matches the installer's line in `SHA256SUMS.txt`. If it doesn't, delete the file and don't run it. If it matches and Windows shows **Windows protected your PC**, choose **More info**, check the file name, then **Run anyway**. Where Smart App Control is on, Windows may block the installer with no **Run anyway** option.
+- **Forgot the password, or sign-in says "Too many attempts".** On the PC, choose **Reset admin password** in the Start menu (from source: `Reset Admin Password.cmd`). You can set a new password (every device is signed out) or only clear the lockout. It works whether the app is running or not. The username is always `admin`.
 - **The tray icon is missing.** Windows may have tucked it under the **^** arrow near the clock. Start the app again; only one copy runs at a time.
 - **Your password, settings or history seem to be different from yesterday, or Claude readings stop arriving.** Apps installed as packages (from the Microsoft Store, or as MSIX, such as the Claude desktop app) get a private copy of `%LOCALAPPDATA%` from Windows, and so does everything they start, including the terminals, Claude Code and `/aiusage` in the Claude desktop app's Code tab. A folder such a program creates there really goes to `%LOCALAPPDATA%\Packages\<package name>\LocalCache\Local\...`, and once a private copy of AI Bucket Monitor's data folder exists, programs inside that app use its files instead of the real ones (Claude Code's status line there sends its Claude readings to it, for example). The launcher, the tray program and `/aiusage` notice when they run inside such an app and ask the Windows desktop to start AI Bucket Monitor instead, so it runs outside it; if the desktop can't, they say so and start nothing. The server writes a warning to `logs\server.err.log` when it was started inside one or when a private copy of its data folder exists, `/aiusage` shows the same note, and the server refuses to open a database it sees half from a private copy. To clear up an old private copy: exit any AI Bucket Monitor that was started from inside such an app, move `%LOCALAPPDATA%\Packages\<package name>\LocalCache\Local\AIBucketMonitor` somewhere else (keep it: its `backups` folder can be restored like any backup), and start AI Bucket Monitor from the Start menu or the desktop icon. Run the installer from File Explorer.
-- **The launcher says the port is in use.** Another copy is probably running. Stop it (the tray menu's **Exit**, **Stop AI Bucket Monitor** in the Start menu, or `Stop AI Bucket Monitor.cmd` in a source checkout), or use another port: from a source checkout run `"AI Bucket Monitor.cmd" -Port 4900`; for the installed app set the `ABM_PORT` environment variable to a free port and start the app again.
+- **The launcher or tray says port 4829 is in use, or that something else is answering on it.** Another program, or AI Bucket Monitor started by another Windows account, is using the port. (A copy you started yourself just opens.) Close that program or restart the PC. Or use another port: from a source checkout run `"AI Bucket Monitor.cmd" -Port 4900`; for the installed app add a user environment variable `ABM_PORT` with a free port, such as `4900`, choose **Exit** in the tray menu and start the app again. If phone access was on, Tailscale still forwards your phone to the old port, so the phone would reach the other program: once the app runs on the new port, open it on this PC and turn phone access off and on again. Do the same if you later go back to port 4829.
 - **The page says the server isn't responding.** Start the app again. Check `logs\server.log` and `logs\server.err.log` in the data folder.
 - **Claude says "Waiting for data".** Start a new Claude Code chat and send a message; the reading appears after its reply. For readings at any time, sign in to Claude Code from the Claude card.
 - **OpenAI says "Refresh failed".** Run `codex login status`. Codex may need an update (`npm install -g @openai/codex`) or a new sign-in.
 - **Gemini shows "Links only".** Install the Antigravity CLI so `agy` is on your PATH, then press Refresh.
+- **A card says Signed out.** On the PC, press the card's sign-in button (**Sign in with Claude**, **Sign in with ChatGPT** or **Sign in to Antigravity CLI**). A terminal runs the provider's own sign-in; finish it there, then press **Refresh**. A phone can't start it.
+- **A card still says Not installed after you installed Claude Code or Codex.** The app looks for them on the PATH it had when it started. Choose **Exit** in the tray menu (or **Stop AI Bucket Monitor** in the Start menu), then start the app again.
 - **The activity calendar is mostly empty.** History is built from the readings recorded on this PC from the day you started it. Hatched squares are days with no reading.
 - **No desktop notification appeared.** Turn on **Show desktop notifications**, press **Send a test notification**, and check Windows notification settings (for AI Bucket Monitor, or for Windows PowerShell when the tray app is not running) and Focus assist. Alerts need the app running.
 - **Phone access keeps saying Tailscale Serve is turned off.** Usually the PC and the browser you approved HTTPS in are signed in to different Tailscale accounts. See [If it keeps saying "Tailscale Serve is turned off for your tailnet"](#if-it-keeps-saying-tailscale-serve-is-turned-off-for-your-tailnet) for how to check and fix it.
 - **The phone can't open the address.** Check that **phone access** shows On, that the phone's Tailscale app is connected to the same account, and that the PC is awake with the app running. For Wi-Fi access, check that the phone is on the same network and that it does not isolate devices.
+- **A phone on the same Wi-Fi can't connect (Wi-Fi access).** Windows Firewall is probably blocking it. Make the Wi-Fi a private network (**Settings → Network & internet → Wi-Fi →** your network **→ Network profile type → Private network**). If you dismissed Windows' question about Node.js, open **Windows Security → Firewall & network protection → Allow an app through firewall → Change settings** and tick **Private** (not Public) for **Node.js JavaScript Runtime**. That needs administrator rights. Phone access through Tailscale needs no firewall change.
 - **Fonts or layout look broken after an update (source checkouts).** Run `"AI Bucket Monitor.cmd" -Rebuild`.
 
 ## Frequently asked questions

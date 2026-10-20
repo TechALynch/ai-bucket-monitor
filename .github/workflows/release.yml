@@ -380,6 +380,7 @@ jobs:
       contents: write      # create the draft release
       id-token: write      # keyless signing of attestations
       attestations: write  # store the attestations
+      actions: read        # download this run's artifacts by run id (also on a re-run)
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
@@ -399,12 +400,16 @@ jobs:
         with:
           name: release-installer
           path: out
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Download the SBOM
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-sbom
           path: out
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
 
       # The checksum file written by the packaging script must describe the installer that was
       # transferred between jobs. Then one final checksum file covers every release file.
@@ -445,11 +450,49 @@ jobs:
             *) echo "::error::Could not read the repository's visibility (got '$private')."; exit 1 ;;
           esac
 
+      # A re-run of this job (to add attestations once the repository is public) finds the draft the first
+      # attempt made. Go on only if it is still a draft with exactly these three files, compared by the
+      # SHA-256 digest GitHub records for each release file. The releases API, not /releases/tags/<tag>:
+      # that one leaves drafts out.
+      - name: Check for an existing release
+        id: existing
+        shell: bash
+        run: |
+          set -euo pipefail
+          sel='[.[] | select(.tag_name == env.TAG)]'
+          found="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "$sel | length")"
+          if [ "$found" = "0" ]; then echo "exists=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          draft="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "$sel[0].draft")"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "$sel[0].assets[] | \"\(.digest) \(.name)\"" | sort > existing-assets.txt
+          (cd out && for f in "AIBucketMonitor-Setup-${VERSION}.exe" "AIBucketMonitor-${VERSION}.sbom.spdx.json" SHA256SUMS.txt; do
+             echo "sha256:$(sha256sum "$f" | cut -d' ' -f1) $f"; done) | sort > expected-assets.txt
+          if [ "$found" = "1" ] && [ "$draft" = "true" ] && cmp -s existing-assets.txt expected-assets.txt; then
+            echo "The draft for $TAG already exists with exactly these files; it is left as it is."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Draft files:"; cat existing-assets.txt; echo "This run's files:"; cat expected-assets.txt
+          echo "::error::A release (or draft) for $TAG already exists with other files, or is already published. Delete the draft, or use a new tag."
+          exit 1
+
       - name: Note that attestations are skipped for a private repository
         if: ${{ steps.visibility.outputs.private == 'true' }}
         run: echo "::warning::Build-provenance and SBOM attestations were skipped because this repository is private. After making it public, re-run only this job on this run to add them."
 
+      # actions/attest picks public Sigstore (with an entry in the public Rekor log) or GitHub's own
+      # instance from the event's repository visibility. A re-run keeps the event from when the tag was
+      # pushed, so after the switch to public it would still say private: record the live visibility in
+      # this job's copy of the event first. Only the visibility fields change.
+      - name: Use the live visibility for signing
+        if: ${{ steps.visibility.outputs.private == 'false' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq '.repository.visibility = "public" | .repository.private = false' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/event.json"
+          cat "$RUNNER_TEMP/event.json" > "$GITHUB_EVENT_PATH"
+
       - name: Attest build provenance
+        id: provenance
         if: ${{ steps.visibility.outputs.private == 'false' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -459,11 +502,28 @@ jobs:
 
       # actions/attest-sbom is deprecated in favour of actions/attest with sbom-path.
       - name: Attest SBOM
+        id: sbom
         if: ${{ steps.visibility.outputs.private == 'false' }}
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: out/AIBucketMonitor-Setup-${{ env.VERSION }}.exe
           sbom-path: out/AIBucketMonitor-${{ env.VERSION }}.sbom.spdx.json
+
+      - name: Check the attestations are in the public transparency log
+        if: ${{ steps.visibility.outputs.private == 'false' }}
+        shell: bash
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          for b in "$PROVENANCE_BUNDLE" "$SBOM_BUNDLE"; do
+            if jq -e '(.verificationMaterial.tlogEntries // []) | length > 0' "$b" > /dev/null; then
+              echo "In the public Rekor log: $b"
+            else
+              echo "::warning::$b was signed by GitHub's own Sigstore instance, so it has no public Rekor entry. gh attestation verify still accepts it."
+            fi
+          done
 
       # docs/releases/<tag>.md becomes the release text: without its title (the release has its own)
       # and its "Draft, not published" line, with relative links pointing at the tagged files, and
@@ -504,26 +564,10 @@ jobs:
 
       # Always a draft. Publishing is a deliberate human step in the GitHub web page.
       - name: Create the draft release
+        if: ${{ steps.existing.outputs.exists == 'false' }}
         shell: bash
         run: |
           set -euo pipefail
-          # The releases API, not /releases/tags/<tag>: that one leaves drafts out.
-          found="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.tag_name == env.TAG)] | length')"
-          if [ "$found" != "0" ]; then
-            # A re-run of this job (to add attestations once the repository is public) finds the draft
-            # it made the first time. That is fine only if it is still a draft with exactly these files.
-            draft="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.tag_name == env.TAG)][0].draft')"
-            asset="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.tag_name == env.TAG)][0].assets[] | select(.name == "SHA256SUMS.txt") | .id')"
-            if [ "$found" = "1" ] && [ "$draft" = "true" ] && [ -n "$asset" ]; then
-              gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > existing-SHA256SUMS.txt
-              if cmp -s existing-SHA256SUMS.txt out/SHA256SUMS.txt; then
-                echo "The draft for $TAG already exists with exactly these files; it is left as it is."
-                exit 0
-              fi
-            fi
-            echo "::error::A release (or draft) for $TAG already exists with other files, or is already published. Delete the draft, or use a new tag."
-            exit 1
-          fi
           args=(--repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "AI Bucket Monitor ${VERSION}")
           if [ -f out/notes.md ]; then args+=(--notes-file out/notes.md); else args+=(--generate-notes); fi
           if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi

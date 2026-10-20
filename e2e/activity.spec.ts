@@ -1,8 +1,7 @@
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { SHOTS, adoptToken, noHorizontalOverflow, startServer, type RunningServer } from './harness.ts';
+import { SHOTS, adoptToken, noHorizontalOverflow, openTestDb, startServer, type RunningServer } from './harness.ts';
 import { TEST_ADMIN_PASSWORD } from './test-credentials.ts';
 
 // Activity view: the usage calendar (heat map), the weekly summary and the CSV export.
@@ -48,9 +47,7 @@ const SEEDS: Seed[] = [
 ];
 
 function seedHistory(dataDir: string, seeds: Seed[] = SEEDS) {
-  const db = new DatabaseSync(path.join(dataDir, 'monitor.db'));
-  // The server may be writing its first readings at the same moment.
-  db.exec('PRAGMA busy_timeout = 10000');
+  const db = openTestDb(dataDir);
   const insert = db.prepare(
     `INSERT OR REPLACE INTO usage_daily (day, allowance_id, provider, label, window_type, peak, low, gain, samples, resets, first_at, last_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

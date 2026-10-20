@@ -1,8 +1,7 @@
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { SHOTS, csrfOf, login, noHorizontalOverflow, setupViaLink, startServer, waitForCards, type RunningServer } from './harness.ts';
+import { SHOTS, csrfOf, login, noHorizontalOverflow, openTestDb, setupViaLink, startServer, waitForCards, type RunningServer } from './harness.ts';
 
 async function axe(page: Page, label: string) {
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
@@ -150,7 +149,7 @@ test.describe('usage history', () => {
   test('renders small multiples with hover detail and a table view', async ({ page }) => {
     await setupViaLink(page, s);
     // Seed recorded readings (as the monitor would store them) directly into the test database.
-    const db = new DatabaseSync(path.join(s.dataDir, 'monitor.db'));
+    const db = openTestDb(s.dataDir);
     const insert = db.prepare(
       'INSERT INTO usage_samples (provider, allowance_id, label, used_percent, observed_at, recorded_at) VALUES (?, ?, ?, ?, ?, ?)',
     );

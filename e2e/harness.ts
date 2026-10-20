@@ -210,6 +210,16 @@ export async function mockCanEdit(page: Page, canEdit: boolean) {
   });
 }
 
+/**
+ * The test server's database, opened next to the running server. It may be writing at the same
+ * moment (a refresh, a backup), so wait for it instead of failing with "database is locked".
+ */
+export function openTestDb(dataDir: string): DatabaseSync {
+  const db = new DatabaseSync(path.join(dataDir, 'monitor.db'));
+  db.exec('PRAGMA busy_timeout = 10000');
+  return db;
+}
+
 /** Readings as the monitor would have recorded them, written straight into the test database. */
 export interface SeedSample {
   provider: ProviderId;
@@ -221,7 +231,7 @@ export interface SeedSample {
 }
 
 export function seedSamples(s: RunningServer, samples: SeedSample[]) {
-  const db = new DatabaseSync(path.join(s.dataDir, 'monitor.db'));
+  const db = openTestDb(s.dataDir);
   try {
     const insert = db.prepare(
       'INSERT INTO usage_samples (provider, allowance_id, label, used_percent, observed_at, recorded_at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -249,7 +259,7 @@ export interface SeedAlert {
 }
 
 export function seedAlerts(s: RunningServer, alerts: SeedAlert[]) {
-  const db = new DatabaseSync(path.join(s.dataDir, 'monitor.db'));
+  const db = openTestDb(s.dataDir);
   try {
     const insert = db.prepare(
       'INSERT INTO alert_events (at, provider, allowance_id, label, kind, level, title, body, acknowledged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',

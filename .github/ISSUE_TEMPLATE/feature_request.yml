@@ -12,7 +12,7 @@ body:
 
         A few things this project holds to, so you know what fits: it runs on your own PC, it sends nothing to analytics or third parties, it reads usage only from each provider's own installed tools, and it never shows an unknown value as zero.
 
-        Asking for a new provider or integration? Use the "Provider or integration request" form instead.
+        Asking for a new provider or integration? Use the [Provider or integration request](https://github.com/TechALynch/ai-bucket-monitor/issues/new?template=provider_request.yml) form instead.
 
   - type: textarea
     id: problem

@@ -12,7 +12,7 @@ body:
 
         **This page is public.** Do not paste passwords, setup codes, API keys, tokens, session cookies, private configuration files, the contents of your data folder, your Tailscale tailnet name, IP addresses or e-mail addresses. Blank them out of error messages, logs and screenshots first.
 
-        **Is it a security problem?** Do not use this form. Read the [security policy](../security/policy) and report it privately.
+        **Is it a security problem?** Do not use this form. Read the [security policy](https://github.com/TechALynch/ai-bucket-monitor/security/policy) and report it privately.
 
   - type: input
     id: version

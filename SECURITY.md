@@ -15,8 +15,8 @@ AI Bucket Monitor is maintained by one person. Security fixes go into the newest
 
 **Please report it privately. Never open a public issue, pull request or discussion about a vulnerability.**
 
-1. On this repository's page, open the **Security** tab and choose **Report a vulnerability**. This is GitHub's private vulnerability reporting: only you and the maintainer can see the report, and it can become a published advisory once a fix is out.
-2. If that button is not there, open an issue with the **Security question or hardening idea** form, title it "Security contact request", write **no details at all**, and the maintainer will arrange a private way to talk.
+1. On this repository's page, open the **Security** tab and choose **Report a vulnerability** (direct link: <https://github.com/TechALynch/ai-bucket-monitor/security/advisories/new>). This is GitHub's private vulnerability reporting: only you and the maintainer can see the report, and it can become a published advisory once a fix is out.
+2. If that button is not there, open an issue with the [Security question or hardening idea](https://github.com/TechALynch/ai-bucket-monitor/issues/new?template=security_note.yml) form, title it "Security contact request", write **no details at all** (in the question box, only "Please arrange a private contact"), and the maintainer will arrange a private way to talk.
 
 What helps in a report:
 

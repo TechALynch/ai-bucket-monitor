@@ -25,8 +25,10 @@ Blank issues are turned off, so every issue goes through a form with a privacy r
 New issue → **needs-triage** → reproduce → **confirmed** (or **needs-reproduction**) → **in-progress**
 → fixed in a release → closed.
 
-1. New issues from the forms arrive with **bug**, **enhancement** or **provider-request** and
-   **needs-triage**.
+1. New issues from the forms arrive with **bug**, **enhancement**, **provider-request** or **security**,
+   and **needs-triage**. A **security** issue titled "Security contact request" asks for a private channel:
+   open **Security → Advisories → New draft security advisory**, add the reporter as a collaborator on the
+   draft, reply on the issue that they have been invited, and close the issue. Never discuss details there.
 2. Read it. If it contains a password, token, cookie, tailnet name, address or e-mail address, edit the
    issue to remove it (you can edit anyone's issue in your repository) and tell the reporter why.
 3. If it is a vulnerability posted publicly by mistake: copy what you need, delete the issue (the

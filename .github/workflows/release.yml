@@ -22,7 +22,7 @@
 #              PowerShell and Inno Setup. It is the only job that can read the signing secrets, and
 #              on a fork it never signs.
 #   publish    Checks the checksums, creates build-provenance and SBOM attestations, and creates
-#              the draft release.
+#              the draft release, with the text of docs/releases/<tag>.md and the checksums.
 #
 # Settings this workflow uses (all optional)
 #   Secrets      ABM_SIGN_PFX_BASE64    base64 of the .pfx code-signing certificate
@@ -121,6 +121,14 @@ jobs:
 
           passed="$(gh run list --repo "$REPO" --workflow ci.yml --commit "$SHA" --status success --limit 5 --json databaseId --jq 'length')"
           [ "$passed" -ge 1 ] || fail "There is no successful CI run for commit $SHA. Wait for CI on '$DEFAULT_BRANCH' to pass, then run this again."
+
+          # The draft release takes its text from docs/releases/<tag>.md (see the publish job).
+          NOTES="docs/releases/$TAG.md"
+          if [ -f "$NOTES" ]; then
+            if grep -n 'TO FILL IN' "$NOTES"; then fail "$NOTES still has a value marked TO FILL IN."; fi
+          else
+            echo "::warning::There is no $NOTES, so the draft release gets GitHub's generated notes."
+          fi
 
           {
             echo "version=$VERSION"
@@ -377,6 +385,13 @@ jobs:
       PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
       SIGNED: ${{ needs.package.outputs.signed }}
     steps:
+      # Only the release notes are needed from the repository.
+      - name: Check out the release notes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/releases
+
       - name: Download the installer
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -433,6 +448,43 @@ jobs:
           subject-path: out/AIBucketMonitor-Setup-${{ env.VERSION }}.exe
           sbom-path: out/AIBucketMonitor-${{ env.VERSION }}.sbom.spdx.json
 
+      # docs/releases/<tag>.md becomes the release text: without its title (the release has its own)
+      # and its "Draft, not published" line, with relative links pointing at the tagged files, and
+      # with the checksums added. It must say whether the installer is code-signed, and say it right.
+      - name: Write the release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="docs/releases/${TAG}.md"
+          if [ ! -f "$src" ]; then
+            echo "::warning::There is no $src, so the draft release gets GitHub's generated notes."
+            exit 0
+          fi
+          base="https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}"
+          sed -e '1{/^# /d;}' -e '/^> \*\*Draft, not published\.\*\*/d' \
+              -e "s#](\.\./\.\./#](${base}/#g" -e "s#](\.\./#](${base}/docs/#g" "$src" \
+            | sed -e '/./,$!d' > out/notes.md
+          if grep -n 'TO FILL IN' out/notes.md; then
+            echo "::error::$src still has a value marked TO FILL IN."
+            exit 1
+          fi
+          if [ "$SIGNED" = "true" ] && grep -q 'not code-signed' out/notes.md; then
+            echo "::error::This installer is code-signed, but $src says it is not. Correct the notes, then tag again."
+            exit 1
+          fi
+          if [ "$SIGNED" != "true" ] && ! grep -q 'not code-signed' out/notes.md; then
+            echo "::error::This installer is not code-signed, and $src must say so (the words 'not code-signed'). Correct the notes, then tag again."
+            exit 1
+          fi
+          {
+            echo
+            echo '## Checksums (SHA-256)'
+            echo
+            echo '```'
+            cat out/SHA256SUMS.txt
+            echo '```'
+          } >> out/notes.md
+
       # Always a draft. Publishing is a deliberate human step in the GitHub web page.
       - name: Create the draft release
         shell: bash
@@ -443,7 +495,8 @@ jobs:
             echo "::error::A release (or draft) for $TAG already exists. Delete it, or use a new tag."
             exit 1
           fi
-          args=(--repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "AI Bucket Monitor ${VERSION}" --generate-notes)
+          args=(--repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "AI Bucket Monitor ${VERSION}")
+          if [ -f out/notes.md ]; then args+=(--notes-file out/notes.md); else args+=(--generate-notes); fi
           if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
           gh release create "$TAG" "${args[@]}" \
             "out/AIBucketMonitor-Setup-${VERSION}.exe" \

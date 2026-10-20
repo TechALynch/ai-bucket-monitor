@@ -42,7 +42,7 @@ Do these once, in the repository's Settings, by hand.
 - **Code security:** turn on Dependabot alerts and security updates, **Private vulnerability reporting** (SECURITY.md tells people to use it), and, once the repository is public, Secret scanning and Push protection. CodeQL is set up by `codeql.yml`; do not also enable "Default setup".
 - **Environment `release-signing`** (recommended, even before you have a certificate): Settings, Environments, New environment. Add yourself as a required reviewer. Put the signing secrets here rather than in repository secrets (section 5).
 - **Releases:** if your plan offers "immutable releases", consider turning it on so a published release's files and tag cannot be changed afterwards.
-- **Placeholders to fill in** (each is marked in its file): the handles in `.github/CODEOWNERS` (every rule is commented out until you edit it), and the enforcement contact in `CODE_OF_CONDUCT.md`.
+- **Placeholder to fill in:** the enforcement contact in `CODE_OF_CONDUCT.md`. `.github/CODEOWNERS` names the owner; don't switch on "Require review from Code Owners" while there is a single maintainer, since nobody can approve their own pull request.
 
 ## 3. Prepare the release
 
@@ -59,7 +59,8 @@ In a pull request on a branch:
 3. **Docs.** README and SECURITY.md describe the behaviour of this version. If the programs the app runs, the network behaviour or the threat model changed, SECURITY.md must change in the same pull request.
 4. **Notices.** `node scripts/license-report.mjs --check` must exit 0. If a dependency was added or changed, read `docs/LICENSING.md` section 5.
 5. **Node.js runtime.** The installer bundles the `node.exe` that is on the build machine's PATH. The release workflow takes the newest Node.js 24.x patch. Check <https://nodejs.org/en/about/previous-releases> for security releases; a bundled runtime is only as patched as the release that carried it.
-6. Merge the pull request. Wait for CI to pass on `main`.
+6. **Release notes.** Write `docs/releases/v1.2.3.md` (the tag name plus `.md`). The workflow makes it the text of the draft release: without its first-line title and a line starting with `> **Draft, not published.**`, with `../` links pointing at the tagged files, and with the checksums added at the end. It must say whether the installer is code-signed: the words `not code-signed` for an unsigned build, and not those words for a signed one, or the workflow stops before creating the draft. No line may still say `TO FILL IN`. Without the file, the draft gets GitHub's generated notes.
+7. Merge the pull request. Wait for CI to pass on `main`.
 
 ## 4. Verify locally
 
@@ -173,7 +174,7 @@ When the workflow finishes, Releases shows a draft named "AI Bucket Monitor <ver
 - [ ] Download the installer **from the draft**, not from your own build, and run the section 4 install tests on that file.
 - [ ] The SHA-256 of the downloaded file matches `SHA256SUMS.txt` (section 8).
 - [ ] The attestation verifies (section 8). If the run warned that attestations were skipped, stop and read why.
-- [ ] The release notes: the generated list is a starting point. Replace it with the `CHANGELOG.md` section, and add the "how to verify" and "how to update" text from sections 8 and 10.
+- [ ] The release notes read right: they come from `docs/releases/<tag>.md` (section 3). Without that file they are GitHub's generated list; then replace it with the `CHANGELOG.md` section, and add the "how to verify" and "how to update" text from sections 8 and 10.
 - [ ] Pre-release box is ticked for `-rc` versions and not for final ones.
 - [ ] The run log shows the bundled Node.js version, and it is a current 24.x patch.
 

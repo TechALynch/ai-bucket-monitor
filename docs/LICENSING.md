@@ -80,7 +80,7 @@ The installer carries its own copy of Node.js (`node.exe`), so the app doesn't d
 - **Archivo (font):** `@fontsource-variable/archivo`, SIL Open Font License 1.1. The `.woff2` files are served only by the app itself (no external font service), and the OFL text travels with them.
 - **Lucide (interface icons):** `lucide-react`, ISC with MIT-licensed Feather-derived icons (section 2, case 2).
 - **Simple Icons:** `simple-icons`, released under CC0-1.0. CC0 covers the icon collection, not the brands it depicts.
-- **Provider names and marks.** Claude, ChatGPT, Codex, Gemini, Antigravity and Tailscale are trademarks of their respective owners. The dashboard shows each provider's name and mark only to identify the service a card reads from. AI Bucket Monitor is not affiliated with or endorsed by Anthropic, OpenAI, Google or Tailscale.
+- **Provider names and marks.** Claude, ChatGPT, Codex, Gemini, Antigravity and Tailscale are trademarks of their respective owners. The dashboard shows the provider names, and the Claude and Gemini marks from `simple-icons`, only to identify the service a card reads from; OpenAI is shown with a generic Lucide symbol, not its logo. AI Bucket Monitor is not affiliated with or endorsed by Anthropic, OpenAI, Google or Tailscale.
 
 ## 5. What ships with the installer
 

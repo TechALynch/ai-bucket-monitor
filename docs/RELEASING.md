@@ -7,8 +7,6 @@ Two rules run through all of it:
 1. **Nothing publishes by itself.** Pushing a tag builds the installer and creates a *draft* release. A person reads the draft and presses Publish.
 2. **Nothing becomes public without the owner's approval.** That includes making the repository public, which is a separate step from releasing (see [section 11](#11-before-the-repository-becomes-public)).
 
-`OWNER/REPO` below stands for the real GitHub owner and repository name.
-
 ## 1. How the pieces fit
 
 | Step | Where it runs | Who or what |
@@ -23,7 +21,7 @@ Two rules run through all of it:
 
 The release workflow's four jobs, and why they are split:
 
-- **preflight** refuses to go on unless the tag looks like `vMAJOR.MINOR.PATCH` (or with `-rc.1`), matches `package.json`, points at a commit that is on `main`, and has a passing CI run.
+- **preflight** refuses to go on unless the tag looks like `vMAJOR.MINOR.PATCH` (or with a suffix such as `-rc.1` or `-beta.1`), matches `package.json`, points at a commit that is on `main`, and has a passing CI run.
 - **build** runs the tests and `npm run package:stage`. All third-party npm code runs here, and this job cannot read any secret.
 - **package** compiles the installer with `scripts/build-installer.ps1` and signs it when a certificate is configured. It runs no npm and no dependency code. It is the only job that can read the signing secrets, and it does not run with them on forks.
 - **publish** checks the checksums, creates the attestations, and creates the draft release.
@@ -54,7 +52,7 @@ In a pull request on a branch:
    npm version 1.2.3 --no-git-tag-version
    ```
 
-   This edits `package.json` and `package-lock.json` together. Pre-releases look like `1.2.3-rc.1`, and the workflow marks those as pre-releases on GitHub.
+   This edits `package.json` and `package-lock.json` together. Pre-releases look like `1.2.3-rc.1` or `1.2.3-beta.1` (any `-` suffix), and the workflow marks those as pre-releases on GitHub.
 2. **Changelog.** In `CHANGELOG.md`, rename `[Unreleased]` to `[1.2.3] - YYYY-MM-DD`, start a new empty `[Unreleased]`, and add the compare link at the bottom.
 3. **Docs.** README and SECURITY.md describe the behaviour of this version. If the programs the app runs, the network behaviour or the threat model changed, SECURITY.md must change in the same pull request.
 4. **Notices.** `node scripts/license-report.mjs --check` must exit 0. If a dependency was added or changed, read `docs/LICENSING.md` section 5.
@@ -175,7 +173,7 @@ When the workflow finishes, Releases shows a draft named "AI Bucket Monitor <ver
 - [ ] The SHA-256 of the downloaded file matches `SHA256SUMS.txt` (section 8).
 - [ ] The attestation verifies (section 8). If the run warned that attestations were skipped, stop and read why.
 - [ ] The release notes read right: they come from `docs/releases/<tag>.md` (section 3). Without that file they are GitHub's generated list; then replace it with the `CHANGELOG.md` section, and add the "how to verify" and "how to update" text from sections 8 and 10.
-- [ ] Pre-release box is ticked for `-rc` versions and not for final ones.
+- [ ] Pre-release box is ticked for versions with a `-` suffix (beta, rc) and not for final ones.
 - [ ] The run log shows the bundled Node.js version, and it is a current 24.x patch.
 
 If anything is wrong: delete the draft (and the tag, if the cause is in the commit), fix, and start again with a new tag. A draft can be thrown away; a published release should not be rewritten.
@@ -204,13 +202,13 @@ Get-AuthenticodeSignature .\AIBucketMonitor-Setup-1.2.3.exe | Format-List Status
 **Build provenance** (needs the GitHub CLI): proves the file was built by this repository's release workflow from the tagged commit.
 
 ```
-gh attestation verify .\AIBucketMonitor-Setup-1.2.3.exe --repo OWNER/REPO --signer-workflow OWNER/REPO/.github/workflows/release.yml
+gh attestation verify .\AIBucketMonitor-Setup-1.2.3.exe --repo TechALynch/ai-bucket-monitor --signer-workflow TechALynch/ai-bucket-monitor/.github/workflows/release.yml
 ```
 
 **SBOM attestation:**
 
 ```
-gh attestation verify .\AIBucketMonitor-Setup-1.2.3.exe --repo OWNER/REPO --predicate-type https://spdx.dev/Document/v2.3
+gh attestation verify .\AIBucketMonitor-Setup-1.2.3.exe --repo TechALynch/ai-bucket-monitor --predicate-type https://spdx.dev/Document/v2.3
 ```
 
 The SBOM lists the npm packages installed for the build on the Windows runner (development tools included, on purpose). The bundled Node.js runtime is not an npm package and is not in it; it is described in `docs/LICENSING.md`.
@@ -226,6 +224,7 @@ Afterwards:
 - Open the release page in a private window and download the installer once as a user would.
 - Press "Check for updates" in an older install and confirm it reports the new version.
 - Make sure CI is still green on `main`.
+- After the first published release, update the wording that says nothing is published yet: the README's status note and its installer and Releases paragraphs, and the "State of the history" paragraph in `CHANGELOG.md`.
 
 ## 10. How users update
 

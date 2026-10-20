@@ -11,14 +11,18 @@ blob-report/
 .vscode/
 .idea/
 *.log
+*.log.old
+logs/
 .DS_Store
 .env
 .env.*
 *.db
 *.db-shm
 *.db-wal
-.claude/settings.local.json
-.claude/worktrees/
+# Claude Code: only the shared preview config is kept.
+.claude/*
+!.claude/launch.json
+CLAUDE.local.md
 coverage/
 *.tsbuildinfo
 

@@ -32,9 +32,11 @@ The staged folder holds only what a running copy needs: `server/`, `shared/`, th
 licenses. `stage-release.ps1` fails if sources, tests, source maps, git data, secrets or this PC's user and
 folder names end up in it.
 
-**Node.js license.** The Windows Node.js install has no LICENSE file next to `node.exe`, so the package gets a
-short notice that points at the official text. Before a public release, put the official LICENSE of the exact
-Node.js version at `desktop/node-LICENSE.txt` (or set `ABM_NODE_LICENSE` to its path) and build again.
+**Node.js license.** Staging takes the official LICENSE from `ABM_NODE_LICENSE`, else from beside `node.exe`
+(a Node.js zip or the release workflow's runtime has it there), else `desktop/node-LICENSE.txt`, which is for the
+version in `desktop/node-LICENSE.version`: a local build warns, and a release refuses, when the bundled runtime is
+another version. With none of them, a local build gets a short notice that points at the official text. See
+[docs/LICENSING.md](../docs/LICENSING.md) section 3.
 
 **Signing.** Unsigned by default (Windows SmartScreen will warn). Set `ABM_SIGN_PFX` and
 `ABM_SIGN_PFX_PASSWORD`, or `ABM_SIGN_THUMBPRINT`, in the environment of the build; `build-installer.ps1`

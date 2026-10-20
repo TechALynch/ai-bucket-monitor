@@ -61,15 +61,11 @@ representative at an online or offline event.
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported privately to the community leaders responsible for enforcement, at
 AJACE Holdings LLC, by e-mail to
-**[ENFORCEMENT CONTACT NOT YET SET: the owner must add an email address or other
-private contact here before this project is published]**.
+**[admin@ajaceholdings.com](mailto:admin@ajaceholdings.com)**.
 Do not describe the incident in a public issue. If you cannot use e-mail, open an
 issue with the "Security question or hardening idea" form, title it "Conduct
 contact request", write no details, and the maintainer will arrange a private
 way to talk.
-<!-- TODO(owner): Replace the bracketed placeholder above with a real, monitored
-contact method for AJACE Holdings LLC (for example a dedicated email address).
-Do not publish the project with this placeholder in place. -->
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the

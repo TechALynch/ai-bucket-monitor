@@ -40,7 +40,7 @@ Do these once, in the repository's Settings, by hand.
 - **Code security:** turn on Dependabot alerts and security updates, **Private vulnerability reporting** (SECURITY.md tells people to use it), and, once the repository is public, Secret scanning and Push protection. CodeQL is set up by `codeql.yml`; do not also enable "Default setup".
 - **Environment `release-signing`** (recommended, even before you have a certificate): Settings, Environments, New environment. Add yourself as a required reviewer. Put the signing secrets here rather than in repository secrets (section 5).
 - **Releases:** if your plan offers "immutable releases", consider turning it on so a published release's files and tag cannot be changed afterwards.
-- **Placeholder to fill in:** the enforcement contact in `CODE_OF_CONDUCT.md`. `.github/CODEOWNERS` names the owner; don't switch on "Require review from Code Owners" while there is a single maintainer, since nobody can approve their own pull request.
+- **Contacts:** `CODE_OF_CONDUCT.md` names the enforcement contact (keep that mailbox monitored), and `.github/CODEOWNERS` names the owner; don't switch on "Require review from Code Owners" while there is a single maintainer, since nobody can approve their own pull request.
 
 ## 3. Prepare the release
 

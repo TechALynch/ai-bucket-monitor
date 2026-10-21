@@ -6,7 +6,7 @@ import { activity, backfillDaily, rollupSample } from '../../server/history.ts';
 import { openDb } from '../../server/db.ts';
 import { addDays, localDay } from '../../server/lib/time.ts';
 import { computePace } from '../../server/pace.ts';
-import { recommend } from '../../server/recommend.ts';
+import { recommend, recommendShown, SHOWN_ONLY } from '../../shared/recommend.ts';
 import { weeklySummary } from '../../server/summary.ts';
 import { DEFAULT_ALERTS } from '../../server/settings.ts';
 
@@ -234,6 +234,16 @@ describe('provider recommendation', () => {
     expect(r.caveats.join(' ')).toMatch(/older than expected/);
     const manual = snapshot('gemini', [allowance({ id: 'm', provider: 'gemini', usedPercent: 0, verification: 'manual' })]);
     expect(recommend([manual]).provider).toBeNull();
+  });
+
+  it('compares only the providers a dashboard shows, and says so after the comparability caveat', () => {
+    // OpenAI has the most room overall; hidden, it is neither picked nor mentioned.
+    const r = recommendShown([claude, gemini], new Date(iso(0)));
+    expect(r.provider).toBe('gemini');
+    expect(r.ranking.map((x) => x.provider)).toEqual(['gemini', 'claude']);
+    expect([r.title, ...r.reasons].join(' ')).not.toMatch(/OpenAI/);
+    expect(r.caveats[0]).toMatch(/aren't interchangeable/);
+    expect(r.caveats[1]).toBe(SHOWN_ONLY);
   });
 });
 

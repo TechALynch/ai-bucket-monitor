@@ -10,7 +10,7 @@ import { desktopToast } from './lib/toast.ts';
 import { localDay } from './lib/time.ts';
 import { computePace } from './pace.ts';
 import { applyTimeStatus, type AdapterResult, type ProviderAdapter } from './providers/types.ts';
-import { recommend } from './recommend.ts';
+import { recommend } from '../shared/recommend.ts';
 import { getSettings, listManualEntries, manualToAllowance, updateSettings } from './settings.ts';
 
 const TICK_MS = 30 * 1000;

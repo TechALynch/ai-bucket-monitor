@@ -109,6 +109,13 @@ test.describe('Grok on a customized dashboard', () => {
     expect(await order(page)).toEqual(['claude', 'openai', 'gemini']);
     const settings = await page.request.get(`${s.url}/api/settings`, { headers: { 'X-CSRF-Token': await page.evaluate(() => localStorage.getItem('abm.csrf') ?? '') } });
     expect(((await settings.json()) as { providers: Record<string, { enabled: boolean }> }).providers.grok.enabled).toBe(true);
+    // "Where to spend next" leaves the hidden provider out, and says why under "Why?".
+    const rec = page.getByTestId('recommendation');
+    await expect(page.getByTestId('recommendation-title')).toHaveText('Gemini (Antigravity) has the most room right now.');
+    await expect(rec).not.toContainText('Grok');
+    await rec.getByRole('button', { name: /Why/ }).click();
+    await expect(page.getByTestId('recommendation-why')).toContainText('Compares only the providers shown on this dashboard');
+    await expect(page.getByTestId('recommendation-caveat')).toContainText("aren't interchangeable");
     await shoot(page, 'grok-hidden-desktop-dark');
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -120,7 +127,18 @@ test.describe('Grok on a customized dashboard', () => {
     await page.getByRole('button', { name: 'Show Grok' }).click();
     await expect(page.getByTestId('card-grok')).toBeVisible();
     expect(await order(page)).toEqual(['grok', 'claude', 'openai', 'gemini']);
+    // Everything shown again: the full comparison, with no "shown only" note.
+    await expect(page.getByTestId('recommendation-title')).toHaveText('Grok has the most room right now.');
+    await expect(page.getByTestId('recommendation')).not.toContainText('Compares only the providers shown');
     await axe(page, 'grok-customized');
+
+    // One provider on its own can't be compared with anything, so the banner steps aside.
+    await page.getByRole('button', { name: 'Grok options' }).click();
+    await page.getByRole('menuitem', { name: 'Show only Grok' }).click();
+    await expect(page.getByTestId('focus-banner')).toContainText('Showing only Grok');
+    await expect(page.getByTestId('recommendation')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Show everything' }).click();
+    await expect(page.getByTestId('recommendation-title')).toHaveText('Grok has the most room right now.');
   });
 });
 

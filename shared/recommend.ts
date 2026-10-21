@@ -1,4 +1,4 @@
-import type { Allowance, ProviderId, ProviderSnapshot, Recommendation, RecommendationRow } from '../shared/types.ts';
+import type { Allowance, ProviderId, ProviderSnapshot, Recommendation, RecommendationRow } from './types.ts';
 
 // "Which provider has the most room right now?" It compares only what each provider's own tool
 // reported, for the window that limits it most. Providers' limits are different sizes and are
@@ -90,3 +90,16 @@ export function recommend(snapshots: ProviderSnapshot[], now = new Date()): Reco
       : `${NAMES[top.provider]} has the most room right now.`;
   return { provider: similar.length || top.headroomPercent! <= 0 ? null : top.provider, title, reasons, caveats, ranking: ranked };
 }
+
+/**
+ * The same comparison over only the providers a dashboard shows (others are hidden there), saying
+ * so right after the comparability caveat, which stays first. The dashboard leaves the banner out
+ * when fewer than two are shown.
+ */
+export function recommendShown(shown: ProviderSnapshot[], now = new Date()): Recommendation {
+  const r = recommend(shown, now);
+  const [first, ...rest] = r.caveats;
+  return { ...r, caveats: [first!, SHOWN_ONLY, ...rest] };
+}
+
+export const SHOWN_ONLY = 'Compares only the providers shown on this dashboard. Hidden ones are left out.';

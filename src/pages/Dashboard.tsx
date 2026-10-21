@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { X } from 'lucide-react';
 import type { AlertsPayload, AppSettings, DashboardPayload, ManualEntry, ProviderId, ProviderSnapshot } from '../../shared/types.ts';
 import { PROVIDER_IDS } from '../../shared/types.ts';
+import { recommendShown } from '../../shared/recommend.ts';
 import { Header, Headline, ProviderStrip } from '../components/Header.tsx';
 import { History } from '../components/History.tsx';
 import { CustomizePanel, FocusBanner, LayoutEmpty, ProvidersHeading } from '../components/LayoutControls.tsx';
@@ -603,6 +604,16 @@ export function Dashboard({
       })
     : [];
 
+  // "Where to spend next" compares only the providers shown here (each with all its limits), and is
+  // left out when fewer than two are shown, since one provider can't be compared with itself.
+  const recommendation = !data?.recommendation
+    ? null
+    : !resolved?.partial
+      ? data.recommendation
+      : resolved.visible.length < 2
+        ? null
+        : recommendShown(data.providers.filter((p) => resolved.visible.includes(p.provider)), now);
+
   return (
     <div className="mx-auto w-full max-w-[1320px] px-4 pb-16 pt-5 sm:px-6 lg:px-8 lg:pt-8">
       <button
@@ -660,7 +671,7 @@ export function Dashboard({
               <ProviderStrip providers={resolved.visible.flatMap((id) => (byId.get(id) ? [byId.get(id)!] : []))} />
             )}
 
-            {data?.recommendation && <Recommendation rec={data.recommendation} now={now} />}
+            {recommendation && <Recommendation rec={recommendation} now={now} />}
 
             <section aria-labelledby="providers-title" className="flex flex-col gap-4" data-testid="providers-section">
               {(!data || editing) && (

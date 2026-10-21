@@ -10,6 +10,7 @@ Items marked **(in this release)** are part of the 1.0 release work.
 |---|---|---|---|
 | Types | `tsc` | `tsconfig.app.json`, `tsconfig.server.json`, `tsconfig.e2e.json` | The dashboard, server, shared types and test code agree. |
 | Server unit and integration | Vitest | `tests/server/*.test.ts` | Authentication, request rules, access modes, adapters against fake provider tools, the monitor, the database, the skill and bridge. |
+| Dashboard logic | Vitest | `tests/ui/*.test.ts` | The parts of the dashboard that need no browser: reading and repairing a saved layout, card order, hiding and "show only", packing the cards into columns. |
 | Claude Code plugin | `claude plugin test` | `claude-plugin/ai-bucket-monitor-usage/hooks/register.test.ts` | The plugin records exactly the documented figures in the dashboard's file format. |
 | Browser | Playwright (Edge) with axe-core | `e2e/*.spec.ts` | The real server and the real dashboard together: setup, sign-in, layouts, honest labels, access panels, accessibility scans. |
 | Real-account smoke | Manual script | `scripts/adapter-smoke.ts` | The real provider tools still answer in the shape the adapters expect. |
@@ -75,6 +76,8 @@ Never run the tests against the folder of a running real app, and never point th
 | `skill.test.ts` | The `/aiusage` skill file, never overwriting someone else's skill, following a moved app folder, the local summary and its honest text |
 | `insights.test.ts` **(in this release)** | Local days, daily history and backfill, pace, alerts, recommendation, weekly summary, CSV export |
 | `remote-policy.test.ts` **(in this release)** | View-only remote devices and the opt-in, device list and revoke, Funnel detection, tray endpoints, export and alert endpoints, the update check |
+| `../ui/layout.test.ts` | The saved Overview layout: damaged, old and newer versions, capped lists, ids from provider tools, order with new and missing providers, hidden providers and limits, a limit seen for the first time, "show only" and undoing it, everything hidden |
+| `../ui/pack.test.ts` | Packing the cards: equal heights on a line, no hole beside a collapsed card, a lone last card widening, no overlaps for random heights |
 
 ### Fixture (demo) scenarios
 
@@ -96,7 +99,7 @@ Grok is off by default in every scenario, as in a real installation: turn it on 
 - `e2e/harness.ts` starts the real server (`node server/index.ts`) on a free port, with a throwaway data folder under the OS temp folder and `ABM_QUIET=1`, and stops it afterwards. It serves `dist/`, so build first.
 - Tests sign in with the test-only passwords in `e2e/test-credentials.ts`. They exist only for these throwaway instances.
 - `axe-core` scans check the WCAG 2.0 A and AA rules and the WCAG 2.1 AA rules (tags `wcag2a`, `wcag2aa`, `wcag21aa`) on key screens; add `wcag21a` to the tag lists to cover the WCAG 2.1 A rules too. Screenshots go to `test-results/screens/` (ignored by git).
-- Specs: `auth.spec.ts` (setup with the setup code, sign-out, wrong password, password change, the reset command), `access.spec.ts` (keep-me-signed-in, no-password mode from the launcher link, phone and Wi-Fi panels, home-screen manifest), `dashboard.spec.ts` (desktop, phone and light layouts, honest labels, settings, manual values, history, stale and failed states, onboarding, limits reached), `live-mode.spec.ts` (real mode shows no demo banner and no invented numbers), `activity.spec.ts` (activity calendar, day table, export, with axe scans), `credits.spec.ts` (credits view, with axe scans), `settings.spec.ts` (the settings sheet: alerts, signed-in devices, changes from other devices, Funnel warning, update check, export and history deletion, with axe scans) and `shell.spec.ts` (navigation, recommendation and pace, alerts, view-only devices, first-run checklist, time zones, layout, with axe scans).
+- Specs: `auth.spec.ts` (setup with the setup code, sign-out, wrong password, password change, the reset command), `access.spec.ts` (keep-me-signed-in, no-password mode from the launcher link, phone and Wi-Fi panels, home-screen manifest), `dashboard.spec.ts` (desktop, phone and light layouts, honest labels, settings, manual values, history, stale and failed states, onboarding, limits reached), `customize.spec.ts` (Customize: reordering by keyboard, buttons and a pointer drag, Escape during a drag, a held drag that doesn't flip back and forth, auto-scroll that stops at the end of the page, collapsed summaries including stale and expired readings and 320 px phones, hiding providers and limits with focus kept in place, everything hidden, "show only" for a provider and a limit and for a limit that is no longer reported, restoring the default layout with Undo while settings and connections stay unchanged, damaged, unknown and newer-version saved layouts, a new limit, a view-only phone, with axe scans and screenshots), `live-mode.spec.ts` (real mode shows no demo banner and no invented numbers), `activity.spec.ts` (activity calendar, day table, export, with axe scans), `credits.spec.ts` (credits view, with axe scans), `settings.spec.ts` (the settings sheet: alerts, signed-in devices, changes from other devices, Funnel warning, update check, export and history deletion, with axe scans) and `shell.spec.ts` (navigation, recommendation and pace, alerts, view-only devices, first-run checklist, time zones, layout, with axe scans).
 
 ## Plugin tests
 
@@ -187,3 +190,5 @@ Run this before publishing a build, on a Windows 11 PC. Use a throwaway data fol
 - [ ] Change the Windows time zone and restart. Calendar days follow it. **(in this release)**
 - [ ] Keyboard only: every control is reachable and visible. With a screen reader, meters and statuses have text equivalents.
 - [ ] 200% zoom and a 360 px wide window: no horizontal scrolling, nothing clipped.
+- [ ] On a real phone (touch): in Customize, drag a card by its handle with a finger. The page scrolls near the top and bottom edges, the card lands where it was let go, and the bar with Done stays at the top. The browser tests drag with a mouse only.
+- [ ] With a screen reader: Customize, then move a card with the arrow keys on its handle. Its new position is read out, and focus stays on the handle.

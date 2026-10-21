@@ -11,10 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - **Grok (xAI), optional and off by default.** Reads a Grok subscription's shared usage pool (percent used, weekly or monthly reset), the plan name, purchased Grok credits and on-demand spend through xAI's Grok CLI (`grok agent stdio`, the `x.ai/billing` request its own `/usage` screen makes), using the CLI's own grok.com sign-in. Experimental: the request is in xAI's open-source CLI but not in its user documentation. xAI API-key billing is never shown as subscription usage. The card's setup button runs xAI's official installer and `grok login` in a visible terminal. Rate-limited checks back off for 15 minutes to an hour, keeping the last reading marked stale.
+- **Customize the dashboard.** A Customize button above the provider cards. Reorder the cards by dragging a handle (mouse, pen or touch), with move buttons, or with the arrow keys; collapse a card to a compact summary (name, connection or error, each limit's use and reset time, when it was checked); hide providers or single limits; show only one provider or one limit, undone with Show everything; restore the default layout, with Undo. The cards pack into the columns without gaps, and a single provider fills the width with its limits side by side. The layout is saved in this browser (`abm.dashboardLayout`, versioned), so each browser and device keeps its own, including view-only phones. A damaged saved layout falls back to the default, a layout saved by a newer version is left alone, and a limit or provider that appears later is shown. Hiding, collapsing and restoring change only what this browser shows: monitoring, alerts and connections stay as they are. The headline then sums up only what is shown, and says so.
 
 ### Changed
 
-- **The dashboard shows cards two across up to very wide screens** (four across from 1536 pixels), so four providers fill the grid evenly.
 - **Dollar balances read as dollars** on cards (for example "$12.50 left", where it said "12.5 usd left").
 
 ## [1.0.0-beta.1] - not yet published

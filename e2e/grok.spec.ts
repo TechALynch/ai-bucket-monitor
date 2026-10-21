@@ -74,6 +74,56 @@ test.describe('Grok with usage', () => {
   });
 });
 
+test.describe('Grok on a customized dashboard', () => {
+  let s: RunningServer;
+  test.beforeAll(async () => {
+    s = await startServer('mixed');
+  });
+  test.afterAll(async () => s.stop());
+
+  const order = (page: Page) =>
+    page.locator('[data-testid="provider-grid"] > [data-masonry]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id ?? ''));
+
+  test('can be moved first, hidden without turning it off, and shown again', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await setupViaLink(page, s);
+    await waitForCards(page);
+    await turnOnGrok(page);
+    expect(await order(page)).toEqual(['claude', 'openai', 'gemini', 'grok']);
+
+    // Move it to the front with the move buttons; the order is kept after a reload.
+    await page.getByTestId('customize-button').click();
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Move Grok earlier' }).click();
+    expect(await order(page)).toEqual(['grok', 'claude', 'openai', 'gemini']);
+    await page.getByRole('button', { name: 'Done' }).click();
+    await page.reload();
+    await waitForCards(page);
+    expect(await order(page)).toEqual(['grok', 'claude', 'openai', 'gemini']);
+    await shoot(page, 'grok-first-desktop-dark');
+
+    // Hide it: the card goes, a way back stays, and Grok is still monitored.
+    await page.getByRole('button', { name: 'Grok options' }).click();
+    await page.getByRole('menuitem', { name: /Hide Grok/ }).click();
+    await expect(page.getByTestId('card-grok')).toHaveCount(0);
+    await expect(page.getByTestId('hidden-providers')).toContainText('Grok');
+    expect(await order(page)).toEqual(['claude', 'openai', 'gemini']);
+    const settings = await page.request.get(`${s.url}/api/settings`, { headers: { 'X-CSRF-Token': await page.evaluate(() => localStorage.getItem('abm.csrf') ?? '') } });
+    expect(((await settings.json()) as { providers: Record<string, { enabled: boolean }> }).providers.grok.enabled).toBe(true);
+    await shoot(page, 'grok-hidden-desktop-dark');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(300);
+    expect(await noHorizontalOverflow(page)).toBe(true);
+    await shoot(page, 'grok-hidden-mobile-dark');
+    await page.setViewportSize({ width: 1440, height: 1000 });
+
+    await page.getByRole('button', { name: 'Show Grok' }).click();
+    await expect(page.getByTestId('card-grok')).toBeVisible();
+    expect(await order(page)).toEqual(['grok', 'claude', 'openai', 'gemini']);
+    await axe(page, 'grok-customized');
+  });
+});
+
 test.describe('Grok signed out', () => {
   let s: RunningServer;
   test.beforeAll(async () => {

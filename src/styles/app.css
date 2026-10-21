@@ -154,6 +154,10 @@
   ::selection {
     background: color-mix(in oklab, var(--ok) 35%, transparent);
   }
+  /* Customize keeps a bar at the top of the window: scrolling to a focused control leaves room for it. */
+  :root[data-customizing] {
+    scroll-padding-top: 88px;
+  }
   button {
     cursor: pointer;
   }
@@ -482,6 +486,74 @@
     box-shadow: 0 0 0 2px var(--surface);
   }
 
+  /* A smaller meter for a collapsed card's summary. */
+  .meter-track[data-size='sm'] {
+    height: 6px;
+  }
+
+  /* ---------- Provider grid ----------
+     Columns come from --cols (set per breakpoint, never more than there are cards). Once
+     src/lib/masonry.ts has packed the cards, rows are 1px and each card spans its own height, so a
+     short card never leaves a hole beside a tall one. Without it, this is an ordinary grid. */
+  .masonry {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
+    gap: 1.25rem;
+  }
+  .masonry[data-packed='true'] {
+    grid-auto-rows: 1px;
+    row-gap: 0;
+  }
+  .masonry > [data-dragging] {
+    z-index: 20;
+  }
+  .masonry > [data-lifted] {
+    box-shadow:
+      0 28px 56px -22px rgb(0 0 0 / 0.65),
+      0 0 0 1px var(--line-strong);
+  }
+  /* Where the card being dragged will land. */
+  .drop-slot {
+    position: absolute;
+    border: 2px dashed var(--line-strong);
+    border-radius: var(--radius-card);
+    background: color-mix(in oklab, var(--surface-2) 45%, transparent);
+    pointer-events: none;
+  }
+  :root[data-card-dragging],
+  :root[data-card-dragging] * {
+    cursor: grabbing !important;
+    user-select: none;
+  }
+  .drag-handle {
+    touch-action: none;
+    cursor: grab;
+  }
+  /* A hidden provider, shown only while customizing. */
+  .card-ghost {
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-card);
+    background: color-mix(in oklab, var(--surface) 55%, transparent);
+  }
+
+  /* ---------- The meters in a card ----------
+     One column; two or three when the card is wide enough (a single provider on the page, or a
+     card that spans columns). A line divides the rows; the first row has none. */
+  .meters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 2rem;
+  }
+  .meters > * {
+    padding-block: 1rem;
+    border-top: 1px solid var(--line);
+  }
+  .meters > :first-child {
+    border-top: 0;
+    padding-top: 0.25rem;
+  }
+
   .brand-rule-claude {
     background: var(--claude);
   }
@@ -497,6 +569,26 @@
     background-size: 200% 100%;
     animation: shimmer 1.4s linear infinite;
     border-radius: 6px;
+  }
+}
+
+/* Container queries sit outside the layer: they only widen what the base rules above set up. */
+@container (min-width: 40rem) {
+  .meters:where([data-span='2'], [data-span='3']) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .meters:where([data-span='2'], [data-span='3']) > :nth-child(-n + 2) {
+    border-top: 0;
+    padding-top: 0.25rem;
+  }
+}
+@container (min-width: 62rem) {
+  .meters[data-span='3'] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .meters[data-span='3'] > :nth-child(-n + 3) {
+    border-top: 0;
+    padding-top: 0.25rem;
   }
 }
 

@@ -1,4 +1,4 @@
-import { CircleAlert, Eye, FlaskConical, LogOut, OctagonX, Pause, RefreshCw, Settings } from 'lucide-react';
+import { CircleAlert, Eye, EyeOff, FlaskConical, LogOut, OctagonX, Pause, RefreshCw, Settings } from 'lucide-react';
 import type { Allowance, AlertSettings, AlertsPayload, DashboardPayload, ProviderSnapshot } from '../../shared/types.ts';
 import {
   connectionLabel,
@@ -29,11 +29,17 @@ export function AppMark({ size = 30 }: { size?: number }) {
 
 const PROVIDER_NAMES = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini' } as const;
 
-function describeTightest(providers: ProviderSnapshot[], now: Date): { text: string; level: 'calm' | 'warn' | 'crit' | 'none' } {
+function describeTightest(providers: ProviderSnapshot[], now: Date, partial: boolean): { text: string; level: 'calm' | 'warn' | 'crit' | 'none' } {
   const candidates: Allowance[] = providers
     .flatMap((p) => p.allowances)
     .filter((a) => a.usedPercent !== null && (a.status === 'ok' || a.status === 'stale') && a.verification !== 'manual');
   if (candidates.length === 0) {
+    if (partial) {
+      return {
+        text: providers.length === 0 ? 'Nothing is shown on this dashboard right now.' : 'No provider-reported readings among the cards shown.',
+        level: 'none',
+      };
+    }
     const anyManual = providers.some((p) => p.allowances.some((a) => a.verification === 'manual'));
     return {
       text: anyManual
@@ -192,11 +198,24 @@ export function Header({
   );
 }
 
-/** The one-sentence summary at the top of the Overview, with when it was last updated. */
-export function Headline({ data, now }: { data: DashboardPayload | null; now: Date }) {
+/**
+ * The one-sentence summary at the top of the Overview, with when it was last updated. With a
+ * `scope`, it sums up only what the dashboard shows (the person hid something or chose to show
+ * only one provider or bucket), and says so.
+ */
+export function Headline({
+  data,
+  now,
+  scope,
+}: {
+  data: DashboardPayload | null;
+  now: Date;
+  scope?: { providers: ProviderSnapshot[]; partial: boolean };
+}) {
   const providers = data?.providers ?? [];
   const latest = providers.map((p) => p.lastSuccessAt).filter((t): t is string => Boolean(t)).sort().pop() ?? null;
-  const headline = data ? describeTightest(providers, now) : null;
+  const partial = Boolean(scope?.partial);
+  const headline = data ? describeTightest(scope?.providers ?? providers, now, partial) : null;
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
       <p
@@ -210,6 +229,8 @@ export function Headline({ data, now }: { data: DashboardPayload | null; now: Da
             {headline.level === 'crit' && <OctagonX className="mr-2 inline size-[0.8em] -translate-y-px text-crit" aria-hidden />}
             {headline.level === 'warn' && <CircleAlert className="mr-2 inline size-[0.8em] -translate-y-px text-warn" aria-hidden />}
             {headline.text}
+            {/* Read out with the sentence, so a calm summary of part of the dashboard is never heard as the whole picture. */}
+            {partial && <span className="sr-only"> This sums up only what is shown.</span>}
           </>
         ) : (
           <span className="skeleton inline-block h-8 w-[min(520px,80vw)] align-middle" />
@@ -234,6 +255,11 @@ export function Headline({ data, now }: { data: DashboardPayload | null; now: Da
                 <Pause className="size-3.5" aria-hidden /> Monitoring paused
               </>
             )}
+          </span>
+        )}
+        {data && partial && (
+          <span className="inline-flex items-center gap-1.5" data-testid="headline-scope">
+            <EyeOff className="size-3.5" aria-hidden /> Sums up only what is shown below
           </span>
         )}
       </div>

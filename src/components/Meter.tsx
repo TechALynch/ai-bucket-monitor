@@ -81,7 +81,92 @@ function SourceNote({ a, now }: { a: Allowance; now: Date }) {
   );
 }
 
-export function Meter({ a, now, action }: { a: Allowance; now: Date; action?: ReactNode }) {
+/**
+ * One line per bucket for a collapsed card: the name, percent used (or what is left of a balance),
+ * a thin bar and when it resets. Unknown stays unknown: a dash and the words, never 0%.
+ */
+export function MeterCompact({ a, now }: { a: Allowance; now: Date }) {
+  const tone = toneFor(a);
+  const isBalance = a.windowType === 'balance' || (a.usedPercent === null && a.remaining !== null);
+  const resetMs = a.resetsAt ? new Date(a.resetsAt).getTime() - now.getTime() : null;
+  const fill = a.usedPercent === null ? 0 : Math.min(100, Math.max(a.usedPercent, a.usedPercent > 0 ? 1.5 : 0));
+  const showBar = !(isBalance && a.total === null);
+  const isManual = a.verification === 'manual';
+  // The full meter says where a number comes from in its source line; this one has room only for
+  // the chips, so a value typed in by hand always carries its Manual chip, whatever its tone.
+  const flag = (
+    <>
+      {a.status === 'stale' && (
+        <Chip kind="stale" icon={<CircleDashed className="size-3.5" aria-hidden />}>
+          Stale
+        </Chip>
+      )}
+      {isManual && tone !== 'manual' && a.status !== 'expired' && (
+        <Chip kind="manual" icon={<PencilLine className="size-3.5" aria-hidden />}>
+          Manual
+        </Chip>
+      )}
+      {statusChip(a, tone)}
+    </>
+  );
+  const resetPassed = resetMs !== null && resetMs <= 0;
+  const figure = isBalance
+    ? a.remaining === null
+      ? '—'
+      : formatAmount(a.remaining, 'count')
+    : formatPercent(a.status === 'expired' ? null : a.usedPercent);
+  const figureNote = isBalance ? `${a.unit} left` : a.usedPercent === null || a.status === 'expired' ? 'unknown' : 'used';
+  const when =
+    a.status === 'expired'
+      ? 'Waiting for a fresh reading'
+      : resetPassed
+        ? 'Reset date passed'
+        : a.resetsAt && resetMs !== null
+          ? `${tone === 'exhausted' ? 'Back in' : 'Resets in'} ${formatDuration(resetMs)}`
+          : isBalance && a.total !== null
+            ? `${formatAmount(a.used, a.unit)} used of ${formatAmount(a.total, a.unit)}`
+            : isManual && a.observedAt
+              ? `Entered ${formatAgo(a.observedAt, now)}`
+              : null;
+  return (
+    // Single-column grids sized minmax(0, 1fr), so a long label ("GPT-6 Astra · 5-hour window")
+    // is cut short with an ellipsis instead of pushing the figure out of the card.
+    <li className="grid min-w-0 grid-cols-1 gap-1.5" data-testid={`compact-${a.id}`} data-tone={tone} data-status={a.status} title={a.label}>
+      <div className="flex min-w-0 items-baseline justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 truncate text-[13.5px] font-medium text-ink">{a.label}</span>
+          {flag}
+        </div>
+        <span className="shrink-0 whitespace-nowrap text-right">
+          <span className={cx('t-figure text-[19px]', figure === '—' ? 'text-ink-3' : 'text-ink')}>{figure}</span>
+          <span className="ml-1 text-[12px] text-ink-3">{figureNote}</span>
+        </span>
+      </div>
+      <div className="flex items-center gap-3">
+        {showBar ? (
+          <div className="meter-track min-w-12 flex-1" data-size="sm" data-empty={tone === 'empty'} aria-hidden>
+            {tone !== 'empty' && <div className="meter-fill" data-tone={tone} data-stale={a.status === 'stale'} style={{ width: `${fill}%` }} />}
+          </div>
+        ) : (
+          <span className="flex-1" />
+        )}
+        {when && (
+          <span className="shrink-0 whitespace-nowrap text-[12.5px] text-ink-3">
+            {a.resetsAt && a.status !== 'expired' && !resetPassed ? (
+              <time dateTime={a.resetsAt} title={formatFull(a.resetsAt)}>
+                {when}
+              </time>
+            ) : (
+              when
+            )}
+          </span>
+        )}
+      </div>
+    </li>
+  );
+}
+
+export function Meter({ a, now, action, tools }: { a: Allowance; now: Date; action?: ReactNode; tools?: ReactNode }) {
   const tone = toneFor(a);
   const isBalance = a.windowType === 'balance' || (a.usedPercent === null && a.remaining !== null);
   const elapsed = windowElapsed(a, now);
@@ -100,7 +185,7 @@ export function Meter({ a, now, action }: { a: Allowance; now: Date; action?: Re
     elapsed !== null && a.windowMinutes && a.resetsAt ? new Date(new Date(a.resetsAt).getTime() - a.windowMinutes * 60000).toISOString() : null;
 
   return (
-    <div className="py-4 first:pt-1" data-testid={`meter-${a.id}`} data-tone={tone} data-status={a.status}>
+    <div data-testid={`meter-${a.id}`} data-tone={tone} data-status={a.status}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -112,6 +197,7 @@ export function Meter({ a, now, action }: { a: Allowance; now: Date; action?: Re
             )}
             {statusChip(a, tone)}
             {action}
+            {tools}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-ink-3">
             {a.model && a.model !== a.label && <span>{a.model}</span>}

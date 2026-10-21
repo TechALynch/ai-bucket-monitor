@@ -134,6 +134,8 @@ Everything is under the data folder, `%LOCALAPPDATA%\AIBucketMonitor` by default
 | `backups\` | Copies of your Claude `settings.json` made before each change (newest 10), `monitor-auto-<date>.db` (newest 7), and `monitor-<timestamp>.db` from `npm run backup`. |
 | `logs\` | `server.log`, `server.err.log`, and `startup-error.log` when startup fails. |
 
+Three preferences are not in the data folder but in each browser's local storage: the theme it shows until the server's setting arrives, whether "keep me signed in" is ticked, and the Overview layout (`abm.dashboardLayout`: card order, hidden and collapsed cards, "show only"). The layout is per browser on purpose: it is presentation only, and a view-only phone can arrange its own without being allowed to change the server's settings. `src/lib/layout.ts` reads it: unusable parts are dropped, a damaged layout is shown as the default and written over only once the person changes something, and one saved by a newer version (a higher `v`) is never written over (`src/lib/useDashboardLayout.ts`). `src/lib/pack.ts` places the cards.
+
 At every start, before any token is written, the server makes the data folder readable only by your Windows account, SYSTEM and Administrators. If that fails, no-password mode stays unavailable.
 
 Tables in `monitor.db` (see the migrations in `server/db.ts`): `admin`, `sessions`, `auth_throttle_buckets` (and a legacy `auth_throttle`), `kv` (settings, access settings, safety latches), `provider_state`, `usage_samples`, `manual_entries`. **(in this release)** `usage_daily` and `alert_events`.

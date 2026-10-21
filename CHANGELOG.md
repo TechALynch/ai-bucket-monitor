@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Customize the dashboard.** A Customize button above the provider cards. Reorder the cards by dragging a handle (mouse, pen or touch), with move buttons, or with the arrow keys; collapse a card to a compact summary (name, connection or error, each limit's use and reset time, when it was checked); hide providers or single limits; show only one provider or one limit, undone with Show everything; restore the default layout, with Undo. The cards pack into the columns without gaps, and a single provider fills the width with its limits side by side. The layout is saved in this browser (`abm.dashboardLayout`, versioned), so each browser and device keeps its own, including view-only phones. A damaged saved layout falls back to the default, a layout saved by a newer version is left alone, and a limit or provider that appears later is shown. Hiding, collapsing and restoring change only what this browser shows: monitoring, alerts and connections stay as they are. The headline then sums up only what is shown, and says so.
+
 ## [1.0.0-beta.1] - not yet published
 
 The first pre-release. It is everything below plus the baseline. Release notes: [docs/releases/v1.0.0-beta.1.md](docs/releases/v1.0.0-beta.1.md).

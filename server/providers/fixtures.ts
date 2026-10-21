@@ -164,15 +164,54 @@ function gemini(s: FixtureScenario, now: Date): AdapterResult {
   });
 }
 
+function grok(s: FixtureScenario, now: Date, call: number): AdapterResult {
+  const links = [
+    { label: 'Grok usage (Settings → Usage)', url: 'https://grok.com/' },
+    { label: 'Grok usage FAQ', url: 'https://docs.x.ai/grok/faq' },
+  ];
+  const unsupported = [
+    { label: 'Usage per product (chat, Imagine, Voice, Build)', why: 'Grok reports only the shared pool total.', link: { label: 'Grok usage FAQ', url: 'https://docs.x.ai/grok/faq' } },
+    { label: 'xAI API (console.x.ai) billing', why: 'Billed separately from Grok subscriptions.', link: { label: 'xAI console', url: 'https://console.x.ai/' } },
+  ];
+  if (s === 'empty') {
+    return baseResult({ connection: 'not_installed', connectionDetail: "The Grok CLI is not installed. Install xAI's Grok CLI and sign in with your Grok account to read your usage.", links, unsupported });
+  }
+  if (s === 'states') {
+    return baseResult({ connection: 'signed_out', connectionDetail: 'Your Grok CLI sign-in has expired. Sign in again (grok login), then press Refresh.', links, unsupported });
+  }
+  if (s === 'flaky' && call > 1) throw new Error('xAI is rate-limiting usage checks (simulated failure).');
+  const pool = s === 'exhausted' ? 100 : 47;
+  const product = 'One pool shared by Grok chat, Imagine, Voice, Build and API use';
+  return baseResult({
+    plan: 'SuperGrok',
+    connectionDetail: 'Live from the Grok CLI. Grok chat, Imagine, Voice, Build and API use share this allowance.',
+    links,
+    unsupported,
+    allowances: [
+      a('grok', 'pool', 'Weekly usage', pool, { product, windowType: 'weekly', windowMinutes: 10080, resetInMs: 3 * 24 * HOUR + 7 * HOUR, observedAgoMs: 4 * MIN, now }),
+      a('grok', 'credits', 'Grok credits', null, {
+        product: 'Purchased credits, used after the plan allowance runs out',
+        unit: 'usd',
+        windowType: 'balance',
+        remaining: s === 'exhausted' ? 0 : 12.5,
+        note: s === 'exhausted' ? 'No purchased credits' : null,
+        observedAgoMs: 4 * MIN,
+        now,
+      }),
+    ],
+    info: [{ label: 'Allowance', value: 'One shared pool', hint: 'Chat, Imagine, Voice, Build and API use all draw from the same pool.' }],
+  });
+}
+
 const STATIC_LINKS: Record<ProviderId, { label: string; url: string }> = {
   claude: { label: 'Claude usage page', url: 'https://claude.ai/settings/usage' },
   openai: { label: 'Codex usage dashboard', url: 'https://chatgpt.com/codex/settings/usage' },
-  gemini: { label: 'Gemini usage limits', url: 'https://support.google.com/gemini/answer/16275805' },
+  gemini: { label: 'Gemini usage limits', url: 'https://support.google.com/gemini/answer/16275805' },  grok: { label: 'Grok usage (Settings → Usage)', url: 'https://grok.com/' },
 };
 
 export function fixtureAdapters(scenario: string): ProviderAdapter[] {
   const s = (FIXTURE_SCENARIOS as readonly string[]).includes(scenario) ? (scenario as FixtureScenario) : 'mixed';
-  const calls: Record<ProviderId, number> = { claude: 0, openai: 0, gemini: 0 };
+  const calls: Record<ProviderId, number> = { claude: 0, openai: 0, gemini: 0, grok: 0 };
   const make = (id: ProviderId, displayName: string, fn: (s: FixtureScenario, now: Date, call: number) => AdapterResult): ProviderAdapter => ({
     id,
     displayName,
@@ -184,5 +223,5 @@ export function fixtureAdapters(scenario: string): ProviderAdapter[] {
       return fn(s, ctx.now, calls[id]);
     },
   });
-  return [make('claude', 'Claude', claude), make('openai', 'OpenAI', openai), make('gemini', 'Gemini', (sc, now) => gemini(sc, now))];
+  return [make('claude', 'Claude', claude), make('openai', 'OpenAI', openai), make('gemini', 'Gemini', (sc, now) => gemini(sc, now)), make('grok', 'Grok', grok)];
 }

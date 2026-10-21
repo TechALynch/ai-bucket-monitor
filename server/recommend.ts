@@ -4,7 +4,7 @@ import type { Allowance, ProviderId, ProviderSnapshot, Recommendation, Recommend
 // reported, for the window that limits it most. Providers' limits are different sizes and are
 // not interchangeable, so this is a pointer, not a ranking of value, and it says so.
 
-const NAMES: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI (Codex)', gemini: 'Gemini (Antigravity)' };
+const NAMES: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI (Codex)', gemini: 'Gemini (Antigravity)', grok: 'Grok' };
 const COUNTED = new Set(['five_hour', 'daily', 'weekly', 'monthly', 'rolling']);
 /** Within this many points, two providers are called similar. */
 const SIMILAR = 3;

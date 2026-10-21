@@ -15,6 +15,7 @@ const PROVIDER_OPTIONS: { value: ExportChoice['provider']; label: string }[] = [
   { value: 'claude', label: 'Claude' },
   { value: 'openai', label: 'OpenAI' },
   { value: 'gemini', label: 'Gemini' },
+  { value: 'grok', label: 'Grok' },
 ];
 
 const downloadClass =

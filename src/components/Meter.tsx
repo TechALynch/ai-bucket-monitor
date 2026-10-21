@@ -121,8 +121,8 @@ export function Meter({ a, now, action }: { a: Allowance; now: Date; action?: Re
         <div className="shrink-0 text-right">
           {isBalance ? (
             <>
-              <div className="t-figure text-[30px] text-ink">{a.remaining === null ? '—' : formatAmount(a.remaining, 'count')}</div>
-              <div className="mt-1 text-[12px] text-ink-3">{a.unit} left</div>
+              <div className="t-figure text-[30px] text-ink">{a.remaining === null ? '—' : formatAmount(a.remaining, a.unit === 'usd' ? 'usd' : 'count')}</div>
+              <div className="mt-1 text-[12px] text-ink-3">{a.unit === 'usd' ? 'left' : `${a.unit} left`}</div>
             </>
           ) : (
             <>

@@ -6,10 +6,11 @@ import { openDb } from '../server/db.ts';
 import { claudeAdapter } from '../server/providers/claude.ts';
 import { openaiAdapter } from '../server/providers/openai.ts';
 import { geminiAdapter } from '../server/providers/gemini.ts';
+import { grokAdapter } from '../server/providers/grok.ts';
 
 const config = loadConfig();
 const db = openDb(':memory:');
-for (const a of [claudeAdapter, openaiAdapter, geminiAdapter]) {
+for (const a of [claudeAdapter, openaiAdapter, geminiAdapter, grokAdapter]) {
   const t = Date.now();
   const r = await a.refresh({ config, db, manual: true, now: new Date() });
   console.log(`\n== ${a.displayName} (${Date.now() - t} ms): ${r.connection}`);

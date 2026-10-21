@@ -82,7 +82,7 @@ In development the Vite dev server proxies `/api` to the API port, and the serve
 | `ABM_TIMEZONE` | **(in this release)** Time zone used for calendar days. Default is the PC's own. |
 | `ABM_WIFI_PORT` | Port of the Wi-Fi listener. Default 4843. |
 | `ABM_CLAUDE_CONFIG_DIR`, `CLAUDE_CONFIG_DIR` | Claude Code's configuration folder. Default `~/.claude`. |
-| `ABM_CLAUDE_PATH`, `ABM_CODEX_PATH`, `ABM_AGY_PATH`, `ABM_GEMINI_PATH`, `ABM_TAILSCALE_PATH` | Use this executable (or `.js` entry point) instead of searching PATH. Used as given or not at all. Tests point these at the fakes in `tests/fixtures/`. |
+| `ABM_CLAUDE_PATH`, `ABM_CODEX_PATH`, `ABM_AGY_PATH`, `ABM_GEMINI_PATH`, `ABM_GROK_PATH`, `ABM_TAILSCALE_PATH` | Use this executable (or `.js` entry point) instead of searching PATH. Used as given or not at all. Tests point these at the fakes in `tests/fixtures/`. |
 | `ABM_DEV` | `1` for development mode. Set by `scripts/dev.mjs`. |
 | `ABM_NO_PROVIDER_PROCESSES` | `1` never starts a provider tool (tests). |
 | `ABM_QUIET` | `1` silences info and warning logs (tests). |

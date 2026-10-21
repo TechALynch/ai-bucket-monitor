@@ -17,7 +17,7 @@ interface Row {
   resets: number;
 }
 
-const ORDER: ProviderId[] = ['claude', 'openai', 'gemini'];
+const ORDER: ProviderId[] = ['claude', 'openai', 'gemini', 'grok'];
 
 export function weeklySummary(db: Db, timeZone: string, now = new Date()): WeeklySummary {
   const to = localDay(now, timeZone);

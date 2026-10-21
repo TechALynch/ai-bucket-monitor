@@ -24,6 +24,7 @@ Unsupported methods are deliberately not used: this app never calls a provider's
 | Claude | Claude Code status line | Documented status-line input, after each reply | Supported | Per Claude Code reply; file read every minute |
 | OpenAI (ChatGPT plans) | Codex CLI (`codex`) | `app-server`: `account/rateLimits/read` | Supported | Your interval (default 5 min), never faster than 2 min |
 | Gemini (Google AI Pro and Ultra) | Antigravity CLI (`agy`) | `agy -p "/usage"` and `agy -p "/credits"` | Experimental | Your interval, never faster than 10 min |
+| Grok (SuperGrok, SuperGrok Heavy, X Premium), optional, off by default | Grok CLI (`grok`) | `grok agent stdio`: `x.ai/billing` | Experimental | Your interval, never faster than 5 min |
 | Any | You | Manual entry | Manual tracking | Not polled |
 
 ## Claude
@@ -145,6 +146,60 @@ Print mode answers `/usage` and `/credits` without starting an agent turn, per t
 
 A diagnostic copy of the last output is kept in `gemini\last-agy-output.json`, with email addresses removed.
 
+## Grok (xAI)
+
+**What is read:** your Grok subscription's usage pool, from xAI's Grok Build CLI (`grok`), with the CLI's own grok.com sign-in. **Status: Experimental**, because the request used is in xAI's open-source CLI but not in xAI's user documentation. Grok is optional and off until you turn it on.
+
+### Why this method
+
+xAI documents no interface for consumer subscription usage. The [Management API](https://docs.x.ai/developers/rest-api-reference/management) (`management-api.x.ai/v1/billing/teams/...`) covers xAI API teams and their prepaid or postpaid API billing only, so it is not used: API billing must not be shown as subscription usage. grok.com shows the pool under Settings → Usage, a signed-in web page that the app does not read. The Grok CLI's own `/usage` screen reads the pool through its agent mode, and that is what this adapter asks.
+
+### Request used
+
+`grok agent stdio` speaks the Agent Client Protocol (JSON-RPC over stdin and stdout, one object per line). The adapter sends `initialize` (offering no file or terminal capabilities), then the extension request `_x.ai/billing` with empty parameters (retried once as `x.ai/billing` if the CLI answers "method not found"), takes the reply and closes the CLI. It never sends `session/new`, `session/prompt` or `authenticate`, and refuses any request the CLI makes of it. The program runs with no shell, from an empty folder (`grok\cwd`), with a 25 second limit, with `XAI_API_KEY` and `GROK_DEPLOYMENT_KEY` removed from its environment (so the grok.com sign-in is used) and `GROK_TELEMETRY_ENABLED=0`. `grok` is found on PATH, in `%USERPROFILE%\.grok\bin\grok.exe`, or through `ABM_GROK_PATH`. If it is not installed, the Grok card offers a button that runs xAI's official installer and then `grok login` in a visible terminal.
+
+The CLI answers `x.ai/billing` by fetching `https://cli-chat-proxy.grok.com/v1/billing?format=credits` with its saved sign-in (see `crates/codegen/xai-grok-shell/src/extensions/billing.rs` in [xai-org/grok-build](https://github.com/xai-org/grok-build)). The CLI refuses the request when it is signed in with an API key ("Billing data requires auth with grok.com"), so API billing can never come back this way.
+
+### Buckets
+
+| Reply field | Shown as |
+|---|---|
+| `config.creditUsagePercent`, `config.currentPeriod` | **Weekly usage** (or **Monthly usage**): one meter, `grok.pool`, percent used, reset at `currentPeriod.end`. With `isUnifiedBillingUser: true` the card says the pool is shared by chat, Imagine, Voice, Build and API use. With `false` it is labelled **Grok Build credits**, with a note that it covers Grok Build only. When the reply doesn't say, the label claims neither. |
+| `config.monthlyLimit`, `config.used`, `config.billingPeriodEnd` (older replies) | The same meter, computed as used ÷ limit, monthly, labelled **Grok Build credits** (this older shape is Grok Build's own billing configuration). Used only when there is no `creditUsagePercent`. |
+| `config.prepaidBalance` | **Grok credits** (`grok.credits`), a dollar balance, also on the Credits tab. Shown only when the field is present. |
+| `config.onDemandUsed`, `config.onDemandCap` with `onDemandEnabled: true` | **On-demand spend** (`grok.on_demand`), dollars against your cap. |
+| `subscriptionTier` | The plan name on the card. |
+
+The reply's numbers follow proto3 JSON, which leaves out zero values: a `{}` amount is $0, and a reply with a current period but no percentage is read as 0% (as xAI's own CLI does). A reply with none of the known fields is reported as a changed format and shows nothing. `config: null` means the account reports no allowance (shown as such, with no meters).
+
+### What cannot be tracked
+
+- Usage per product (chat, Imagine, Voice, Build). xAI counts them against [one shared pool](https://docs.x.ai/grok/faq). The backend may send a per-product figure, but the CLI does not pass it on, and nothing is estimated.
+- Message or token counts. xAI publishes allowances only as percentages of each plan.
+- xAI API (console.x.ai) usage and billing: separate from the subscription.
+
+### How often, and how fresh
+
+At most every 5 minutes (your interval, never faster); a manual Refresh asks again after 30 seconds at the earliest, and after an error the next try waits a minute. The pool's freshness budget is the weekly or monthly one. If xAI rate-limits a check (HTTP 429), the adapter does not ask again for 15 minutes, doubling up to an hour, and the last reading stays, marked stale.
+
+### Errors
+
+| What the CLI says | Card |
+|---|---|
+| Authentication required | Signed out, with **Sign in to Grok** |
+| HTTP 401 or 403, an expired or invalid token | Signed out ("sign-in has expired") |
+| Billing requires auth with grok.com (API key sign-in) | Links only; explains that subscription usage needs `grok login` |
+| HTTP 429, rate limit | Refresh failed, with back-off as above |
+| Method not found | Refresh failed: update the CLI |
+| Unparseable or unrecognised reply | Refresh failed: the reply changed format |
+| Network failure, timeout, the CLI exits | Refresh failed, with the reason |
+
+Error text from the CLI has anything shaped like a token, key or email address removed before it is stored or shown.
+
+### Why reading costs no quota
+
+`x.ai/billing` only reads the billing configuration. No session exists, so no model turn can start. `tests/server/grok.test.ts` checks against `tests/fixtures/fake-grok.mjs` that only `initialize` and the billing request are ever sent.
+
 ## Manual tracking
 
 Use **Add a manual value** in a card's menu for anything the app cannot read: Gemini app limits, ChatGPT chat limits, a credit balance you looked up.
@@ -178,6 +233,7 @@ While a provider's source is failing, its last readings are marked stale regardl
 | Claude | Every minute (cheap local sources); live CLI check at most every 5 minutes |
 | OpenAI | Your interval, at least 2 minutes |
 | Gemini | Your interval, at least 10 minutes |
+| Grok | Your interval, at least 5 minutes; after a rate limit, 15 minutes doubling up to an hour |
 | Your interval choices | 2, 5, 10, 15, 30, 60 minutes (default 5) |
 | Providers with no live source | Once an hour |
 | After a failure | Doubles per consecutive failure, up to 12 times the interval and 60 minutes |
@@ -192,5 +248,6 @@ While a provider's source is failing, its last readings are marked stale regardl
 | ChatGPT chat limits | No API or sign-in scope | ChatGPT's usage page (`chatgpt.com/settings/usage`), linked from the card |
 | Claude per-model limits and extra usage, with `claude` signed out | Plugin and status line carry only 5-hour, weekly and spend limit | Claude usage page, or sign in to Claude Code once |
 | Google AI credits without `agy` | No local source | Google One AI activity |
-| API platform usage (OpenAI API, Gemini API) | Billed separately, needs API keys | Each provider's console |
+| API platform usage (OpenAI API, Gemini API, xAI API) | Billed separately, needs API keys | Each provider's console |
+| Grok usage per product (chat, Imagine, Voice, Build) | xAI reports only the shared pool total | grok.com, Settings, Usage |
 | Antigravity desktop app quota display | No machine-readable export | Inside the app |

@@ -156,7 +156,7 @@ export function killTree(child: ChildProcess): void {
   }
 }
 
-export type SignInFlow = 'claude' | 'openai' | 'gemini';
+export type SignInFlow = 'claude' | 'openai' | 'gemini' | 'grok';
 
 // Fixed PowerShell scripts, one per provider. Nothing from a request is ever interpolated.
 const SIGN_IN_SCRIPTS: Record<SignInFlow, string> = {
@@ -178,6 +178,24 @@ const SIGN_IN_SCRIPTS: Record<SignInFlow, string> = {
     `  & $agy`,
     `} else {`,
     `  Write-Host 'The install did not finish. Instructions: https://antigravity.google/docs/getting-started?tab=cli' -ForegroundColor Yellow`,
+    `}`,
+  ].join('\n'),
+  // xAI's official Grok CLI installer, then the CLI's own browser sign-in with the person's Grok account.
+  grok: [
+    `$grok = Join-Path $env:USERPROFILE '.grok\\bin\\grok.exe'`,
+    `$onPath = Get-Command grok -ErrorAction SilentlyContinue`,
+    `if ($onPath) { $grok = $onPath.Source }`,
+    `if (-not (Test-Path $grok)) {`,
+    `  Write-Host "Installing the Grok CLI with xAI's official installer:" -ForegroundColor Cyan`,
+    `  Write-Host '  irm https://x.ai/cli/install.ps1 | iex'`,
+    `  irm https://x.ai/cli/install.ps1 | iex`,
+    `}`,
+    `if (Test-Path $grok) {`,
+    `  Write-Host ''`,
+    `  Write-Host 'Running: grok login (sign in with your Grok account, not an API key)' -ForegroundColor Cyan`,
+    `  & $grok login`,
+    `} else {`,
+    `  Write-Host 'The install did not finish. Instructions: https://docs.x.ai/build/overview' -ForegroundColor Yellow`,
     `}`,
   ].join('\n'),
 };
@@ -205,7 +223,7 @@ export function openLoginTerminal(flow: SignInFlow): void {
     });
     child.unref();
   } else {
-    const command = flow === 'claude' ? 'claude auth login' : flow === 'openai' ? 'codex login' : 'agy';
+    const command = flow === 'claude' ? 'claude auth login' : flow === 'openai' ? 'codex login' : flow === 'grok' ? 'grok login' : 'agy';
     const child = spawn('x-terminal-emulator', ['-e', command], { detached: true, stdio: 'ignore' });
     child.on('error', () => {});
     child.unref();

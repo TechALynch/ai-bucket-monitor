@@ -62,9 +62,19 @@ function SetupCallout({ p, actions, busy }: { p: ProviderSnapshot; actions: Card
       </div>
     );
   }
-  // Sign in (Claude, ChatGPT) or set up the Antigravity CLI (Gemini).
+  // Sign in (Claude, ChatGPT, Grok) or set up the Antigravity CLI (Gemini) or Grok CLI.
   const body =
-    p.provider === 'gemini' ? (
+    p.provider === 'grok' ? (
+      p.connection === 'not_installed' ? (
+        "xAI shares Grok usage with local tools only through its Grok CLI. Setting it up opens a terminal that runs xAI's official installer, then \"grok login\" so you can sign in with your Grok account in the browser. Reading usage never uses it."
+      ) : (
+        <>
+          Sign-in opens a terminal running{' '}
+          <code className="rounded bg-surface-3 px-1 py-px text-[12.5px] text-ink">grok login</code>, which takes you to xAI&apos;s own sign-in page. Use your
+          Grok account, not an API key. This dashboard never sees your password or tokens.
+        </>
+      )
+    ) : p.provider === 'gemini' ? (
       p.connection === 'signed_out' ? (
         'The Antigravity CLI is installed but not signed in. Signing in opens it in a terminal, where you sign in with your Google account.'
       ) : (
@@ -189,7 +199,7 @@ export function ProviderCard({
                 <MenuItem onSelect={actions.showSources} icon={<Info className="size-4" />}>
                   Data source details
                 </MenuItem>
-                {onThisPc && (p.provider === 'claude' || p.provider === 'openai') && p.connection !== 'disabled' && (
+                {onThisPc && (p.provider === 'claude' || p.provider === 'openai' || p.provider === 'grok') && p.connection !== 'disabled' && (
                   <MenuItem onSelect={() => void wrapped.signIn()} icon={<Terminal className="size-4" />}>
                     Sign in again
                   </MenuItem>

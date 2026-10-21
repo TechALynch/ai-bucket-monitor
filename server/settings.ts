@@ -19,7 +19,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   refreshIntervalMinutes: 5,
   theme: 'dark',
   alerts: DEFAULT_ALERTS,
-  providers: { claude: { enabled: true }, openai: { enabled: true }, gemini: { enabled: true } },
+  providers: { claude: { enabled: true }, openai: { enabled: true }, gemini: { enabled: true }, grok: { enabled: false } },
   onboardingCompleted: false,
 };
 

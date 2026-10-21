@@ -101,7 +101,7 @@ Steps:
 1. Add the id to `ProviderId` and `PROVIDER_IDS` in `shared/types.ts`, then run `npm run typecheck`. The compiler lists every `Record<ProviderId, ...>` that needs an entry.
 2. Write `server/providers/<name>.ts` and register the adapter in the `adapters` list in `server/index.ts`. Use `resolveCli` and `runCommand` from `server/lib/exec.ts` to find and run the tool.
 3. Add deterministic demo data to `server/providers/fixtures.ts` so the UI and browser tests can show it.
-4. Add a fake version of the tool in `tests/fixtures/` (see `fake-codex.mjs` and `fake-agy.mjs`) and tests in `tests/server/providers.test.ts`. Tests point the adapter at the fake with an `ABM_<TOOL>_PATH` override.
+4. Add a fake version of the tool in `tests/fixtures/` (see `fake-codex.mjs`, `fake-agy.mjs` and `fake-grok.mjs`) and tests in `tests/server/providers.test.ts`. Tests point the adapter at the fake with an `ABM_<TOOL>_PATH` override.
 5. Add the logo and any sign-in or setup flow in the UI and in `server/lib/exec.ts`.
 6. Describe the source in [docs/PROVIDERS.md](docs/PROVIDERS.md), and in [docs/PRIVACY.md](docs/PRIVACY.md) if anything new leaves the PC. If the app now runs a new program, [SECURITY.md](SECURITY.md) lists it: mention that in the pull request so the maintainer can update it.
 

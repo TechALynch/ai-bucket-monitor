@@ -27,7 +27,7 @@ function readSetupCodeFromHash(): string {
 
 function Highlights() {
   const items = [
-    { Icon: Gauge, text: 'Shows how much of your Claude, ChatGPT (Codex) and Gemini limits you have used, and when each one resets.' },
+    { Icon: Gauge, text: 'Shows how much of your Claude, ChatGPT (Codex), Gemini and Grok limits you have used, and when each one resets.' },
     { Icon: Monitor, text: 'Runs only on this PC. It reads what each provider’s own tools report and never sees your provider passwords.' },
     { Icon: Smartphone, text: 'Afterwards, a short checklist connects each provider. Phone access is optional and off until you turn it on.' },
   ];

@@ -42,7 +42,7 @@ export function renderSkill(appRoot = APP_ROOT): string {
   const allowed = PREAPPROVED_MODES.flatMap((m) => [`Bash(${run} ${m})`, `PowerShell(${run} ${m})`]).join(' ');
   return `---
 name: ${SKILL_NAME}
-description: Open the AI Bucket Monitor dashboard (Claude, ChatGPT/Codex and Gemini usage limits) on this laptop, get its link for the phone, or show the current usage right here. Use for /aiusage, or when the user asks how much of their AI subscriptions' usage is left or when limits reset.
+description: Open the AI Bucket Monitor dashboard (Claude, ChatGPT/Codex, Gemini and Grok usage limits) on this laptop, get its link for the phone, or show the current usage right here. Use for /aiusage, or when the user asks how much of their AI subscriptions' usage is left or when limits reset.
 argument-hint: "[open | phone | status | start | stop | wifi | wifi-off]"
 allowed-tools: "${allowed}"
 ---
@@ -51,7 +51,7 @@ allowed-tools: "${allowed}"
 
 # AI Bucket Monitor
 
-The user's AI Bucket Monitor app runs on this laptop and tracks their Claude, ChatGPT/Codex and Gemini usage. One command does everything and prints all you need.
+The user's AI Bucket Monitor app runs on this laptop and tracks their Claude, ChatGPT/Codex, Gemini and Grok usage. One command does everything and prints all you need.
 
 ## 1. Pick one mode
 

@@ -235,7 +235,9 @@ describe('dashboard, settings and manual entries', () => {
     expect(d.fixtureMode).toBe(true);
     // The PC's own time zone (or ABM_TIMEZONE), whatever machine the tests run on.
     expect(d.timezone).toBe(DISPLAY_TIMEZONE);
-    expect(d.providers.map((p: { provider: string }) => p.provider)).toEqual(['claude', 'openai', 'gemini']);
+    expect(d.providers.map((p: { provider: string }) => p.provider)).toEqual(['claude', 'openai', 'gemini', 'grok']);
+    // Grok is optional: off until the person turns it on.
+    expect(d.providers.find((p: { provider: string }) => p.provider === 'grok').connection).toBe('disabled');
     const all = d.providers.flatMap((p: { allowances: { verification: string }[] }) => p.allowances);
     expect(all.length).toBeGreaterThan(0);
     expect(all.every((a: { verification: string }) => a.verification === 'fixture')).toBe(true);

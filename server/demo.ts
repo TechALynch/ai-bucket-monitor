@@ -36,7 +36,7 @@ export function seedDemoHistory(db: Db, current: Allowance[], now = new Date(), 
     for (const a of buckets) {
       const rand = rng(hash(a.id));
       // Each provider is used a different amount, so the calendar isn't uniform.
-      const appetite = a.provider === 'claude' ? 1 : a.provider === 'openai' ? 0.65 : 0.35;
+      const appetite = a.provider === 'claude' ? 1 : a.provider === 'openai' ? 0.65 : a.provider === 'grok' ? 0.5 : 0.35;
       for (let back = days; back >= 1; back--) {
         const day = addDays(today, -back);
         const dow = new Date(`${day}T12:00:00Z`).getUTCDay();

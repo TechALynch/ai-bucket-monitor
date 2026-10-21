@@ -23,7 +23,7 @@ interface WindowState {
 
 type StateMap = Record<string, WindowState>;
 
-const NAMES: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini' };
+const NAMES: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini', grok: 'Grok' };
 
 const trackable = (a: Allowance) =>
   a.verification !== 'manual' && a.status === 'ok' && a.usedPercent !== null && a.windowType !== 'balance' && a.windowType !== 'none' && a.unit === 'percent';

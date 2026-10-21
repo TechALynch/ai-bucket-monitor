@@ -31,12 +31,13 @@ const WINDOW_PHRASE: Record<ManualWindow, string> = {
   monthly: 'a month',
 };
 
-const PROVIDER_NAMES: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini' };
+const PROVIDER_NAMES: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini', grok: 'Grok' };
 
 const SUGGESTIONS: Record<ProviderId, string[]> = {
   claude: ['Weekly Opus', 'Weekly Sonnet', 'Usage credits'],
   openai: ['ChatGPT image generation', 'Deep Research', 'ChatGPT agent'],
   gemini: ['Google AI credits', 'Antigravity weekly'],
+  grok: ['Weekly usage pool', 'Grok credits'],
 };
 
 /** The Gemini app's limits can't be read by any program, so they are typed in from Gemini's own page. */

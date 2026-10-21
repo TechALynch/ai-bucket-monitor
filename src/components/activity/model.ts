@@ -5,8 +5,8 @@ import type { ActivityDay, ActivitySeries, ProviderId, WindowType } from '../../
 //
 // The one rule that matters: a day with no entry was NOT observed. It is never turned into zero.
 
-export const PROVIDER_NAME: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini' };
-export const PROVIDER_ORDER: readonly ProviderId[] = ['claude', 'openai', 'gemini'];
+export const PROVIDER_NAME: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini', grok: 'Grok' };
+export const PROVIDER_ORDER: readonly ProviderId[] = ['claude', 'openai', 'gemini', 'grok'];
 
 /** Fewer readings than this on a day and the highest reading may be well below the real peak. */
 export const SPARSE_READINGS = 6;

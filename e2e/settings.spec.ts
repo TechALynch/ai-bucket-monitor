@@ -330,7 +330,7 @@ test('about: version, publisher, privacy and the update check in plain words', a
   await showSection(sheet, 'About');
   await expect(sheet.getByTestId('app-version')).toHaveText(/^\d+\.\d+\.\d+/);
   await expect(sheet.getByText('AJACE Holdings LLC')).toBeVisible();
-  await expect(sheet.getByText('Not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google.')).toBeVisible();
+  await expect(sheet.getByText('Not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google or xAI.')).toBeVisible();
   await expect(sheet.getByText('This contacts GitHub only when you press the button.')).toBeVisible();
   await expect(sheet.getByText("Nothing is sent anywhere except each provider's own tools")).toBeVisible();
   // No address has come back from GitHub yet, so no project links are shown.

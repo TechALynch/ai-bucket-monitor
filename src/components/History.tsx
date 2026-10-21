@@ -8,8 +8,9 @@ const LINE: Record<ProviderId, string> = {
   claude: 'var(--claude)',
   openai: 'var(--openai)',
   gemini: 'var(--gemini-a)',
+  grok: 'var(--grok)',
 };
-const PROVIDER: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini' };
+const PROVIDER: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini', grok: 'Grok' };
 
 const TABLE_ROWS = 1500;
 

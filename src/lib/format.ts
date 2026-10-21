@@ -176,5 +176,7 @@ export function nextStepFor(p: ProviderSnapshot): NextStep {
   }
   if (p.provider === 'gemini' && p.connection === 'signed_out') return { kind: 'signIn', label: 'Sign in to Antigravity CLI' };
   if (p.provider === 'gemini' && p.connection === 'manual_only' && !p.liveCapable) return { kind: 'signIn', label: 'Set up live Gemini quotas' };
+  if (p.provider === 'grok' && p.connection === 'signed_out') return { kind: 'signIn', label: 'Sign in to Grok' };
+  if (p.provider === 'grok' && p.connection === 'not_installed') return { kind: 'signIn', label: 'Set up the Grok CLI' };
   return null;
 }

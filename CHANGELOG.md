@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Grok (xAI), optional and off by default.** Reads a Grok subscription's shared usage pool (percent used, weekly or monthly reset), the plan name, purchased Grok credits and on-demand spend through xAI's Grok CLI (`grok agent stdio`, the `x.ai/billing` request its own `/usage` screen makes), using the CLI's own grok.com sign-in. Experimental: the request is in xAI's open-source CLI but not in its user documentation. xAI API-key billing is never shown as subscription usage. The card's setup button runs xAI's official installer and `grok login` in a visible terminal. Rate-limited checks back off for 15 minutes to an hour, keeping the last reading marked stale.
+
+### Changed
+
+- **The dashboard shows cards two across up to very wide screens** (four across from 1536 pixels), so four providers fill the grid evenly.
+- **Dollar balances read as dollars** on cards (for example "$12.50 left", where it said "12.5 usd left").
+
 ## [1.0.0-beta.1] - not yet published
 
 The first pre-release. It is everything below plus the baseline. Release notes: [docs/releases/v1.0.0-beta.1.md](docs/releases/v1.0.0-beta.1.md).

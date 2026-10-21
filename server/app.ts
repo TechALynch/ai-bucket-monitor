@@ -61,6 +61,7 @@ import type { WifiController } from './wifi.ts';
 import { getBridgeState, installBridge, setPluginInstalled, uninstallBridge } from './providers/claudeBridge.ts';
 import { CLAUDE_USAGE_LATCH_KEY, clearClaudeAuthCache, clearClaudeUsageCache } from './providers/claude.ts';
 import { NO_ANSWER_KEY, TURN_LATCH_KEY } from './providers/gemini.ts';
+import { clearGrokCache } from './providers/grok.ts';
 import {
   countManualEntries,
   deleteManualEntry,
@@ -960,6 +961,8 @@ export function createApp(deps: AppDeps) {
       kvSet(db, TURN_LATCH_KEY, null);
       kvSet(db, NO_ANSWER_KEY, null);
     }
+    // Reconnecting asks the Grok CLI afresh, without waiting out an earlier back-off.
+    if (id === 'grok') clearGrokCache();
     const s = getSettings(db);
     updateSettings(db, { providers: { ...s.providers, [id]: { enabled: true } } });
     await monitor.refresh(id, false);
@@ -998,6 +1001,7 @@ export function createApp(deps: AppDeps) {
       claude: 'claude auth login',
       openai: 'codex login',
       gemini: "Google's Antigravity CLI installer, then agy",
+      grok: "xAI's Grok CLI installer, then grok login",
     };
     if (!PROVIDER_IDS.includes(id)) return c.json({ error: 'Unknown provider.' }, 404);
     const command = commands[id];
@@ -1009,13 +1013,16 @@ export function createApp(deps: AppDeps) {
       clearClaudeAuthCache();
       clearClaudeUsageCache();
     }
+    if (id === 'grok') clearGrokCache();
     clearResolveCache();
     return c.json({
       ok: true,
       message:
         id === 'gemini'
           ? 'A terminal window opened. It installs the Antigravity CLI if needed, then starts it so you can sign in with Google. When you are done, type /exit and press Refresh on the Gemini card.'
-          : `A terminal window opened running "${command}". Finish signing in with your browser, then press Refresh.`,
+          : id === 'grok'
+            ? 'A terminal window opened. It installs the Grok CLI if needed, then runs "grok login" so you can sign in with your Grok account in the browser. When you are done, press Refresh on the Grok card.'
+            : `A terminal window opened running "${command}". Finish signing in with your browser, then press Refresh.`,
     });
   });
 

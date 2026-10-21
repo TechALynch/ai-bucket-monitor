@@ -27,7 +27,7 @@ export function AppMark({ size = 30 }: { size?: number }) {
   );
 }
 
-const PROVIDER_NAMES = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini' } as const;
+const PROVIDER_NAMES = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini', grok: 'Grok' } as const;
 
 function describeTightest(providers: ProviderSnapshot[], now: Date): { text: string; level: 'calm' | 'warn' | 'crit' | 'none' } {
   const candidates: Allowance[] = providers

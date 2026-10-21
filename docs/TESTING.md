@@ -58,6 +58,7 @@ Never run the tests against the folder of a running real app, and never point th
 | `fake-claude.mjs` (`ABM_CLAUDE_PATH`) | `FAKE_CLAUDE_MODE`, `FAKE_CLAUDE_USAGE`, `FAKE_CLAUDE_PLAN`, `FAKE_CLAUDE_LOG` | Sign-in: `ok`, `signed_out`, `api_key`. Live check: `none`, `ok`, `saved`, `unavailable`, `spent`, `assistant`, `late-result` |
 | `fake-codex.mjs` (`ABM_CODEX_PATH`) | `FAKE_CODEX_MODE` | `ok`, `signed_out`, `api_key`, `limits_error`, `hang`, `crash` |
 | `fake-agy.mjs` (`ABM_AGY_PATH`) | `FAKE_AGY_MODE`, `FAKE_AGY_LOG` | `ok`, `turn`, `fail`, `silent`, `json-error`, `credits-turn` |
+| `fake-grok.mjs` (`ABM_GROK_PATH`) | `FAKE_GROK_MODE`, `FAKE_GROK_LOG` | `ok`, `legacy`, `zero`, `missing-fields`, `no-config`, `unknown-shape`, `not-unified`, `signed-out`, `api-key`, `expired`, `rate-limited`, `network`, `old-version`, `plain-only`, `bad-reply`, `hang`, `crash` |
 | `fake-tailscale.mjs` (`ABM_TAILSCALE_PATH`) | `FAKE_TS_MODE`, `FAKE_TS_LOG`, `FAKE_TS_PORT` | `ok`, `serve-disabled`, `no-https`, `stopped`, `funnel` |
 
 **What each file covers.**
@@ -81,11 +82,13 @@ Never run the tests against the folder of a running real app, and never point th
 
 | Scenario | What it shows |
 |---|---|
-| `mixed` | Normal use: Claude 34% and 81%, OpenAI 96% and 58% with credits and banked resets, Gemini 22% and 61% with AI credits |
-| `states` | Claude readings that are stale or past their reset, OpenAI refresh failing, Gemini manual-only |
-| `empty` | Nothing connected: Claude needs setup, OpenAI signed out, Gemini manual-only |
+| `mixed` | Normal use: Claude 34% and 81%, OpenAI 96% and 58% with credits and banked resets, Gemini 22% and 61% with AI credits, Grok 47% weekly with $12.50 credits |
+| `states` | Claude readings that are stale or past their reset, OpenAI refresh failing, Gemini manual-only, Grok signed out |
+| `empty` | Nothing connected: Claude needs setup, OpenAI signed out, Gemini manual-only, Grok not installed |
 | `exhausted` | Every limit at 100% |
-| `flaky` | Claude and OpenAI answer the first refresh, then fail on every later one |
+| `flaky` | Claude, OpenAI and Grok answer the first refresh, then fail on every later one |
+
+Grok is off by default in every scenario, as in a real installation: turn it on from its card to see it (`e2e/grok.spec.ts` does).
 
 ## Browser tests (Playwright)
 
@@ -131,6 +134,7 @@ Run this before publishing a build, on a Windows 11 PC. Use a throwaway data fol
 - [ ] Claude: sign the `claude` command out. The card falls back to plugin readings and says so; nothing turns into 0%.
 - [ ] OpenAI: signed in with ChatGPT shows windows, credits and banked resets. Signed out and API-key sign-in show the right message.
 - [ ] Gemini: without `agy`, the card is manual-only with the setup button. After setup, quotas and credits appear. The numbers match `/usage` in `agy`.
+- [ ] Grok: off by default. Turn it on: without `grok`, the card says Not installed with **Set up the Grok CLI**. After `grok login` with a Grok account, the weekly pool, its reset, the plan and any credits appear, and match grok.com Settings → Usage and `/usage` in `grok`. Signed in with an xAI API key, the card explains that subscription usage needs `grok login` and shows no numbers.
 - [ ] Manual value: add, edit, delete. It is striped and labeled, and never mixed with verified values.
 - [ ] Unplug the network, press Refresh on each card. Last readings stay, labeled stale, with the reason.
 - [ ] Run `node --disable-warning=ExperimentalWarning scripts/adapter-smoke.ts` and compare with each provider's own page.

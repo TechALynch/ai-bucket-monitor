@@ -1,4 +1,4 @@
-import { MessagesSquare, Orbit, SquareTerminal, type LucideIcon } from 'lucide-react';
+import { MessagesSquare, Orbit, SquareTerminal, Zap, type LucideIcon } from 'lucide-react';
 import type { ProviderId } from '../../shared/types.ts';
 import { cx } from './ui.tsx';
 
@@ -8,6 +8,7 @@ const SYMBOLS: Record<ProviderId, { icon: LucideIcon; color: string }> = {
   claude: { icon: MessagesSquare, color: 'var(--claude)' },
   openai: { icon: SquareTerminal, color: 'var(--openai)' },
   gemini: { icon: Orbit, color: 'var(--gemini-b)' },
+  grok: { icon: Zap, color: 'var(--grok)' },
 };
 
 export function ProviderLogo({ provider, size = 18, className }: { provider: ProviderId; size?: number; className?: string }) {

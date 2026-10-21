@@ -1,7 +1,7 @@
 {
   "name": "AI Bucket Monitor",
   "short_name": "AI Usage",
-  "description": "Your Claude, ChatGPT/Codex and Gemini usage limits, from your own laptop.",
+  "description": "Your Claude, ChatGPT/Codex, Gemini and Grok usage limits, from your own laptop.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

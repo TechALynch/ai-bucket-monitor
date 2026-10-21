@@ -42,6 +42,7 @@ flowchart LR
       CC["Claude Code CLI"]
       CX["Codex CLI app-server"]
       AGY["Antigravity CLI agy"]
+      GRK["Grok CLI agent stdio<br/>(optional)"]
     end
     HOOKS["Claude Code plugin and status-line script"]
     FILE[("claude/rate-limits.json")]
@@ -54,6 +55,7 @@ flowchart LR
   SRV -- "get_usage control request, stdio" --> CC
   SRV -- "JSON-RPC, stdio" --> CX
   SRV -- "-p /usage and /credits" --> AGY
+  SRV -- "initialize, x.ai/billing, stdio" --> GRK
   CC -- "status-line input and plugin events" --> HOOKS
   HOOKS --> FILE
   FILE --> SRV
@@ -66,6 +68,7 @@ flowchart LR
   CC -. "its own sign-in" .-> ANTH["Anthropic"]
   CX -. "its own sign-in" .-> OAI["OpenAI"]
   AGY -. "its own sign-in" .-> GOOG["Google"]
+  GRK -. "its own sign-in" .-> XAI["xAI"]
 ```
 
 Solid arrows are things this project's code does or receives. Dotted arrows are the provider tools talking to their own provider with their own sign-in. This project never sees those credentials and never makes those requests itself.
@@ -89,7 +92,7 @@ sequenceDiagram
 ### Scheduling
 
 - The monitor wakes every 30 seconds and refreshes any enabled provider that is due. Concurrent refreshes of one provider share a single in-flight call. A manual Refresh within 10 seconds of the last attempt is ignored.
-- Claude is checked every minute, because its sources are local (see [PROVIDERS.md](PROVIDERS.md) for how often the Claude Code check itself actually runs). OpenAI and Gemini follow the interval you choose in Settings (2, 5, 10, 15, 30 or 60 minutes, default 5), but never faster than the adapter allows: 2 minutes for OpenAI, 10 for Gemini.
+- Claude is checked every minute, because its sources are local (see [PROVIDERS.md](PROVIDERS.md) for how often the Claude Code check itself actually runs). OpenAI, Gemini and Grok follow the interval you choose in Settings (2, 5, 10, 15, 30 or 60 minutes, default 5), but never faster than the adapter allows: 2 minutes for OpenAI, 10 for Gemini, 5 for Grok (which also backs off for 15 minutes to an hour after xAI rate-limits a check).
 - A provider with no supported live source is re-checked once an hour.
 - After a failed refresh the interval doubles per consecutive failure (capped at 12 times, and never more than 60 minutes). The last known reading is kept and shown as stale; it is never replaced by zero.
 
@@ -108,7 +111,7 @@ Only provider-reported readings are written to history; manual values are never 
 | Process | Lifetime | Notes |
 |---|---|---|
 | The server (`node server/index.ts`) | Until you stop it | One process. Started by the launcher through a hidden `cmd.exe` that redirects output to `logs\server.log` and `logs\server.err.log`. Runs as your Windows account. |
-| Provider CLIs (`claude`, `codex app-server`, `agy`) | Seconds, per check | Started by the server without a shell, with fixed arguments and a timeout. The Claude usage check and `agy` run in empty folders the app owns (`claude\cwd`, `gemini\cwd`); `codex app-server`, `claude auth status` and the other helper commands run in your home folder, never in the app folder. Killed with their child processes on timeout. |
+| Provider CLIs (`claude`, `codex app-server`, `agy`, `grok agent stdio`) | Seconds, per check | Started by the server without a shell, with fixed arguments and a timeout. The Claude usage check, `agy` and `grok` run in empty folders the app owns (`claude\cwd`, `gemini\cwd`, `grok\cwd`); `codex app-server`, `claude auth status` and the other helper commands run in your home folder, never in the app folder. Killed with their child processes on timeout. |
 | `tailscale` | Seconds | Status checks always; `serve` only when you turn phone access on or off. |
 | `powershell.exe` | Seconds | The server uses it for four fixed tasks: making the data folder private, making the Wi-Fi certificate, opening a sign-in terminal, and a desktop notification **(in this release)**. Inputs go in environment variables, never into the script text. |
 | Status-line script and Claude Code plugin | Per Claude Code event | Run by Claude Code itself, inside your Claude Code sessions. The plugin writes one JSON file (`claude\rate-limits.json`); the status-line script writes that file and `claude\statusline-last-run.json`. |
@@ -252,6 +255,7 @@ Connect edits `~/.claude/settings.json` (the `statusLine` entry) after backing i
 | Claude | Claude Code: live `get_usage` check, plugin, status line | [PROVIDERS.md](PROVIDERS.md#claude) |
 | OpenAI | Codex CLI `app-server`: `account/rateLimits/read` | [PROVIDERS.md](PROVIDERS.md#openai-codex-and-chatgpt-work) |
 | Gemini | Antigravity CLI: `agy -p "/usage"` and `agy -p "/credits"` | [PROVIDERS.md](PROVIDERS.md#gemini-antigravity) |
+| Grok (optional) | Grok CLI: `grok agent stdio`, `x.ai/billing` | [PROVIDERS.md](PROVIDERS.md#grok-xai) |
 | Any | Manual values you type in, labeled as such | [PROVIDERS.md](PROVIDERS.md#manual-tracking) |
 
 ## Honesty rules the code enforces

@@ -5,7 +5,7 @@ import { formatPercent, formatWhen } from '../lib/format.ts';
 import { ProviderLogo } from './ProviderLogo.tsx';
 import { Chip, cx } from './ui.tsx';
 
-const NAMES: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini' };
+const NAMES: Record<ProviderId, string> = { claude: 'Claude', openai: 'OpenAI', gemini: 'Gemini', grok: 'Grok' };
 
 function Badge({ provider, large }: { provider: ProviderId; large?: boolean }) {
   return (

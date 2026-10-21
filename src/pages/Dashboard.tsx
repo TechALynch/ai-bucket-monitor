@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { AlertsPayload, AppSettings, DashboardPayload, ManualEntry, ProviderId } from '../../shared/types.ts';
+import { PROVIDER_IDS } from '../../shared/types.ts';
 import { Header, Headline, ProviderStrip } from '../components/Header.tsx';
 import { History } from '../components/History.tsx';
 import { ManualEntryDialog } from '../components/ManualEntryDialog.tsx';
@@ -307,7 +308,7 @@ export function Dashboard({
             {data?.recommendation && <Recommendation rec={data.recommendation} now={now} />}
 
             <h2 className="sr-only">Your providers</h2>
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 2xl:grid-cols-4">
               {data
                 ? data.providers.map((p, i) => (
                     <ProviderCard
@@ -334,7 +335,7 @@ export function Dashboard({
                       }}
                     />
                   ))
-                : [0, 1, 2].map((i) => <CardSkeleton key={i} />)}
+                : PROVIDER_IDS.map((id) => <CardSkeleton key={id} />)}
             </div>
 
             {data && <History key={historyKey} load={loadHistory} />}

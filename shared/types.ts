@@ -1,9 +1,9 @@
 // Shared contract between the local server and the dashboard UI.
 // Unknown values are always `null` — never coerced to zero.
 
-export type ProviderId = 'claude' | 'openai' | 'gemini';
+export type ProviderId = 'claude' | 'openai' | 'gemini' | 'grok';
 
-export const PROVIDER_IDS: readonly ProviderId[] = ['claude', 'openai', 'gemini'];
+export const PROVIDER_IDS: readonly ProviderId[] = ['claude', 'openai', 'gemini', 'grok'];
 
 /** How a value was obtained. Only `verified` values come from an official machine-readable source. */
 export type Verification = 'verified' | 'manual' | 'fixture';

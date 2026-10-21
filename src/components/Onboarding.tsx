@@ -10,6 +10,7 @@ const WHAT: Record<ProviderId, string> = {
   claude: 'Your 5-hour and weekly limits, read through Claude Code.',
   openai: 'Your Codex limits, read through the Codex tool.',
   gemini: 'Your Gemini limits, read through Google’s Antigravity tool, or typed in by hand.',
+  grok: 'Your Grok usage pool and credits, read through xAI’s Grok CLI.',
 };
 
 function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
@@ -63,6 +64,7 @@ const CONNECT_LABEL: Record<string, string> = {
   'openai:signIn': 'Sign in to ChatGPT',
   'gemini:signIn:signed_out': 'Sign in to Gemini',
   'gemini:signIn:manual_only': 'Set up Gemini',
+  'grok:signIn': 'Sign in to Grok',
 };
 
 export function Onboarding({

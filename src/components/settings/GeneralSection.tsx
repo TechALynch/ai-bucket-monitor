@@ -58,7 +58,7 @@ export function GeneralSection({
         <PanelRow>
           <Field
             label="Refresh interval"
-            hint="Applies to Codex checks (Antigravity at most every 10 minutes). Claude has its own pace: its saved reading is picked up every minute and its live check runs about every 5 minutes. None of these checks uses your limits."
+            hint="Applies to Codex checks (Antigravity at most every 10 minutes, Grok at most every 5). Claude has its own pace: its saved reading is picked up every minute and its live check runs about every 5 minutes. None of these checks uses your limits."
           >
             {(p) => (
               <select

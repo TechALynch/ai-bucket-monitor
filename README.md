@@ -2,7 +2,7 @@
 
 **Your AI subscriptions. One place.**
 
-Developed by **AJACE Holdings LLC**. Not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or Google.
+Developed by **AJACE Holdings LLC**. Not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google or xAI.
 
 ![The AI Bucket Monitor dashboard in dark mode: a headline about the tightest limit, a recommendation, and one card each for Claude, OpenAI and Gemini with usage bars, reset countdowns and pace estimates.](docs/images/dashboard-dark.png)
 
@@ -14,7 +14,7 @@ Developed by **AJACE Holdings LLC**. Not affiliated with, endorsed by or sponsor
 
 ## Overview
 
-AI Bucket Monitor is a private dashboard that runs on your own Windows PC. It shows how much of your **Claude**, **OpenAI Codex (the limits on your ChatGPT plan)** and **Google Gemini (Antigravity)** allowances you have used, what is left, and when each limit resets. Over time it also shows a calendar of when you used them, how fast you are using the current window, and where it is best to spend next.
+AI Bucket Monitor is a private dashboard that runs on your own Windows PC. It shows how much of your **Claude**, **OpenAI Codex (the limits on your ChatGPT plan)**, **Google Gemini (Antigravity)** and, optionally, **xAI Grok** allowances you have used, what is left, and when each limit resets. Over time it also shows a calendar of when you used them, how fast you are using the current window, and where it is best to spend next.
 
 Three rules shape everything it does:
 
@@ -58,6 +58,8 @@ Status labels mean exactly this:
 | **OpenAI** (ChatGPT plans) | Codex CLI `app-server` | Codex 5-hour and weekly windows, model-specific buckets, credits, plan | Supported |
 | **Gemini** (Google AI Pro and Ultra) | Antigravity CLI (`agy`) `/usage` and `/credits` | Antigravity quota groups with their 5-hour and weekly windows (including a separate Gemini 4 Argon quota when your plan has one), AI credits | Experimental |
 | **Gemini app** | None exists | 5-hour and weekly app limits (where Gemini 4 counts on Pro) | Manual |
+| **Grok** (SuperGrok, SuperGrok Heavy, X Premium), optional | Grok CLI (`grok agent stdio`): the `x.ai/billing` request its own `/usage` screen makes | One shared usage pool (percent used, weekly or monthly reset), plan name, purchased Grok credits, on-demand spend against your cap | Experimental |
+| **Grok** per product (chat, Imagine, Voice, Build) | None exists | xAI reports only the shared pool total | Not available |
 | Any provider | You | Any limit you type in | Manual |
 | Phone push notifications | Web Push | Evaluated; nothing is sent to phones today | Planned |
 | macOS and Linux | | The app is Windows-only today | Not available |
@@ -212,13 +214,39 @@ The app talks to Codex's official `app-server` protocol using Codex's own sign-i
 
 Print-mode `/usage` and `/credits` are answered locally without starting a model turn, so checking uses no quota. The **Gemini app's** own 5-hour and weekly limits (where Gemini 4 counts on Google AI Pro) have no interface any program can read, so type them in from the app: card **⋯** menu → **Add a manual value** → **Gemini app: 5-hour limit** or **weekly limit**.
 
+### Grok (xAI)
+
+Grok is optional and **off until you turn it on**. Nothing about the other providers changes when it is off.
+
+1. On the Grok card (or in **Settings → Providers**), press **Turn on monitoring**.
+2. If the card says **Not installed**, press **Set up the Grok CLI**. A visible terminal runs xAI's official installer (`irm https://x.ai/cli/install.ps1 | iex`; it puts `grok.exe` in `%USERPROFILE%\.grok\bin` and adds that folder to your PATH), then `grok login`. You can read that script first, or [install the Grok CLI yourself](https://docs.x.ai/build/overview).
+3. Sign in **with your Grok account** (SuperGrok or X Premium) in the browser window `grok login` opens. Do not use an xAI API key: API billing is separate from your subscription and is never shown as subscription usage.
+4. Press **Refresh** on the Grok card. **Sign in to Grok** (on the card when signed out, and **Sign in again** in its **⋯** menu and in Settings) runs `grok login` again. **Disconnect** (Settings) or **Turn off monitoring** (card menu) stops the checks and clears the saved readings; it does not sign the Grok CLI out. Run `grok logout` for that.
+
+**How it is read.** xAI publishes no API for subscription usage (the [xAI Management API](https://docs.x.ai/developers/rest-api-reference/management) covers API teams only). The Grok CLI's own `/usage` screen gets your usage through a request in its agent mode, `x.ai/billing`. The app starts `grok agent stdio`, sends the protocol's `initialize` and then that one request, and closes it. It never creates a session or sends a prompt, so checking uses none of your allowance. The CLI uses its own saved sign-in. This app never reads `~/.grok/auth.json` or any token, and it leaves any `XAI_API_KEY` out of the CLI's environment so that only your Grok account sign-in is used. `x.ai/billing` is in xAI's open-source CLI ([xai-org/grok-build](https://github.com/xai-org/grok-build), `extensions/billing.rs`) but not in xAI's user documentation, which is why Grok is labelled **Experimental**: a CLI update could change it, and the card then says the reply changed format instead of showing numbers. Checks run at most every 5 minutes.
+
+**What you see.**
+
+- **Weekly usage** (or **Monthly**, if that is what your account reports): the shared pool's percent used and left, its reset time and a countdown. xAI says chat, Imagine, Voice, Build and API use through your subscription all draw from [one shared pool](https://docs.x.ai/grok/faq), so it is shown as one meter. On accounts where xAI reports the pool as Grok Build credits only, the meter is labelled that way.
+- **Plan** (for example SuperGrok Heavy), as the CLI reports it.
+- **Grok credits**: the purchased credit balance, when xAI reports one. It also appears on the **Credits** tab.
+- **On-demand spend** against the cap you set, when on-demand billing is turned on for your account.
+- Freshness, the last successful check and the connection status, as on every card. If a check fails, the last reading stays, faded and labelled **Stale**, with the reason.
+
+**Limitations.**
+
+- No per-product split (chat, Imagine, Voice, Build): the CLI reports only the pool total, and nothing is estimated.
+- No message or token counts: xAI publishes allowances only as percentages of each plan.
+- xAI API keys (console.x.ai) are not supported. Their billing is separate.
+- So far tested only against demo data and a simulated CLI. Whether every plan (in particular X Premium bought through x.com) reports its pool to the Grok CLI is not yet confirmed.
+
 ## Usage monitoring
 
 - **Cards.** One per provider: each limit with percent used, a bar, time to reset (both "in 2h 13m" and the clock time), and its label for freshness. A tick on the bar marks how much of the window's time has already passed, so you can see whether you are ahead of or behind an even pace.
 - **Headline.** The most pressing limit, in plain words.
 - **Pace.** For provider-reported windows with a known reset, an estimate of where the window ends or when it may fill, based on the recent rate, with a confidence level. It stays silent with too few readings, for stale readings and for manual values.
 - **Where to spend next.** The provider with the most room in its tightest reliable window. It never compares manual or stale values as if current, and it states that providers' limits are different sizes.
-- **Refresh.** Automatic by default. **Settings → General** sets the interval (2 to 60 minutes) or turns checking off. Claude has its own pace: its plugin and status-line readings are picked up every minute, and its live check (Claude Code's own `/usage` data) runs about every 5 minutes. Codex follows your interval. Antigravity is checked at most every 10 minutes. None of these checks uses your limits. A provider with no live source (for example Gemini before the Antigravity CLI is installed) is only re-checked once an hour, to notice when one appears.
+- **Refresh.** Automatic by default. **Settings → General** sets the interval (2 to 60 minutes) or turns checking off. Claude has its own pace: its plugin and status-line readings are picked up every minute, and its live check (Claude Code's own `/usage` data) runs about every 5 minutes. Codex follows your interval. Antigravity is checked at most every 10 minutes, and Grok at most every 5. None of these checks uses your limits. A provider with no live source (for example Gemini before the Antigravity CLI is installed) is only re-checked once an hour, to notice when one appears.
 - **Background monitoring.** With the installer, the tray icon keeps the server running when the browser is closed. Its menu has Open dashboard, Pause or Resume monitoring, Start with Windows, Open data folder, About AI Bucket Monitor and Exit. Its tooltip says how many providers are live. Closing the browser never stops monitoring; only Exit does.
 - **From Claude Code (optional).** The `/aiusage` skill opens the dashboard, shows the phone link, prints your usage in the chat, and can start or stop the app (`/aiusage start`, `/aiusage stop`). `/aiusage status` shows usage only. `/aiusage wifi` and `/aiusage wifi-off` turn home Wi-Fi access on or off without asking for your password: they run as your Windows account, and phones still need the password to sign in. The skill needs Node.js 24.7 or newer on your PATH, because it runs the app's command-line tool. Install it with `npm run install-skill` from a source checkout; `npm run install-skill -- --remove` removes it.
 
@@ -358,6 +386,7 @@ Cloudflare Tunnel was evaluated and is not offered ([docs/REMOTE-ACCESS.md](docs
 | `monitor.db` | Password hash, sessions, settings, last readings, 90 days of readings, 400 days of daily summaries, alerts, manual values |
 | `claude\` | Readings recorded by the Claude Code plugin and status line, and your previous status-line command so it can be restored |
 | `gemini\` | The last Antigravity CLI output (email addresses removed), and an empty working folder for its checks |
+| `grok\` | An empty working folder for Grok CLI checks (nothing from the CLI is saved there) |
 | `wifi\` | The home Wi-Fi certificate, its private key and that key's passphrase; created the first time you turn Wi-Fi access on and kept until you delete the folder |
 | `backups\` | Copies of your Claude Code `settings.json` made before each change (these hold whatever else is in that file), and database backups |
 | `logs\` | Server and tray logs |
@@ -377,8 +406,14 @@ A consistent database backup is saved once a day in `backups\` (the newest seven
 - **Claude says "Waiting for data".** Start a new Claude Code chat and send a message; the reading appears after its reply. For readings at any time, sign in to Claude Code from the Claude card.
 - **OpenAI says "Refresh failed".** Run `codex login status`. Codex may need an update (`npm install -g @openai/codex`) or a new sign-in.
 - **Gemini shows "Links only".** Install the Antigravity CLI so `agy` is on your PATH, then press Refresh.
-- **A card says Signed out.** On the PC, press the card's sign-in button (**Sign in with Claude**, **Sign in with ChatGPT** or **Sign in to Antigravity CLI**). A terminal runs the provider's own sign-in; finish it there, then press **Refresh**. A phone can't start it.
+- **A card says Signed out.** On the PC, press the card's sign-in button (**Sign in with Claude**, **Sign in with ChatGPT**, **Sign in to Antigravity CLI** or **Sign in to Grok**). A terminal runs the provider's own sign-in; finish it there, then press **Refresh**. A phone can't start it.
 - **A card still says Not installed after you installed Claude Code or Codex.** The app looks for them on the PATH it had when it started. Choose **Exit** in the tray menu (or **Stop AI Bucket Monitor** in the Start menu), then start the app again.
+- **Grok says Not installed after you installed the Grok CLI.** xAI's installer adds `%USERPROFILE%\.grok\bin` to your PATH for new programs only. The app also looks in that folder, so press **Refresh**. If it still says Not installed, run `grok --version` in a new terminal, then restart the app (tray **Exit**, then start it again). To use a copy somewhere else, set the user environment variable `ABM_GROK_PATH` to the full path of `grok.exe`.
+- **Grok says Signed out, or that the sign-in has expired.** Press **Sign in to Grok** on the card (it runs `grok login`), finish in the browser, then press **Refresh**.
+- **Grok says it is signed in with an xAI API key.** Subscription usage needs a grok.com sign-in. Press **Sign in again** in the card's **⋯** menu (or run `grok login`) and sign in with your Grok account.
+- **Grok says "xAI is rate-limiting usage checks".** The app backs off on its own (15 minutes, doubling up to an hour) and keeps your last reading, marked stale. Nothing to do.
+- **Grok says "This Grok CLI version does not report usage" or "Grok's usage reply changed format".** Run `grok update`. If it persists, xAI changed the CLI: [report it](https://github.com/TechALynch/ai-bucket-monitor/issues/new/choose) so the app can be updated.
+- **Grok says it did not report a usage allowance.** The signed-in account has no Grok plan with usage limits (a free account, for example). Check **Settings → Usage** on grok.com.
 - **The activity calendar is mostly empty.** History is built from the readings recorded on this PC from the day you started it. Hatched squares are days with no reading.
 - **No desktop notification appeared.** Turn on **Show desktop notifications**, press **Send a test notification**, and check Windows notification settings (for AI Bucket Monitor, or for Windows PowerShell when the tray app is not running) and Focus assist. Alerts need the app running.
 - **Phone access keeps saying Tailscale Serve is turned off.** Usually the PC and the browser you approved HTTPS in are signed in to different Tailscale accounts. See [If it keeps saying "Tailscale Serve is turned off for your tailnet"](#if-it-keeps-saying-tailscale-serve-is-turned-off-for-your-tailnet) for how to check and fix it.
@@ -388,7 +423,7 @@ A consistent database backup is saved once a day in `backups\` (the newest seven
 
 ## Frequently asked questions
 
-**Does checking my usage use my limits?** No. Claude: only control requests, never a prompt, and it pauses if a check ever shows model use. Codex: only account and rate-limit reads. Gemini: print-mode `/usage` and `/credits` are answered locally without a model turn, and checking pauses if that ever changes.
+**Does checking my usage use my limits?** No. Claude: only control requests, never a prompt, and it pauses if a check ever shows model use. Codex: only account and rate-limit reads. Gemini: print-mode `/usage` and `/credits` are answered locally without a model turn, and checking pauses if that ever changes. Grok: only the agent protocol's `initialize` and the CLI's billing read; no session is created and no prompt is sent.
 
 **Is any of my data sent anywhere?** Not to AJACE Holdings LLC or to any service the project runs: there is no telemetry and no cloud service. Your usage comes from each provider's own tool, which contacts its provider with your own sign-in. The app asks those tools for your usage every few minutes, which is traffic they would not otherwise make. The only other request is the update check, and only if you press the button. If you turn on phone access, your phone reaches the dashboard over your own Tailscale network.
 
@@ -396,7 +431,7 @@ A consistent database backup is saved once a day in `backups\` (the newest seven
 
 **Can I use it on macOS or Linux?** Not today. The tray host, installer, launcher scripts and the data-folder permission lock are Windows-specific.
 
-**Does it track the API or pay-as-you-go usage?** No. It reads plan limits. If Claude Code or Codex is signed in with an API key, plan limits do not apply and the card is manual-only. The separately billed OpenAI and Gemini APIs are not included.
+**Does it track the API or pay-as-you-go usage?** No. It reads plan limits. If Claude Code, Codex or the Grok CLI is signed in with an API key, plan limits do not apply and the card is manual-only. The separately billed OpenAI, Gemini and xAI APIs are not included.
 
 **Can I see my usage when the PC is off?** No. The dashboard lives on your PC and readings are collected only while it is on and the app is running. A gap in history means nothing was recorded, never zero.
 

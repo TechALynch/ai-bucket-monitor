@@ -44,6 +44,7 @@
   --gemini-a: #4796e3;
   --gemini-b: #9177c7;
   --gemini-c: #ca6673;
+  --grok: #3dbf9a;
 
   --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -18px rgb(0 0 0 / 0.65);
   --radius-card: 14px;
@@ -73,6 +74,7 @@
   --manual: #6a59b8;
 
   --openai: #121a25;
+  --grok: #0f8565;
   --shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 8px 24px -16px rgb(16 24 40 / 0.18);
 }
 
@@ -98,6 +100,7 @@
     --idle: #8a96a8;
     --manual: #6a59b8;
     --openai: #121a25;
+    --grok: #0f8565;
     --shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 8px 24px -16px rgb(16 24 40 / 0.18);
   }
 }
@@ -120,6 +123,7 @@
   --color-manual: var(--manual);
   --color-claude: var(--claude);
   --color-openai: var(--openai);
+  --color-grok: var(--grok);
   --color-focus: var(--focus);
   --font-sans: 'Archivo Variable', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
   --radius-card: var(--radius-card);
@@ -490,6 +494,9 @@
   }
   .brand-rule-gemini {
     background: linear-gradient(90deg, var(--gemini-a), var(--gemini-b), var(--gemini-c));
+  }
+  .brand-rule-grok {
+    background: var(--grok);
   }
 
   .skeleton {

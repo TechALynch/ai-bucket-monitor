@@ -66,7 +66,7 @@ export function ProvidersSection({
                     Reconnect
                   </Button>
                 )}
-                {(p.provider === 'claude' || p.provider === 'openai') && p.connection !== 'disabled' && (
+                {(p.provider === 'claude' || p.provider === 'openai' || p.provider === 'grok') && p.connection !== 'disabled' && (
                   <Button size="sm" busy={busy === `${p.provider}-signIn`} onClick={() => void act(p.provider, 'signIn')}>
                     Sign in again
                   </Button>

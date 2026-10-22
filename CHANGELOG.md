@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.0-beta.2] - not yet published
+
+### Fixed
+
+- **Fixed: console window briefly flashing on Windows while usage refreshes.** The Gemini check (`agy -p "/usage"`) let the Antigravity CLI start its background updater, at most every 15 minutes. The updater runs with no console, so the `agy --version` it starts got a new console window of its own, which Windows Terminal (the default terminal on Windows 11) showed for about half a second. The checks now run agy with `AGY_CLI_DISABLE_AUTO_UPDATE=true`; agy still updates itself when you run it. A test now fails if a process the server, the status line or the tray program starts could open a console window (the provider sign-in terminal is the one intended window).
+
 ## [1.0.0-beta.1] - not yet published
 
 The first pre-release. It is everything below plus the baseline. Release notes: [docs/releases/v1.0.0-beta.1.md](docs/releases/v1.0.0-beta.1.md).

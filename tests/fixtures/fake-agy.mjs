@@ -2,12 +2,14 @@
 // Fake Antigravity CLI for tests. Replies follow the real agy 1.3.2 print-mode JSON shapes.
 // FAKE_AGY_MODE: ok | turn (answers with a model turn, as a misrouted prompt would) | fail (error on stderr, exit 1) | abort-trace | signed-out
 //   | silent (exit 1, no output) | json-error (an error reply on stdout showing 0 turns, exit 1) | credits-turn
-// Each invocation appends its arguments to FAKE_AGY_LOG when set.
+// Each invocation appends its arguments to FAKE_AGY_LOG when set, and AGY_CLI_DISABLE_AUTO_UPDATE to
+// FAKE_AGY_ENV_LOG.
 import { appendFileSync } from 'node:fs';
 
 const mode = process.env.FAKE_AGY_MODE || 'ok';
 const args = process.argv.slice(2);
 if (process.env.FAKE_AGY_LOG) appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify(args) + '\n');
+if (process.env.FAKE_AGY_ENV_LOG) appendFileSync(process.env.FAKE_AGY_ENV_LOG, JSON.stringify(process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? null) + '\n');
 const cmd = args[args.indexOf('-p') + 1];
 
 const local = { conversation_id: '', status: 'SUCCESS', duration_seconds: 0, num_turns: 0, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } };

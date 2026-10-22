@@ -113,7 +113,7 @@ Only account and rate-limit read methods are called. The client never sends a me
 
 ### Commands used
 
-`agy -p "/usage" --output-format json --print-timeout 30s`, then `agy -p "/credits" ...` only after `/usage` answered cleanly and locally. Arguments go straight to the program with no shell, from an empty folder (`gemini\cwd`), with a 45 second limit. `agy` is found on PATH, in `%LOCALAPPDATA%\agy\bin\agy.exe`, or through `ABM_AGY_PATH`. If `agy` is not installed, the Gemini card offers a button that runs Google's official installer in a visible terminal.
+`agy -p "/usage" --output-format json --print-timeout 30s`, then `agy -p "/credits" ...` only after `/usage` answered cleanly and locally. Arguments go straight to the program with no shell, from an empty folder (`gemini\cwd`), with a 45 second limit and `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Without that variable agy starts its background updater (at most every 15 minutes); the updater has no console, so on Windows the `agy --version` it runs gets a new console window, which flashed on screen. agy 1.4.5 accepts only `true` (`1` still starts the updater). agy still updates itself when you run it. `agy` is found on PATH, in `%LOCALAPPDATA%\agy\bin\agy.exe`, or through `ABM_AGY_PATH`. If `agy` is not installed, the Gemini card offers a button that runs Google's official installer in a visible terminal.
 
 ### Buckets
 

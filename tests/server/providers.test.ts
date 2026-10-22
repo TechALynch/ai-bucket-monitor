@@ -253,6 +253,18 @@ describe('Gemini adapter against a fake agy', () => {
     expect(calls[0]).toContain('--print-timeout');
   });
 
+  it("turns off agy's background updater, whose child gets a visible console on Windows", async () => {
+    const envLog = path.join(tempDir(), 'agy-env.log');
+    process.env.FAKE_AGY_ENV_LOG = envLog;
+    try {
+      const r = await geminiAdapter.refresh({ config, db: openDb(':memory:'), manual: true, now: new Date() });
+      expect(r.connection).toBe('connected');
+      expect(readFileSync(envLog, 'utf8').trim().split('\n')).toEqual(['"true"', '"true"']);
+    } finally {
+      delete process.env.FAKE_AGY_ENV_LOG;
+    }
+  });
+
   it('pauses itself after a reply that spent a model turn, and stops calling the CLI', async () => {
     const db = openDb(':memory:');
     process.env.FAKE_AGY_MODE = 'turn';

@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.0-beta.2] - not yet published
+
 ### Added
 
 - **Grok (xAI), optional and off by default.** Reads a Grok subscription's shared usage pool (percent used, weekly or monthly reset), the plan name, purchased Grok credits and on-demand spend through xAI's Grok CLI (`grok agent stdio`, the `x.ai/billing` request its own `/usage` screen makes), using the CLI's own grok.com sign-in. Experimental: the request is in xAI's open-source CLI but not in its user documentation. xAI API-key billing is never shown as subscription usage. The card's setup button runs xAI's official installer and `grok login` in a visible terminal. Rate-limited checks back off for 15 minutes to an hour, keeping the last reading marked stale.
@@ -16,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - **Dollar balances read as dollars** on cards (for example "$12.50 left", where it said "12.5 usd left").
+
+### Fixed
+
+- **Fixed: console window briefly flashing on Windows while usage refreshes.** The Gemini check (`agy -p "/usage"`) let the Antigravity CLI start its background updater, at most every 15 minutes. The updater runs with no console, so the `agy --version` it starts got a new console window of its own, which Windows Terminal (the default terminal on Windows 11) showed for about half a second. The checks now run agy with `AGY_CLI_DISABLE_AUTO_UPDATE=true`; agy still updates itself when you run it. A test now fails if a process the server, the status line or the tray program starts could open a console window (the provider sign-in terminal is the one intended window).
 
 ## [1.0.0-beta.1] - not yet published
 

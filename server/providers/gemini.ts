@@ -470,12 +470,17 @@ export const geminiAdapter: ProviderAdapter = {
     const printArgs = (cmd: string) => ['-p', cmd, '--output-format', 'json', '--print-timeout', '30s'];
     // Run in an empty folder of our own, so the CLI never picks up a project or workspace.
     const agyCwd = ensureDir(path.join(ctx.config.dataDir, 'gemini', 'cwd'));
+    // Without this, agy starts its background updater (at most every 15 minutes). The updater runs
+    // with no console, so on Windows the `agy --version` it starts gets a new, visible console window:
+    // a terminal that flashes up while usage refreshes. The CLI still updates itself when the person
+    // runs it. agy 1.4.5 accepts only "true" here ("1" still starts the updater).
+    const agyEnv = { ...process.env, NO_COLOR: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
     // Pausing always starts the no-answer count afresh.
     const pause = (detail: string) => {
       kvSet(ctx.db, TURN_LATCH_KEY, { at: observedAt, detail });
       kvSet(ctx.db, NO_ANSWER_KEY, null);
     };
-    const usageRes = await runCommand(agy, printArgs('/usage'), 45000, { cwd: agyCwd });
+    const usageRes = await runCommand(agy, printArgs('/usage'), 45000, { cwd: agyCwd, env: agyEnv });
     const usageJsonRaw = tryJson(usageRes.stdout);
     const usageTurn = spentTurn(usageJsonRaw);
     if (usageTurn) {
@@ -495,7 +500,7 @@ export const geminiAdapter: ProviderAdapter = {
     let credits: Allowance | null = null;
     let creditsTurn: string | null = null;
     if (usage.length) {
-      creditsRes = await runCommand(agy, printArgs('/credits'), 45000, { cwd: agyCwd });
+      creditsRes = await runCommand(agy, printArgs('/credits'), 45000, { cwd: agyCwd, env: agyEnv });
       const creditsJsonRaw = tryJson(creditsRes.stdout);
       creditsTurn = spentTurn(creditsJsonRaw);
       if (creditsTurn) pause(creditsTurn);

@@ -72,9 +72,8 @@ export function AboutSection({ laptop, now }: { laptop: boolean; now: Date }) {
             </div>
           </dl>
           <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-3">
-            Not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google or xAI. Claude, ChatGPT, Codex, Gemini, Antigravity and Grok
-            are trademarks of their owners, named here only to identify the services this app reads; the symbols beside them are
-            generic icons, not their logos.
+            Not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google or xAI. Claude, ChatGPT, Codex, Gemini, Antigravity,
+            Grok and their logos belong to their owners and are shown only to name the services this app reads.
           </p>
         </PanelRow>
         <PanelRow>

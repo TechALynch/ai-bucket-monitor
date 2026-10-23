@@ -290,7 +290,7 @@ function Get-PackageJson([string]$Name) {
 # The packages Vite bundles into dist\ are devDependencies of the project, so they are not in the
 # production node_modules; their licenses still have to travel with the bundle.
 # tailwindcss is listed because its base styles are compiled into the dashboard's CSS.
-$bundledRoots = @('react', 'react-dom', 'lucide-react', 'radix-ui', '@fontsource-variable/archivo', 'tailwindcss')
+$bundledRoots = @('react', 'react-dom', 'lucide-react', 'radix-ui', '@fontsource-variable/archivo', 'simple-icons', 'tailwindcss')
 $seen = New-Object 'System.Collections.Generic.HashSet[string]'
 $queue = New-Object 'System.Collections.Generic.Queue[string]'
 foreach ($r in $bundledRoots) { $queue.Enqueue($r) }
@@ -326,6 +326,13 @@ while ($queue.Count -gt 0) {
   [void]$notices.AppendLine('')
   $count++
 }
+# The Grok mark's path data is copied from LobeHub's icon set (not an npm dependency), so its license is added by hand.
+[void]$notices.AppendLine('------------------------------------------------------------------------')
+[void]$notices.AppendLine('lobe-icons (Grok mark path data, github.com/lobehub/lobe-icons)  (MIT)')
+[void]$notices.AppendLine('------------------------------------------------------------------------')
+[void]$notices.AppendLine((Get-Content -LiteralPath (Join-Path $Root 'assets\licenses\lobe-icons-LICENSE.txt') -Raw).TrimEnd())
+[void]$notices.AppendLine('')
+$count++
 $noticesOut = Join-Path $StageDir 'THIRD-PARTY-NOTICES.txt'
 [IO.File]::WriteAllText($noticesOut, ($notices.ToString() -replace "`r?`n", "`r`n"), (New-Object Text.UTF8Encoding($false)))
 Write-Ok ($count.ToString() + ' packages listed')

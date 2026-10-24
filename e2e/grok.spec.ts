@@ -58,6 +58,8 @@ test.describe('Grok with usage', () => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`${s.url}/#/credits`);
     await expect(page.getByTestId('credit-grok.credits').getByTestId('credit-figure')).toContainText('12.50');
+    // API usage is a link straight to the xAI console, listed apart from the subscription's credits.
+    await expect(page.getByTestId('credits-grok-untracked').getByRole('link', { name: /xAI API usage/ })).toHaveAttribute('href', 'https://console.x.ai/team/default/usage');
     await shoot(page, 'grok-credits-desktop-dark');
 
     await page.goto(`${s.url}/#/`);

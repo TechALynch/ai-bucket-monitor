@@ -39,7 +39,7 @@ A search of `server/`, `src/`, `bridge/`, `claude-plugin/`, `shared/`, `index.ht
 | `claude.ai`, `support.claude.com`, `code.claude.com` | Links: your Claude usage page, a help article, Claude Code install instructions. |
 | `chatgpt.com`, `developers.openai.com`, `platform.openai.com` | Links: Codex usage dashboard, Codex install and pricing pages, API usage. |
 | `gemini.google.com`, `support.google.com`, `one.google.com`, `aistudio.google.com`, `antigravity.google` | Links: Gemini app, usage-limit help, Google One AI activity, AI Studio limits, Antigravity docs and plans. `antigravity.google/cli/install.ps1` is also the installer the Gemini setup button runs in your terminal. |
-| `grok.com`, `docs.x.ai`, `console.x.ai`, `x.ai` | Links: Grok's usage settings, the Grok usage FAQ and plan pages, Grok CLI install instructions, the xAI console. `x.ai/cli/install.ps1` is also the installer the Grok setup button runs in your terminal. The Grok CLI itself contacts `cli-chat-proxy.grok.com`; that host is not in this app's source. |
+| `grok.com`, `docs.x.ai`, `console.x.ai`, `x.ai` | Links: Grok's usage settings, the Grok usage FAQ and plan pages, Grok CLI install instructions, xAI API usage in the console (`console.x.ai/team/default/usage`). `x.ai/cli/install.ps1` is also the installer the Grok setup button runs in your terminal. The Grok CLI itself contacts `cli-chat-proxy.grok.com`; that host is not in this app's source. |
 | `tailscale.com`, `login.tailscale.com` | A download link, and Tailscale's own "enable Serve" link, shown only when Tailscale itself returns one. |
 | `www.w3.org`, `schemas.microsoft.com` | XML namespace names inside `public/favicon.svg` and `desktop/AIBucketMonitor.manifest`. They identify file formats and are never requested. |
 

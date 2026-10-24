@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **The Grok card and the Credits tab link straight to xAI API usage** in the xAI console, labelled as API usage, separate from the Grok subscription.
 - **Providers are shown with their own logos again** (Claude, OpenAI, Gemini and Grok), instead of neutral symbols. Settings → About still says the app is not affiliated with any of them.
 - **Dollar balances read as dollars** on cards (for example "$12.50 left", where it said "12.5 usd left").
 

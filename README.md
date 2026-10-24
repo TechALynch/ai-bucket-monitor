@@ -238,7 +238,7 @@ Grok is optional and **off until you turn it on**. Nothing about the other provi
 
 - No per-product split (chat, Imagine, Voice, Build): the CLI reports only the pool total, and nothing is estimated.
 - No message or token counts: xAI publishes allowances only as percentages of each plan.
-- xAI API keys (console.x.ai) are not supported. Their billing is separate.
+- xAI API keys (console.x.ai) are not supported. Their billing is separate. The card's **xAI API usage** link (also on the **Credits** tab) opens your API usage in the xAI console (`console.x.ai/team/default/usage`, which opens the team you are signed in to); it is never counted as subscription usage.
 - So far tested only against demo data and a simulated CLI. Whether every plan (in particular X Premium bought through x.com) reports its pool to the Grok CLI is not yet confirmed.
 
 ## Usage monitoring

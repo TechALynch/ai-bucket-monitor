@@ -176,7 +176,7 @@ The reply's numbers follow proto3 JSON, which leaves out zero values: a `{}` amo
 
 - Usage per product (chat, Imagine, Voice, Build). xAI counts them against [one shared pool](https://docs.x.ai/grok/faq). The backend may send a per-product figure, but the CLI does not pass it on, and nothing is estimated.
 - Message or token counts. xAI publishes allowances only as percentages of each plan.
-- xAI API (console.x.ai) usage and billing: separate from the subscription.
+- xAI API (console.x.ai) usage and billing: separate from the subscription. The card and the Credits tab link to it (`console.x.ai/team/default/usage`); nothing from it is read.
 
 ### How often, and how fresh
 

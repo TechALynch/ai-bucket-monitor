@@ -266,6 +266,16 @@ describe('Grok adapter against a fake CLI', () => {
     expect(r.links[0]?.label).toBe('Install the Grok CLI');
   });
 
+  it('links to xAI API usage for whoever is signed in, kept apart from the subscription', async () => {
+    const r = await run();
+    const api = 'https://console.x.ai/team/default/usage';
+    expect(r.links).toContainEqual({ label: 'xAI API usage', url: api });
+    // The Credits tab shows this item (it is about billing), with the same link.
+    expect(r.unsupported.find((u) => /xAI API/.test(u.label))?.link).toEqual({ label: 'xAI API usage', url: api });
+    // No team id is built in: "default" opens the signed-in person's own team.
+    expect(JSON.stringify([r.links, r.unsupported])).not.toMatch(/team\/[0-9a-f]{8}-/);
+  });
+
   it('keeps the last successful reading, marked stale, when a refresh fails', async () => {
     const monitorDb = openDb(':memory:');
     const monitorConfig = loadConfig({ dataDir: tempDir(), fixtureScenario: null, disableProviderProcesses: false });

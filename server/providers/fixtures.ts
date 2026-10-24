@@ -168,10 +168,11 @@ function grok(s: FixtureScenario, now: Date, call: number): AdapterResult {
   const links = [
     { label: 'Grok usage (Settings → Usage)', url: 'https://grok.com/' },
     { label: 'Grok usage FAQ', url: 'https://docs.x.ai/grok/faq' },
+    { label: 'xAI API usage', url: 'https://console.x.ai/team/default/usage' },
   ];
   const unsupported = [
     { label: 'Usage per product (chat, Imagine, Voice, Build)', why: 'Grok reports only the shared pool total.', link: { label: 'Grok usage FAQ', url: 'https://docs.x.ai/grok/faq' } },
-    { label: 'xAI API (console.x.ai) billing', why: 'Billed separately from Grok subscriptions.', link: { label: 'xAI console', url: 'https://console.x.ai/' } },
+    { label: 'xAI API (console.x.ai) usage and billing', why: 'Billed separately from Grok subscriptions.', link: { label: 'xAI API usage', url: 'https://console.x.ai/team/default/usage' } },
   ];
   if (s === 'empty') {
     return baseResult({ connection: 'not_installed', connectionDetail: "The Grok CLI is not installed. Install xAI's Grok CLI and sign in with your Grok account to read your usage.", links, unsupported });

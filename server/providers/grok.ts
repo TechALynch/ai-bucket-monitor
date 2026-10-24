@@ -11,7 +11,8 @@ const LINKS = {
   usage: 'https://grok.com/',
   cli: 'https://docs.x.ai/build/overview',
   pricing: 'https://docs.x.ai/x-subscription/pricing',
-  api: 'https://console.x.ai/',
+  // xAI's console takes "default" for the signed-in person's team, so no team id is needed.
+  apiUsage: 'https://console.x.ai/team/default/usage',
 };
 
 const SOURCE: DataSource = {
@@ -262,14 +263,15 @@ export const grokAdapter: ProviderAdapter = {
           link: { label: 'Plans and included usage', url: LINKS.pricing },
         },
         {
-          label: 'xAI API (console.x.ai) billing',
+          label: 'xAI API (console.x.ai) usage and billing',
           why: 'API keys are billed separately from Grok subscriptions, so API spend is intentionally not mixed in here.',
-          link: { label: 'xAI console', url: LINKS.api },
+          link: { label: 'xAI API usage', url: LINKS.apiUsage },
         },
       ],
       links: [
         { label: 'Grok usage (Settings → Usage)', url: LINKS.usage },
         { label: 'Grok usage FAQ', url: LINKS.faq },
+        { label: 'xAI API usage', url: LINKS.apiUsage },
       ],
       error: null,
       sourceDetails: [],

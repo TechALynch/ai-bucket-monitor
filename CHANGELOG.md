@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Says when the phone isn't connected to Tailscale.** With phone access on, Settings → Access now tells a phone that has Tailscale switched off apart from one that is connected ("No phone is connected to Tailscale right now…", with **Check again**), lists switching Tailscale on as a setup step, and explains how to keep it connected (iPhone: VPN On Demand; Android: battery Unrestricted and Always-on VPN where offered). `/aiusage phone` says the same, and the README's troubleshooting covers it, including Tailscale DNS and Android's Private DNS.
+
 ### Security
 
 - **Provider errors are scrubbed for every provider.** Error text from Claude Code, Codex, Antigravity and Grok has bearer tokens, key- or token-shaped strings and e-mail addresses removed before it is written to `server.log`, stored or shown on a card (before, only Grok's was).

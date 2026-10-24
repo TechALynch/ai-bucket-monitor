@@ -195,12 +195,18 @@ describe('local summary for the skill', () => {
     const on: LocalSummary = {
       ...data,
       phone: { enabled: true, host: 'laptop.tail1234.ts.net', scheme: 'https', url: 'https://laptop.tail1234.ts.net/', enabledAt: null },
-      tailscale: { installed: true, running: true, dnsName: 'laptop.tail1234.ts.net', peerOses: ['windows'], funnel: false, funnelUnknown: false, account: null, httpsEnabled: true, detail: '' },
+      tailscale: { installed: true, running: true, dnsName: 'laptop.tail1234.ts.net', peerOses: ['windows'], phonesOnline: 0, funnel: false, funnelUnknown: false, account: null, httpsEnabled: true, detail: '' },
     };
     const text = formatPhone(on).join('\n');
     expect(text).toContain('Phone link: https://laptop.tail1234.ts.net/');
     expect(text).toContain('No phone has joined your tailnet yet.');
     expect(text).toMatch(/[▀▄█]/);
+    // A phone that joined but has Tailscale switched off can't open the link: say how to fix it.
+    const off = formatPhone({ ...on, tailscale: { ...on.tailscale!, peerOses: ['windows', 'android'], phonesOnline: 0 } }).join('\n');
+    expect(off).toContain('No phone is connected to Tailscale right now');
+    expect(off).not.toContain('No phone has joined');
+    const connected = formatPhone({ ...on, tailscale: { ...on.tailscale!, peerOses: ['windows', 'android'], phonesOnline: 1 } }).join('\n');
+    expect(connected).not.toMatch(/No phone (is connected|has joined)/);
   });
 });
 

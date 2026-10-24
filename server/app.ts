@@ -595,7 +595,7 @@ export function createApp(deps: AppDeps) {
 
   // Demo mode never touches the real Tailscale (tests can still point ABM_TAILSCALE_PATH at a fake).
   const simulateTailscale = () => Boolean(config.fixtureScenario) && !process.env.ABM_TAILSCALE_PATH;
-  const DEMO_TAILSCALE: TailscaleStatus = { installed: true, running: true, dnsName: 'demo-laptop.example.ts.net', peerOses: ['iOS'], funnel: false, funnelUnknown: false, account: 'demo@example.com', httpsEnabled: true, detail: 'Demo mode.' };
+  const DEMO_TAILSCALE: TailscaleStatus = { installed: true, running: true, dnsName: 'demo-laptop.example.ts.net', peerOses: ['iOS'], phonesOnline: 1, funnel: false, funnelUnknown: false, account: 'demo@example.com', httpsEnabled: true, detail: 'Demo mode.' };
 
   app.get('/api/access', async (c) => {
     const access = getAccess(db);

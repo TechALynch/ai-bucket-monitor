@@ -322,10 +322,35 @@ export function AccessSection({
                   ) : null}
                   .
                 </li>
+                <li>
+                  Switch Tailscale on in that app, so it says Connected. The address opens only while it is on.
+                </li>
                 <li>Scan the code or open the address in your phone's browser.</li>
                 <li>Sign in with your dashboard password.</li>
               </ol>
-              {!phoneOnTailnet && <p className="text-ink-3">No phone has joined your tailnet yet.</p>}
+              {!phoneOnTailnet ? (
+                <p className="text-ink-3">No phone has joined your tailnet yet.</p>
+              ) : ts.phonesOnline === 0 ? (
+                <div data-testid="phone-offline">
+                  <Notice>
+                    No phone is connected to Tailscale right now, so the address won't open on it. Open the Tailscale app on your phone
+                    and switch it on.
+                    <Button className="ml-2" size="sm" variant="ghost" onClick={() => void onReload()}>
+                      Check again
+                    </Button>
+                  </Notice>
+                </div>
+              ) : (
+                <p className="text-ink-3" data-testid="phone-online">
+                  {ts.phonesOnline === 1 ? 'A phone is' : `${ts.phonesOnline} phones are`} connected to Tailscale right now.
+                </p>
+              )}
+              <p className="text-ink-3" data-testid="phone-keep-connected">
+                To have Tailscale reconnect by itself: on an iPhone, turn on VPN On Demand in the Tailscale app (tap your profile
+                picture). On Android, set Settings → Apps → Tailscale → Battery to Unrestricted, and turn on Always-on VPN for Tailscale
+                if your phone offers it (Settings → Network &amp; internet → VPN). Only one VPN can be on at a time, so another VPN app
+                switches Tailscale off.
+              </p>
               {phone.scheme === 'http' && (
                 <p className="text-ink-3">
                   Uses http inside your tailnet because HTTPS certificates are off for it; Tailscale still encrypts the

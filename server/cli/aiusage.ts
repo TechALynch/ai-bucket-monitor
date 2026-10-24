@@ -368,6 +368,9 @@ export function formatPhone(s: LocalSummary): string[] {
   const lines = [`Phone link: ${s.phone.url}`, 'Open it on a phone that has the Tailscale app connected to the same account, then sign in with your dashboard password.'];
   if (ts && !ts.running) lines.push(`Warning: Tailscale isn't connected on the laptop right now (${ts.detail}), so the link won't open until it is.`);
   if (ts && ts.running && !ts.peerOses.some((os) => /ios|android/i.test(os))) lines.push('No phone has joined your tailnet yet.');
+  else if (ts && ts.running && ts.phonesOnline === 0) {
+    lines.push("No phone is connected to Tailscale right now: open the Tailscale app on your phone and switch it on, or the link won't open.");
+  }
   lines.push('', 'Or scan this from the phone:', renderUnicodeCompact(s.phone.url, { border: 1 }));
   return lines;
 }

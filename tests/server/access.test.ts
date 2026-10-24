@@ -331,8 +331,16 @@ describe('phone access through Tailscale', () => {
   it('reports Tailscale status', async () => {
     const c = await setupAndLogin(s, PASSWORD);
     const a = (await c.get('/api/access')).json();
-    expect(a.tailscale).toMatchObject({ installed: true, running: true, dnsName: PHONE_HOST, peerOses: ['iOS'], httpsEnabled: true, account: 'owner@example.com' });
+    expect(a.tailscale).toMatchObject({ installed: true, running: true, dnsName: PHONE_HOST, peerOses: ['iOS', 'windows'], phonesOnline: 1, httpsEnabled: true, account: 'owner@example.com' });
     expect(a.onThisPc).toBe(true);
+  });
+
+  it('tells a phone that joined the tailnet apart from one that is connected right now', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    process.env.FAKE_TS_MODE = 'phone-offline';
+    invalidateTailscaleStatus();
+    // The phone is still listed, but has Tailscale switched off; the online Windows PC is not a phone.
+    expect((await c.get('/api/access')).json().tailscale).toMatchObject({ peerOses: ['iOS', 'windows'], phonesOnline: 0 });
   });
 
   it('says whether HTTPS certificates are on for the tailnet, so the dashboard can wait for the approval', async () => {

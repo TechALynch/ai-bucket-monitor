@@ -379,6 +379,8 @@ export interface AccessInfo {
     running: boolean;
     dnsName: string | null;
     peerOses: string[];
+    /** Phones (iOS / android) connected to the tailnet right now; a phone with Tailscale switched off isn't. */
+    phonesOnline: number;
     /** Tailscale Funnel (public internet exposure) is on for this PC's dashboard. Should never be true. */
     funnel: boolean;
     /** Tailscale is running, but whether Funnel is on couldn't be checked. */

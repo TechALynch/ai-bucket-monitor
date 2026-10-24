@@ -114,6 +114,35 @@ test('phone access shows the address and a QR code, and blocks no-password mode'
   await expect(phone.getByRole('button', { name: 'Turn on phone access' })).toBeVisible();
 });
 
+test('phone access says when the phone has Tailscale switched off, and how to keep it on', async ({ page }) => {
+  await login(page, s);
+  // The phone joined the tailnet, but its Tailscale app is off until the owner switches it on.
+  let phoneConnected = false;
+  await page.route('**/api/access', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, tailscale: { ...body.tailscale, phonesOnline: phoneConnected ? 1 : 0 } } });
+  });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const phone = page.getByTestId('phone-access');
+  await phone.getByRole('button', { name: 'Turn on phone access' }).click();
+  await phone.getByLabel('Confirm with your password').fill(TEST_ADMIN_PASSWORD);
+  await phone.getByRole('button', { name: 'Turn on phone access' }).click();
+  await expect(phone.getByTestId('phone-offline')).toContainText('No phone is connected to Tailscale right now');
+  await expect(phone.getByText(/Switch Tailscale on in that app/)).toBeVisible();
+  await expect(phone.getByTestId('phone-keep-connected')).toContainText('VPN On Demand');
+  await expect(phone.getByTestId('phone-keep-connected')).toContainText('Unrestricted');
+
+  phoneConnected = true;
+  await phone.getByTestId('phone-offline').getByRole('button', { name: 'Check again' }).click();
+  await expect(phone.getByTestId('phone-online')).toHaveText('A phone is connected to Tailscale right now.');
+  await expect(phone.getByTestId('phone-offline')).toHaveCount(0);
+
+  await phone.getByRole('button', { name: 'Turn off phone access' }).click();
+  await expect(page.getByText('Phone access is off.')).toBeVisible();
+});
+
 test('phone access waits for Tailscale\'s one-time approval and carries on by itself, once', async ({ page }) => {
   await login(page, s);
   const phone = page.getByTestId('phone-access');

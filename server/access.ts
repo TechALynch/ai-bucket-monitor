@@ -145,6 +145,11 @@ export interface TailscaleStatus {
   dnsName: string | null;
   /** Other devices in the tailnet, by OS (iOS / android shows a phone is set up). */
   peerOses: string[];
+  /**
+   * Phones (iOS / android) connected to the tailnet right now. A phone that joined once but has
+   * Tailscale switched off counts in `peerOses` but not here, and can't open the dashboard.
+   */
+  phonesOnline: number;
   /** Tailscale Funnel (the public internet) is on for a handler that points at this dashboard. */
   funnel: boolean;
   /** Tailscale is running, but its Serve settings couldn't be read, so whether Funnel is on is unknown. */
@@ -245,7 +250,7 @@ export function tailscaleStatus(ourPort: number | null = null): Promise<Tailscal
 
 async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleStatus> {
   const cli = await tailscaleCli();
-  if (!cli) return { installed: false, running: false, dnsName: null, peerOses: [], funnel: false, funnelUnknown: false, account: null, httpsEnabled: false, detail: 'Tailscale is not installed on this PC.' };
+  if (!cli) return { installed: false, running: false, dnsName: null, peerOses: [], phonesOnline: 0, funnel: false, funnelUnknown: false, account: null, httpsEnabled: false, detail: 'Tailscale is not installed on this PC.' };
   const res = await runCommand(cli, ['status', '--json'], 15000);
   try {
     const j = JSON.parse(res.stdout) as {
@@ -254,7 +259,7 @@ async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleSta
       CurrentTailnet?: { Name?: string };
       User?: Record<string, { LoginName?: string }>;
       Self?: { DNSName?: string; UserID?: number; CapMap?: Record<string, unknown> };
-      Peer?: Record<string, { OS?: string }>;
+      Peer?: Record<string, { OS?: string; Online?: boolean }>;
     };
     const running = j.BackendState === 'Running';
     // Tailscale lists the names it may issue HTTPS certificates for, and gives the node the `https`
@@ -262,6 +267,7 @@ async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleSta
     const httpsEnabled = (Array.isArray(j.CertDomains) && j.CertDomains.length > 0) || Boolean(j.Self?.CapMap && 'https' in j.Self.CapMap);
     const dnsName = j.Self?.DNSName ? j.Self.DNSName.replace(/\.$/, '').toLowerCase() : null;
     const peerOses = [...new Set(Object.values(j.Peer ?? {}).map((p) => p.OS ?? 'unknown'))];
+    const phonesOnline = Object.values(j.Peer ?? {}).filter((p) => /^(ios|android)$/i.test(p.OS ?? '') && p.Online === true).length;
     const account = (j.Self?.UserID !== undefined ? j.User?.[String(j.Self.UserID)]?.LoginName : undefined) ?? j.CurrentTailnet?.Name ?? null;
     const ports = ourPort === null ? [] : [ourPort, Number(process.env.ABM_WIFI_PORT) || 4843];
     const funnelState = running ? await funnelExposes(cli, ports) : 'clear';
@@ -270,6 +276,7 @@ async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleSta
       running,
       dnsName,
       peerOses,
+      phonesOnline,
       funnel: funnelState === 'exposed',
       funnelUnknown: funnelState === 'unknown',
       account,
@@ -277,7 +284,7 @@ async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleSta
       detail: running ? 'Tailscale is running and signed in.' : `Tailscale is ${j.BackendState ?? 'not running'}. Open Tailscale and sign in.`,
     };
   } catch {
-    return { installed: true, running: false, dnsName: null, peerOses: [], funnel: false, funnelUnknown: false, account: null, httpsEnabled: false, detail: 'Tailscale did not report its status. Open Tailscale and sign in.' };
+    return { installed: true, running: false, dnsName: null, peerOses: [], phonesOnline: 0, funnel: false, funnelUnknown: false, account: null, httpsEnabled: false, detail: 'Tailscale did not report its status. Open Tailscale and sign in.' };
   }
 }
 

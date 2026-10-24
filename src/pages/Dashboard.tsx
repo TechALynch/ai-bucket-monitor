@@ -656,7 +656,8 @@ export function Dashboard({
       />
 
       {onThisPc && data?.phone && (
-        <PhoneFlag phone={data.phone} checking={checkingPhone} onCheck={() => void checkPhone()} onOpenAccess={() => openSettings('Access')} />
+        // Refresh all asks the phone to answer too, so the flag waits for it as well.
+        <PhoneFlag phone={data.phone} checking={checkingPhone || refreshingAll} onCheck={() => void checkPhone()} onOpenAccess={() => openSettings('Access')} />
       )}
 
       <div className="sr-only" role="status" aria-live="polite" data-testid="view-announcement">

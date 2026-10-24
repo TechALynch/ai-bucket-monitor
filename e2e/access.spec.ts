@@ -16,6 +16,20 @@ test.describe.configure({ mode: 'serial' });
 // A request still inside a route handler when a test ends must not fail it (see dropRoutes).
 test.afterEach(dropRoutes);
 
+/** Holds a request until the test lets it go: the phone answering a ping takes a moment. */
+function gate() {
+  let open: (() => void) | null = null;
+  return {
+    wait: () => new Promise<void>((resolve) => (open = resolve)),
+    release: async () => {
+      await expect.poll(() => open !== null).toBe(true);
+      const go = open;
+      open = null;
+      go?.();
+    },
+  };
+}
+
 test('keep me signed in is offered on the sign-in screen', async ({ page }) => {
   await setupViaLink(page, s);
   await page.getByRole('button', { name: 'Sign out' }).click();
@@ -120,14 +134,20 @@ test('phone access says when the phone has Tailscale switched off, and how to ke
   // The phone joined the tailnet, but its Tailscale app is off until the owner switches it on.
   let phoneConnected = false;
   const freshChecks: string[] = [];
+  // A check waits for the phone to answer a ping, which takes a moment; until then nothing is claimed.
+  const answer = gate();
   await page.route(
     (url) => url.pathname === '/api/access',
     async (route) => {
       if (route.request().method() !== 'GET') return route.continue();
-      if (new URL(route.request().url()).searchParams.get('fresh') === '1') freshChecks.push(route.request().url());
+      const fresh = new URL(route.request().url()).searchParams.get('fresh') === '1';
+      if (fresh) {
+        freshChecks.push(route.request().url());
+        await answer.wait();
+      }
       const res = await route.fetch();
       const body = await res.json();
-      await route.fulfill({ response: res, json: { ...body, tailscale: { ...body.tailscale, phonesOnline: phoneConnected ? 1 : 0 } } });
+      await route.fulfill({ response: res, json: { ...body, tailscale: { ...body.tailscale, phonesOnline: phoneConnected ? 1 : 0, phonesVerified: fresh || undefined } } });
     },
   );
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -135,6 +155,15 @@ test('phone access says when the phone has Tailscale switched off, and how to ke
   await phone.getByRole('button', { name: 'Turn on phone access' }).click();
   await phone.getByLabel('Confirm with your password').fill(TEST_ADMIN_PASSWORD);
   await phone.getByRole('button', { name: 'Turn on phone access' }).click();
+  // Phone access on: the Access screen asks the phone at once, with a waiting bar and no result yet.
+  const checking = phone.getByTestId('phone-checking');
+  await expect(checking).toContainText("Checking your phone's connection");
+  await expect(checking.getByRole('progressbar')).toBeVisible();
+  await expect(phone.getByTestId('phone-offline')).toHaveCount(0);
+  await expect(phone.getByTestId('phone-online')).toHaveCount(0);
+  await checking.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(SHOTS, 'settings-access-phone-checking.png') });
+  await answer.release();
   const offline = phone.getByTestId('phone-offline');
   await expect(offline).toContainText("Your phone isn't connected to Tailscale");
   await expect(offline).toContainText('No phone is connected to Tailscale right now');
@@ -144,13 +173,17 @@ test('phone access says when the phone has Tailscale switched off, and how to ke
   await offline.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(SHOTS, 'settings-access-phone-offline.png') });
 
-  // "Check again" asks Tailscale again at once (not its status from the last few seconds).
+  // "Check again" asks the phone again; the old "not connected" goes away while it waits.
   phoneConnected = true;
   await offline.getByRole('button', { name: 'Check again' }).click();
+  await expect(checking).toBeVisible();
+  await expect(offline).toHaveCount(0);
+  await expect(phone.getByTestId('phone-online')).toHaveCount(0);
+  await answer.release();
   await expect(phone.getByTestId('phone-online')).toContainText('A phone is connected to Tailscale right now.');
   await expect(phone.getByTestId('phone-check')).toContainText('Checked at');
   await expect(offline).toHaveCount(0);
-  expect(freshChecks.length).toBeGreaterThanOrEqual(1);
+  expect(freshChecks.length).toBe(2);
 
   await phone.getByRole('button', { name: 'Turn off phone access' }).click();
   await expect(page.getByText('Phone access is off.')).toBeVisible();
@@ -159,8 +192,9 @@ test('phone access says when the phone has Tailscale switched off, and how to ke
 test('the dashboard flags a phone that is off Tailscale, and Check again re-checks it', async ({ page }) => {
   await login(page, s);
   // What the server's last check found while phone access is on.
-  let phone: PhoneConnection = { checkedAt: new Date().toISOString(), tailscaleRunning: true, phoneJoined: true, phonesOnline: 0, offlineSince: new Date(Date.now() - 12 * 60_000).toISOString() };
+  let phone: PhoneConnection = { checkedAt: new Date().toISOString(), tailscaleRunning: true, phoneJoined: true, phonesOnline: 0, verified: false, offlineSince: new Date(Date.now() - 12 * 60_000).toISOString() };
   let freshChecks = 0;
+  const answer = gate();
   await page.route(
     (url) => url.pathname === '/api/dashboard' || url.pathname === '/api/refresh',
     async (route) => {
@@ -172,7 +206,10 @@ test('the dashboard flags a phone that is off Tailscale, and Check again re-chec
   await page.route(
     (url) => url.pathname === '/api/access',
     async (route) => {
-      if (new URL(route.request().url()).searchParams.get('fresh') === '1') freshChecks += 1;
+      if (new URL(route.request().url()).searchParams.get('fresh') === '1') {
+        freshChecks += 1;
+        await answer.wait();
+      }
       await route.continue();
     },
   );
@@ -187,8 +224,13 @@ test('the dashboard flags a phone that is off Tailscale, and Check again re-chec
   expect(results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
 
   // The owner switches Tailscale on on the phone and presses Check again: the flag goes away.
-  phone = { ...phone, phonesOnline: 1, offlineSince: null, checkedAt: new Date().toISOString() };
+  phone = { ...phone, phonesOnline: 1, verified: true, offlineSince: null, checkedAt: new Date().toISOString() };
   await flag.getByRole('button', { name: 'Check again' }).click();
+  // While the phone is asked to answer, the flag shows a waiting bar instead of the old result.
+  await expect(flag.getByTestId('phone-flag-checking').getByRole('progressbar')).toBeVisible();
+  await expect(flag).not.toContainText('switch Tailscale on in its app');
+  await page.screenshot({ path: path.join(SHOTS, 'dashboard-phone-flag-checking.png') });
+  await answer.release();
   await expect(flag).toHaveCount(0);
   expect(freshChecks).toBe(1);
 

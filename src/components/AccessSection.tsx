@@ -7,7 +7,7 @@ import { settingsApi } from '../lib/settingsApi.ts';
 import { AccountSection } from './settings/AccountSection.tsx';
 import { DevicesList } from './settings/DevicesList.tsx';
 import { ExtLink, GroupLabel, ReadOnlyHint, StatePill, SwitchRow } from './settings/primitives.tsx';
-import { Button, Field, Input, Notice } from './ui.tsx';
+import { Button, Field, Input, Notice, ProgressBar, cx } from './ui.tsx';
 
 /** A QR code drawn as one SVG path in the text color, so it suits both themes. */
 function QrCode({ value, size = 168 }: { value: string; size?: number }) {
@@ -115,6 +115,16 @@ export function FunnelWarning() {
   );
 }
 
+/** Shown while the phone is asked to answer over Tailscale, instead of an old result. */
+export function PhoneChecking({ className }: { className?: string }) {
+  return (
+    <div className={cx('space-y-2', className)} data-testid="phone-checking" role="status">
+      <p className="text-ink-2">Checking your phone's connection: waiting for it to answer over Tailscale (up to a few seconds)…</p>
+      <ProgressBar label="Checking your phone's connection" className="max-w-[320px]" />
+    </div>
+  );
+}
+
 /** Asks Tailscale again whether a phone is connected, and says when it last asked. */
 function PhoneCheckButton({ check, onCheck }: { check: { busy: boolean; at: Date | null }; onCheck: () => void }) {
   return (
@@ -159,7 +169,8 @@ export function AccessSection({
   // waiting for the owner's one-time approval, so the dashboard can carry on by itself afterwards.
   const [pendingPassword, setPendingPassword] = useState<string | null>(null);
   const autoTried = useRef(false);
-  // "Check again" for the phone's Tailscale connection: busy while asking, then when it last asked.
+  // "Check again" for the phone's Tailscale connection: busy while asking the phone to answer (a few
+  // seconds), then when it last asked. Nothing is shown as connected until the phone has answered.
   const [phoneCheck, setPhoneCheck] = useState<{ busy: boolean; at: Date | null }>({ busy: false, at: null });
   const checkPhone = async () => {
     setPhoneCheck((s) => ({ ...s, busy: true }));
@@ -228,6 +239,19 @@ export function AccessSection({
     void runLatest.current('phone', 'phone-on', () => api.setPhoneAccess(true, pendingPassword), 'Phone access is on.');
   }, [waitingForTailscale, tailscaleReady, busy, pendingPassword]);
 
+  // On this PC, ask the phone to answer as soon as the Access screen shows phone access on, so the
+  // screen never shows Tailscale's lagging device list as "connected". Once per opening.
+  const phoneEnabled = Boolean(access?.phone.enabled);
+  const phoneJoined = Boolean(access?.tailscale.peerOses.some((os) => /ios|android/i.test(os)));
+  const autoPhoneCheck = useRef(false);
+  const checkPhoneLatest = useRef(checkPhone);
+  checkPhoneLatest.current = checkPhone;
+  useEffect(() => {
+    if (!onThisPc || !phoneEnabled || !phoneJoined || autoPhoneCheck.current) return;
+    autoPhoneCheck.current = true;
+    void checkPhoneLatest.current();
+  }, [onThisPc, phoneEnabled, phoneJoined]);
+
   const feedbackFor = (where: Where) =>
     feedback?.where === where ? (
       <div className="mt-3">
@@ -268,6 +292,8 @@ export function AccessSection({
   const ts = access.tailscale;
   const phone = access.phone;
   const phoneOnTailnet = ts.peerOses.some((os) => /ios|android/i.test(os));
+  // Waiting for the phone's answer: until it comes, show neither "connected" nor "not connected".
+  const phoneChecking = phoneOnTailnet && (phoneCheck.busy || (onThisPc && !ts.phonesVerified && !phoneCheck.at));
   const remoteReachable = phone.enabled || access.wifi.enabled;
 
   const copy = async () => {
@@ -357,6 +383,8 @@ export function AccessSection({
               </ol>
               {!phoneOnTailnet ? (
                 <p className="text-ink-3">No phone has joined your tailnet yet.</p>
+              ) : phoneChecking ? (
+                <PhoneChecking />
               ) : ts.phonesOnline === 0 ? (
                 <div data-testid="phone-offline">
                   <Notice tone="warning">

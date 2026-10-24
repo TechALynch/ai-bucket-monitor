@@ -359,7 +359,27 @@ describe('phone access through Tailscale', () => {
     expect((await c.get('/api/dashboard')).json().phone).toMatchObject({ phonesOnline: 0, offlineSince: expect.any(String) });
     // and so does Refresh all on the laptop.
     delete process.env.FAKE_TS_MODE;
-    expect((await c.post('/api/refresh', {})).json().phone).toMatchObject({ phonesOnline: 1, offlineSince: null });
+    expect((await c.post('/api/refresh', {})).json().phone).toMatchObject({ phonesOnline: 1, verified: true, offlineSince: null });
+  });
+
+  it('counts a phone as connected only when it answers, not on the device list\'s word', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await enablePhone(c);
+    // Just switched off: Tailscale's device list still calls the phone online, but it doesn't answer.
+    process.env.FAKE_TS_MODE = 'phone-stale';
+    invalidateTailscaleStatus();
+    expect((await c.get('/api/access')).json().tailscale).toMatchObject({ phonesOnline: 1 });
+    expect((await c.get('/api/access?fresh=1')).json().tailscale).toMatchObject({ phonesOnline: 0, phonesVerified: true });
+    expect((await c.post('/api/refresh', {})).json().phone).toMatchObject({ phonesOnline: 0, verified: true, offlineSince: expect.any(String) });
+    const pings = readFileSync(tsLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[]).filter((a) => a[0] === 'ping');
+    expect(pings.length).toBeGreaterThanOrEqual(2);
+    expect(pings[0]).toEqual(['ping', '-c', '1', '--timeout', '4s', '--until-direct=false', '100.64.0.9']);
+    // Other devices never make the PC ping (they get the cached status).
+    const before = pings.length;
+    const phone = { host: PHONE_HOST, origin: `https://${PHONE_HOST}`, 'x-forwarded-for': '100.64.0.9' };
+    const login = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD }, headers: phone });
+    await rawRequest(s.url, 'GET', '/api/access?fresh=1', { headers: { ...phone, cookie: cookieFrom(login), 'x-csrf-token': login.json().csrfToken as string } });
+    expect(readFileSync(tsLog, 'utf8').split('\n').filter((l) => l.startsWith('["ping"')).length).toBe(before);
   });
 
   it('says whether HTTPS certificates are on for the tailnet, so the dashboard can wait for the approval', async () => {

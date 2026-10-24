@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fake `tailscale` for tests. FAKE_TS_MODE: ok | serve-disabled | no-https | stopped | funnel (serve status reports Funnel on) | status-broken (serve status fails) | approved-quickly | other-error | phone-offline (the phone joined but has Tailscale off)
+// Fake `tailscale` for tests. FAKE_TS_MODE: ok | serve-disabled | no-https | stopped | funnel (serve status reports Funnel on) | status-broken (serve status fails) | approved-quickly | other-error | phone-offline (the phone joined but has Tailscale off) | phone-stale (the device list still calls the phone online, but it doesn't answer a ping)
 // Each call is appended to FAKE_TS_LOG when set.
 import { appendFileSync } from 'node:fs';
 
@@ -16,9 +16,19 @@ if (args[0] === 'status') {
       CurrentTailnet: { Name: 'owner@example.com' },
       User: { 1: { LoginName: 'owner@example.com' } },
       Self: { DNSName: 'laptop.tail1234.ts.net.', OS: 'windows', UserID: 1 },
-      Peer: { a: { OS: 'iOS', Online: mode !== 'phone-offline' }, b: { OS: 'windows', Online: true } },
+      Peer: { a: { OS: 'iOS', Online: mode !== 'phone-offline', TailscaleIPs: ['100.64.0.9'] }, b: { OS: 'windows', Online: true, TailscaleIPs: ['100.64.0.10'] } },
     }),
   );
+  process.exit(0);
+}
+
+if (args[0] === 'ping') {
+  if (mode === 'phone-offline' || mode === 'phone-stale') {
+    console.log('ping "phone" timed out');
+    console.error('no reply');
+    process.exit(1);
+  }
+  console.log(`pong from phone (${args[args.length - 1]}) via DERP(test) in 42ms`);
   process.exit(0);
 }
 

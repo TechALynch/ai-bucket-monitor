@@ -334,7 +334,7 @@ This is the **recommended** way to open the dashboard on your phone when you're 
    - **iPhone:** in the Tailscale app, tap your profile picture and turn on **VPN On Demand**.
    - **Android:** set **Settings → Apps → Tailscale → Battery** to **Unrestricted** (on Samsung, also keep it off the "sleeping apps" list), and if your phone offers it, turn on **Always-on VPN** for Tailscale under **Settings → Network & internet → VPN** (tap the gear next to Tailscale).
 
-   If your phone drops off Tailscale after it has been connected, the PC tells you: a flag on the dashboard (**Refresh all** and its **Check again** button check again at once), and, after 5 minutes, a **Phone access** alert under the bell, with a Windows notification if you turned those on. Settings → Access shows the same status with **Check again**.
+   If your phone drops off Tailscale after it has been connected, the PC tells you: a flag on the dashboard (**Refresh all** and its **Check again** button check again at once), and, after 5 minutes, a **Phone access** alert under the bell, with a Windows notification if you turned those on. Settings → Access shows the same status with **Check again**. Opening Settings → Access, **Check again** and **Refresh all** ask the phone itself to answer over Tailscale (a few seconds, with a waiting bar) and count it as connected only if it does, because Tailscale's own device list keeps a phone "online" for a few minutes after it is switched off.
 
 To stop sharing, press **Turn off phone access** on the PC. That removes the forward this app added, signs the phones out, and leaves your other Tailscale settings alone. Stopping the app does not turn phone access off, so turn it off explicitly if you want the forward removed.
 

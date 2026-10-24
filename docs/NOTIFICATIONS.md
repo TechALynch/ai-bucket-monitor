@@ -31,7 +31,10 @@ what is implemented, how it avoids noise, and what was investigated for phones.
   Tailscale stopped on this PC), one "Phone access" alert is raised, with a desktop notification
   if those are on. It fires once per disconnection: it can fire again only after a phone has been
   connected again. The dashboard also shows a flag under the top bar while no phone can reach it
-  (on this PC only), with **Check again**; **Refresh all** checks again too.
+  (on this PC only), with **Check again**; **Refresh all** checks again too. Those checks (and
+  opening Settings → Access) ask the phone to answer a `tailscale ping` and show a waiting bar until
+  it has: Tailscale's device list keeps a phone "online" for a few minutes after it is switched off.
+  The timed check pings too when it last found no phone, so it doesn't believe that list too soon.
 
 ## How desktop notifications are delivered
 

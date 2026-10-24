@@ -45,6 +45,7 @@ import {
   remoteAccessOn,
   setAccess,
   tailscaleStatus,
+  verifyPhones,
   type TailscaleStatus,
 } from './access.ts';
 import { dataPaths, DISPLAY_TIMEZONE, type AppConfig } from './config.ts';
@@ -614,9 +615,12 @@ export function createApp(deps: AppDeps) {
   app.get('/api/access', async (c) => {
     const access = getAccess(db);
     const onThisPc = isDirectLocalRequest(c, config.port);
-    // "Check again" on the laptop skips the few-seconds cache; other devices always get it.
-    if (onThisPc && c.req.query('fresh') === '1') invalidateTailscaleStatus();
-    const status = simulateTailscale() ? DEMO_TAILSCALE : await tailscaleStatus(config.port);
+    // "Check again" on the laptop skips the few-seconds cache and asks each phone to answer a ping;
+    // other devices always get the cached status.
+    const fresh = onThisPc && c.req.query('fresh') === '1';
+    if (fresh) invalidateTailscaleStatus();
+    let status = simulateTailscale() ? DEMO_TAILSCALE : await tailscaleStatus(config.port);
+    if (fresh && !simulateTailscale() && getAccess(db).phone.enabled) status = await verifyPhones(status);
     phoneWatch.observe(status);
     // The account's name is shown on this PC only; other devices don't need to see it.
     return c.json({ ...access, onThisPc, tailscale: onThisPc ? status : { ...status, account: null } });

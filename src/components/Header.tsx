@@ -13,7 +13,7 @@ import type { ViewId } from '../lib/hooks.ts';
 import { AlertsPanel } from './AlertsPanel.tsx';
 import { Nav } from './Nav.tsx';
 import { ProviderLogo } from './ProviderLogo.tsx';
-import { Button, IconButton, InfoPopover, Tip } from './ui.tsx';
+import { Button, IconButton, InfoPopover, ProgressBar, Tip } from './ui.tsx';
 
 /** The app mark: a bucket with its fill line. */
 export function AppMark({ size = 30 }: { size?: number }) {
@@ -224,16 +224,27 @@ export function PhoneFlag({
       <div className="flex min-w-0 flex-[1_1_320px] gap-2.5">
         <Smartphone className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />
         <div className="min-w-0">
-          <p className="font-semibold">
-            {pcDown ? "Phone access is down: Tailscale isn't running on this PC" : "Your phone isn't connected to Tailscale"}
-          </p>
-          <p className="mt-0.5 text-ink-2">
-            {pcDown
-              ? 'Open Tailscale on this PC and sign in, so your phone can reach the dashboard.'
-              : "The dashboard won't open on your phone until you switch Tailscale on in its app."}
-            {phone.offlineSince && <> Since {formatTimeWithZone(phone.offlineSince)}.</>}{' '}
-            <span className="text-ink-3">Checked {formatTimeWithZone(phone.checkedAt)}.</span>
-          </p>
+          {checking ? (
+            // Until the phone has answered (or not), the old result isn't shown.
+            <div className="space-y-2" data-testid="phone-flag-checking">
+              <p className="font-semibold">Checking your phone's connection</p>
+              <p className="text-ink-2">Waiting for your phone to answer over Tailscale (a few seconds)…</p>
+              <ProgressBar label="Checking your phone's connection" className="max-w-[320px]" />
+            </div>
+          ) : (
+            <p className="font-semibold">
+              {pcDown ? "Phone access is down: Tailscale isn't running on this PC" : "Your phone isn't connected to Tailscale"}
+            </p>
+          )}
+          {!checking && (
+            <p className="mt-0.5 text-ink-2">
+              {pcDown
+                ? 'Open Tailscale on this PC and sign in, so your phone can reach the dashboard.'
+                : "The dashboard won't open on your phone until you switch Tailscale on in its app."}
+              {phone.offlineSince && <> Since {formatTimeWithZone(phone.offlineSince)}.</>}{' '}
+              <span className="text-ink-3">Checked {formatTimeWithZone(phone.checkedAt)}.</span>
+            </p>
+          )}
         </div>
       </div>
       <div className="flex items-center gap-2">

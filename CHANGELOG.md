@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - **The phone's Tailscale status in Settings → Access is easier to see:** a warning with an icon when no phone is connected, a proper **Check again** button that asks Tailscale again at once (not its status from the last few seconds), and the time of the last check.
+- **A phone counts as connected only when it answers.** Tailscale's device list keeps a phone "online" for a few minutes after its app is switched off, so **Check again**, **Refresh all** and opening Settings → Access now ask each phone to answer a `tailscale ping` and show a waiting bar (instead of the old result) until it has. The timed check pings too when it last found no phone.
 
 ## [1.0.0-beta.3] - not yet published
 

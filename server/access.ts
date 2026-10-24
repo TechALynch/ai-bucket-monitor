@@ -150,6 +150,12 @@ export interface TailscaleStatus {
    * Tailscale switched off counts in `peerOses` but not here, and can't open the dashboard.
    */
   phonesOnline: number;
+  /**
+   * `phonesOnline` counts the phones that answered a `tailscale ping` just now (verifyPhones), not
+   * only those Tailscale's device list calls online: that list keeps a phone "online" for a few
+   * minutes after its Tailscale app is switched off.
+   */
+  phonesVerified?: boolean;
   /** Tailscale Funnel (the public internet) is on for a handler that points at this dashboard. */
   funnel: boolean;
   /** Tailscale is running, but its Serve settings couldn't be read, so whether Funnel is on is unknown. */
@@ -259,15 +265,17 @@ async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleSta
       CurrentTailnet?: { Name?: string };
       User?: Record<string, { LoginName?: string }>;
       Self?: { DNSName?: string; UserID?: number; CapMap?: Record<string, unknown> };
-      Peer?: Record<string, { OS?: string; Online?: boolean }>;
+      Peer?: Record<string, { OS?: string; Online?: boolean; TailscaleIPs?: string[] }>;
     };
     const running = j.BackendState === 'Running';
+    const onlinePhones = Object.values(j.Peer ?? {}).filter((p) => /^(ios|android)$/i.test(p.OS ?? '') && p.Online === true);
+    phoneAddresses = onlinePhones.map((p) => p.TailscaleIPs?.[0]).filter((ip): ip is string => typeof ip === 'string' && /^[0-9a-f.:]+$/i.test(ip));
     // Tailscale lists the names it may issue HTTPS certificates for, and gives the node the `https`
     // capability, only once the tailnet owner has turned HTTPS certificates on.
     const httpsEnabled = (Array.isArray(j.CertDomains) && j.CertDomains.length > 0) || Boolean(j.Self?.CapMap && 'https' in j.Self.CapMap);
     const dnsName = j.Self?.DNSName ? j.Self.DNSName.replace(/\.$/, '').toLowerCase() : null;
     const peerOses = [...new Set(Object.values(j.Peer ?? {}).map((p) => p.OS ?? 'unknown'))];
-    const phonesOnline = Object.values(j.Peer ?? {}).filter((p) => /^(ios|android)$/i.test(p.OS ?? '') && p.Online === true).length;
+    const phonesOnline = onlinePhones.length;
     const account = (j.Self?.UserID !== undefined ? j.User?.[String(j.Self.UserID)]?.LoginName : undefined) ?? j.CurrentTailnet?.Name ?? null;
     const ports = ourPort === null ? [] : [ourPort, Number(process.env.ABM_WIFI_PORT) || 4843];
     const funnelState = running ? await funnelExposes(cli, ports) : 'clear';
@@ -286,6 +294,28 @@ async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleSta
   } catch {
     return { installed: true, running: false, dnsName: null, peerOses: [], phonesOnline: 0, funnel: false, funnelUnknown: false, account: null, httpsEnabled: false, detail: 'Tailscale did not report its status. Open Tailscale and sign in.' };
   }
+}
+
+/** Tailscale addresses of the phones the last status read called online (for verifyPhones). */
+let phoneAddresses: string[] = [];
+
+/**
+ * Asks each phone Tailscale lists as online to answer a `tailscale ping`, and counts only those
+ * that do: Tailscale's device list keeps a phone "online" for a few minutes after its app is
+ * switched off. Takes up to about 5 seconds. Use it right after a fresh `tailscaleStatus`.
+ */
+export async function verifyPhones(status: TailscaleStatus): Promise<TailscaleStatus> {
+  if (!status.running || status.phonesOnline === 0) return { ...status, phonesVerified: true };
+  const cli = await tailscaleCli();
+  if (!cli) return status;
+  const answers = await Promise.all(
+    phoneAddresses.slice(0, 4).map((ip) =>
+      runCommand(cli, ['ping', '-c', '1', '--timeout', '4s', '--until-direct=false', ip], 8000)
+        .then((r) => r.code === 0 && /\bpong\b/i.test(r.stdout))
+        .catch(() => false),
+    ),
+  );
+  return { ...status, phonesOnline: answers.filter(Boolean).length, phonesVerified: true };
 }
 
 /** Only links on Tailscale's own sign-in and admin-console domains are ever shown to the user. */

@@ -190,6 +190,11 @@ export function Field({
   );
 }
 
+/** A waiting bar for something whose length isn't known; `label` is read out instead of a percentage. */
+export function ProgressBar({ label, className }: { label: string; className?: string }) {
+  return <div role="progressbar" aria-label={label} aria-busy="true" className={cx('progress-indeterminate', className)} />;
+}
+
 export function Notice({ tone = 'info', children }: { tone?: 'info' | 'error' | 'success' | 'warning'; children: ReactNode }) {
   return (
     <div

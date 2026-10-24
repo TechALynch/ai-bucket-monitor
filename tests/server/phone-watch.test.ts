@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { getAccess, NO_PHONE, setAccess, type TailscaleStatus } from '../../server/access.ts';
+import path from 'node:path';
+import { getAccess, invalidateTailscaleStatus, NO_PHONE, setAccess, type TailscaleStatus } from '../../server/access.ts';
 import { listAlerts } from '../../server/alerts.ts';
 import { openDb } from '../../server/db.ts';
+import { clearResolveCache } from '../../server/lib/exec.ts';
 import { PHONE_GRACE_MS, PhoneWatch } from '../../server/phoneWatch.ts';
 import { getSettings, updateSettings } from '../../server/settings.ts';
+import { FIXTURES_DIR } from '../helpers.ts';
 
 const status = (phonesOnline: number, running = true): TailscaleStatus => ({
   installed: true,
@@ -89,6 +92,33 @@ describe('phone access watch', () => {
     watch.observe(status(0), at(t0, 2000));
     watch.observe(status(0), at(t0, 2000 + 2 * PHONE_GRACE_MS));
     expect(alerts()).toHaveLength(0);
+  });
+
+  it('counts a phone only when it answers on a check, and pings before believing the device list again', async () => {
+    process.env.ABM_TAILSCALE_PATH = path.join(FIXTURES_DIR, 'fake-tailscale.mjs');
+    clearResolveCache();
+    invalidateTailscaleStatus();
+    try {
+      const { watch } = setup();
+      expect(await watch.check(true)).toMatchObject({ phonesOnline: 1, verified: true });
+      // Switched off just now: the device list still calls the phone online, but it doesn't answer.
+      process.env.FAKE_TS_MODE = 'phone-stale';
+      expect(await watch.check(true)).toMatchObject({ phonesOnline: 0, verified: true, offlineSince: expect.any(String) });
+      invalidateTailscaleStatus();
+      // The timed check believes "not connected" until the phone answers again.
+      expect(await watch.check(false)).toMatchObject({ phonesOnline: 0, verified: true });
+      delete process.env.FAKE_TS_MODE;
+      invalidateTailscaleStatus();
+      expect(await watch.check(false)).toMatchObject({ phonesOnline: 1, verified: true, offlineSince: null });
+      // While connected, the timed check takes the device list's word (no ping every 2 minutes).
+      invalidateTailscaleStatus();
+      expect(await watch.check(false)).toMatchObject({ phonesOnline: 1, verified: false });
+    } finally {
+      delete process.env.ABM_TAILSCALE_PATH;
+      delete process.env.FAKE_TS_MODE;
+      clearResolveCache();
+      invalidateTailscaleStatus();
+    }
   });
 
   it('shows a desktop notification only when those are on', () => {

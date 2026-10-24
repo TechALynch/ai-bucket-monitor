@@ -168,6 +168,8 @@ export interface PhoneConnection {
   phoneJoined: boolean;
   /** Phones connected to the tailnet at that check. */
   phonesOnline: number;
+  /** The phones were asked to answer a ping at that check (else Tailscale's device list, which lags). */
+  verified: boolean;
   /** Since when no phone has been able to reach the dashboard (null while one can). */
   offlineSince: string | null;
 }
@@ -398,6 +400,8 @@ export interface AccessInfo {
     peerOses: string[];
     /** Phones (iOS / android) connected to the tailnet right now; a phone with Tailscale switched off isn't. */
     phonesOnline: number;
+    /** `phonesOnline` counts phones that answered a ping just now ("Check again"), not Tailscale's lagging device list. */
+    phonesVerified?: boolean;
     /** Tailscale Funnel (public internet exposure) is on for this PC's dashboard. Should never be true. */
     funnel: boolean;
     /** Tailscale is running, but whether Funnel is on couldn't be checked. */

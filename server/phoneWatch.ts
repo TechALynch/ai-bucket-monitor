@@ -1,5 +1,5 @@
 import type { PhoneConnection } from '../shared/types.ts';
-import { getAccess, invalidateTailscaleStatus, tailscaleStatus, type TailscaleStatus } from './access.ts';
+import { getAccess, invalidateTailscaleStatus, tailscaleStatus, verifyPhones, type TailscaleStatus } from './access.ts';
 import { recordAppAlert, whenText } from './alerts.ts';
 import { kvGet, kvSet, type Db } from './db.ts';
 import { log } from './lib/log.ts';
@@ -57,11 +57,21 @@ export class PhoneWatch {
     this.timer = null;
   }
 
-  /** Reads Tailscale's status (`fresh`: not the few-seconds cache) and takes note of it. */
+  /**
+   * Reads Tailscale's status and takes note of it. `fresh` (Check again, Refresh all): skip the
+   * few-seconds cache and count only phones that answer a ping. The timed check pings too when it
+   * would otherwise turn "no phone connected" back into "connected" on the device list's word, which
+   * lags a few minutes behind a phone switching Tailscale off.
+   */
   async check(fresh = false): Promise<PhoneConnection | null> {
     if (!getAccess(this.db).phone.enabled) return this.observe(null);
+    const simulated = this.opts.simulated();
+    if (simulated) return this.observe(simulated);
     if (fresh) invalidateTailscaleStatus();
-    return this.observe(this.opts.simulated() ?? (await tailscaleStatus(this.opts.port)));
+    let status = await tailscaleStatus(this.opts.port);
+    const believedOffline = Boolean(kvGet<WatchState>(this.db, STATE_KEY)?.offlineSince);
+    if (fresh || (believedOffline && status.running && status.phonesOnline > 0)) status = await verifyPhones(status);
+    return this.observe(status);
   }
 
   /** The last check, while phone access is on. */
@@ -94,6 +104,7 @@ export class PhoneWatch {
       tailscaleRunning: status.running,
       phoneJoined: status.peerOses.some((os) => /^(ios|android)$/i.test(os)),
       phonesOnline: status.phonesOnline,
+      verified: Boolean(status.phonesVerified),
       offlineSince: reachable ? null : state.offlineSince,
     };
     return this.last;

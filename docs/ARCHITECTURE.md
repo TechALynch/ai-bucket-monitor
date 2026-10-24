@@ -1,6 +1,6 @@
 # Architecture
 
-This page describes how AI Bucket Monitor is put together and how data moves through it. It is written from the code in this repository. Where something is part of the 1.0 release work and not yet in a published build, it is marked **(in this release)**.
+This page describes how AI Bucket Monitor is put together and how data moves through it. It is written from the code in this repository.
 
 Related pages: [PROVIDERS.md](PROVIDERS.md) (what each provider source reads), [PRIVACY.md](PRIVACY.md) (every data flow), [REMOTE-ACCESS.md](REMOTE-ACCESS.md) (phone and Wi-Fi access), [NOTIFICATIONS.md](NOTIFICATIONS.md) (alerts and desktop notifications), [DEVELOPMENT.md](DEVELOPMENT.md), [TESTING.md](TESTING.md), and [../SECURITY.md](../SECURITY.md) (threat model and the list of programs the app runs).
 
@@ -18,11 +18,11 @@ AI Bucket Monitor is one local Node.js server that runs on your Windows PC and l
 | Wi-Fi listener | `server/wifi.ts` | An extra HTTPS listener on the local network, only while turned on. Makes its self-signed certificate with Windows PowerShell. |
 | Authentication | `server/auth/password.ts`, `server/auth/store.ts` | Argon2id password hashing, sessions, sign-in throttling. |
 | Monitor | `server/monitor.ts` | The scheduler. Calls each provider adapter when due, keeps the last reading, marks it stale or expired, records history. |
-| Provider adapters | `server/providers/` | One adapter per provider (`claude.ts`, `openai.ts`, `gemini.ts`) plus their helpers and the demo-data adapter `fixtures.ts`. |
+| Provider adapters | `server/providers/` | One adapter per provider (`claude.ts`, `openai.ts`, `gemini.ts`, `grok.ts`) plus their helpers and the demo-data adapter `fixtures.ts`. |
 | Database | `server/db.ts` | `node:sqlite`, migrations, journal safety checks, daily backups. |
 | Settings and manual values | `server/settings.ts` | User settings and clearly labeled manual entries. |
 | Configuration | `server/config.ts` | Environment variables, ports, and the data-folder layout (`dataPaths`). |
-| Process helpers | `server/lib/exec.ts` | Finds provider CLIs without a shell, runs them with timeouts, opens the sign-in terminal, makes the data folder private to your Windows account. |
+| Process helpers | `server/lib/exec.ts`, `server/lib/scrub.ts` | Finds provider CLIs without a shell, runs them with timeouts, opens the sign-in terminal, makes the data folder private to your Windows account. `scrubSecrets` removes token-shaped strings and e-mail addresses from provider errors before they are logged, stored or shown. |
 | Command-line tools | `server/cli/` | `aiusage.ts` (the `/aiusage` skill engine), `backup.ts`, `install-skill.ts`, `reset-password.ts`. |
 | Shared types | `shared/types.ts` | The contract between server and UI. Unknown values are `null`, never zero. |
 | Dashboard | `src/` | React 19 UI, built by Vite into `dist/`. |
@@ -30,7 +30,7 @@ AI Bucket Monitor is one local Node.js server that runs on your Windows PC and l
 | Claude Code plugin | `claude-plugin/ai-bucket-monitor-usage/` | Records the same figures from inside Claude Code, including the desktop app. |
 | Launcher scripts | `scripts/*.ps1`, `scripts/launch-hidden.vbs`, `*.cmd` | Start, stop, repair and reset on Windows. |
 
-**(in this release)** The release work adds these server modules, each small and single-purpose: `server/history.ts` (daily roll-ups and the activity calendar data), `server/pace.ts` (usage pace estimates), `server/alerts.ts` (server-side alerts), `shared/recommend.ts` (provider recommendation, also run by the dashboard over the providers it shows), `server/summary.ts` (weekly summary), `server/export.ts` (CSV export), `server/updates.ts` (the update check), `server/lib/toast.ts` (Windows desktop notification fallback), `server/lib/time.ts` (calendar days in the PC's own time zone) and `server/demo.ts` (seeds demo history in demo mode only). It also adds a Windows installer and a tray host. See [DEVELOPMENT.md](DEVELOPMENT.md) for how those are built.
+The server also has these modules, each small and single-purpose: `server/history.ts` (daily roll-ups and the activity calendar data), `server/pace.ts` (usage pace estimates), `server/alerts.ts` (server-side alerts), `shared/recommend.ts` (provider recommendation, also run by the dashboard over the providers it shows), `server/summary.ts` (weekly summary), `server/export.ts` (CSV export), `server/updates.ts` (the update check), `server/lib/toast.ts` (Windows desktop notification fallback), `server/lib/time.ts` (calendar days in the PC's own time zone) and `server/demo.ts` (seeds demo history in demo mode only). The repository also builds a Windows installer and a tray host. See [DEVELOPMENT.md](DEVELOPMENT.md) for how those are built.
 
 ## Data flow
 
@@ -113,10 +113,10 @@ Only provider-reported readings are written to history; manual values are never 
 | The server (`node server/index.ts`) | Until you stop it | One process. Started by the launcher through a hidden `cmd.exe` that redirects output to `logs\server.log` and `logs\server.err.log`. Runs as your Windows account. |
 | Provider CLIs (`claude`, `codex app-server`, `agy`, `grok agent stdio`) | Seconds, per check | Started by the server without a shell, with fixed arguments and a timeout. The Claude usage check, `agy` and `grok` run in empty folders the app owns (`claude\cwd`, `gemini\cwd`, `grok\cwd`); `codex app-server`, `claude auth status` and the other helper commands run in your home folder, never in the app folder. Killed with their child processes on timeout. |
 | `tailscale` | Seconds | Status checks always; `serve` only when you turn phone access on or off. |
-| `powershell.exe` | Seconds | The server uses it for four fixed tasks: making the data folder private, making the Wi-Fi certificate, opening a sign-in terminal, and a desktop notification **(in this release)**. Inputs go in environment variables, never into the script text. |
+| `powershell.exe` | Seconds | The server uses it for four fixed tasks: making the data folder private, making the Wi-Fi certificate, opening a sign-in terminal, and a desktop notification. Inputs go in environment variables, never into the script text. |
 | Status-line script and Claude Code plugin | Per Claude Code event | Run by Claude Code itself, inside your Claude Code sessions. The plugin writes one JSON file (`claude\rate-limits.json`); the status-line script writes that file and `claude\statusline-last-run.json`. |
 | Launcher, stop and reset scripts | Seconds | Windows PowerShell 5.1 scripts in `scripts/`. |
-| Tray host | While you are logged in | **(in this release)** A small Windows program (`desktop/AIBucketMonitor.cs`) with one notification-area icon. It starts the server when it is not running, opens the dashboard through the launcher script, and offers pause monitoring, start with Windows, open data folder and exit. It contacts only `127.0.0.1`, with the per-start token. |
+| Tray host | While you are logged in | A small Windows program (`desktop/AIBucketMonitor.cs`) with one notification-area icon. It starts the server when it is not running, opens the dashboard through the launcher script, and offers pause monitoring, start with Windows, open data folder and exit. It contacts only `127.0.0.1`, with the per-start token. |
 
 ## Where data lives
 
@@ -126,29 +126,29 @@ Everything is under the data folder, `%LOCALAPPDATA%\AIBucketMonitor` by default
 
 | Path (under the data folder) | Contents |
 |---|---|
-| `monitor.db` (and `-wal`, `-shm`) | SQLite: the admin password hash, hashed session tokens, sign-in throttle counters, settings, access settings, the last reading per provider, history samples, manual values. **(in this release)** also the daily roll-up and the alert log. |
+| `monitor.db` (and `-wal`, `-shm`) | SQLite: the admin password hash, hashed session tokens, sign-in throttle counters, settings, access settings, the last reading per provider, history samples, manual values. Also the daily roll-up and the alert log. |
 | `runtime\server.pid`, `server.url` | Which process is the server and its address. |
 | `runtime\shutdown.token`, `local.token` | Random tokens made at every start. Removed when the server stops. |
 | `setup-code.txt` | The first-run setup code. Deleted once the admin password exists. |
 | `claude\rate-limits.json`, `statusline-last-run.json`, `previous-statusline.json` | What the bridge records, when it last ran, and the status line you had before. |
-| `claude\cwd\`, `gemini\cwd\` | Empty folders the app runs provider CLIs in, so they never pick up a project. |
+| `claude\cwd\`, `gemini\cwd\`, `grok\cwd\` | Empty folders the app runs provider CLIs in, so they never pick up a project. |
 | `gemini\last-agy-output.json` | The last Antigravity CLI output, with email addresses removed, for diagnosis. |
 | `wifi\server.pfx`, `server.cer`, `server.pass` | The Wi-Fi certificate, its passphrase, and the public certificate used to show the fingerprint. |
 | `backups\` | Copies of your Claude `settings.json` made before each change (newest 10), `monitor-auto-<date>.db` (newest 7), and `monitor-<timestamp>.db` from `npm run backup`. |
-| `logs\` | `server.log`, `server.err.log`, and `startup-error.log` when startup fails. |
+| `logs\` | `server.log`, `server.err.log`, `tray.log` (the tray app's own log, installer builds only), and `startup-error.log` when startup fails. |
 
 Three preferences are not in the data folder but in each browser's local storage: the theme it shows until the server's setting arrives, whether "keep me signed in" is ticked, and the Overview layout (`abm.dashboardLayout`: card order, hidden and collapsed cards, "show only"). The layout is per browser on purpose: it is presentation only, and a view-only phone can arrange its own without being allowed to change the server's settings. `src/lib/layout.ts` reads it: unusable parts are dropped, a damaged layout is shown as the default and written over only once the person changes something, and one saved by a newer version (a higher `v`) is never written over (`src/lib/useDashboardLayout.ts`). `src/lib/pack.ts` places the cards.
 
 At every start, before any token is written, the server makes the data folder readable only by your Windows account, SYSTEM and Administrators. If that fails, no-password mode stays unavailable.
 
-Tables in `monitor.db` (see the migrations in `server/db.ts`): `admin`, `sessions`, `auth_throttle_buckets` (and a legacy `auth_throttle`), `kv` (settings, access settings, safety latches), `provider_state`, `usage_samples`, `manual_entries`. **(in this release)** `usage_daily` and `alert_events`.
+Tables in `monitor.db` (see the migrations in `server/db.ts`): `admin`, `sessions`, `auth_throttle_buckets` (and a legacy `auth_throttle`), `kv` (settings, access settings, safety latches), `provider_state`, `usage_samples`, `manual_entries`, `usage_daily`, `alert_events`.
 
 ## Trust boundaries
 
 | Boundary | Who is on the other side | What protects it |
 |---|---|---|
 | Browser on this PC to the server | You | Loopback only. Host allow-list. Password, or a single-use launcher link when no-password mode is on. |
-| Other devices to the server | Your phone or another device on your tailnet or home Wi-Fi | Never trusted as "this PC". Password always required. They cannot run programs, change providers or turn access on or off. **(in this release)** They are view-only unless you allow changes on this PC. |
+| Other devices to the server | Your phone or another device on your tailnet or home Wi-Fi | Never trusted as "this PC". Password always required. They cannot run programs, change providers or turn access on or off. They are view-only unless you allow changes on this PC. |
 | Server to provider CLIs | The official programs found on your PATH | Run without a shell, with fixed arguments and timeouts. The Claude usage check and agy run in empty working folders; the other checks run in your home folder. Output is parsed strictly. Safety latches pause checks if a check might ever spend quota. |
 | Server to the data folder | Your Windows account | Windows permissions, set at every start. |
 | Claude Code to the bridge | The status-line script and plugin, run from the app folder | They only write usage percentages and reset times. Keep the app folder somewhere only you can write to. |
@@ -192,11 +192,11 @@ sequenceDiagram
 - Each session has its own CSRF token. A password change deletes every session.
 - Sign-in throttling: 5 failures within 15 minutes lock sign-in for 1 minute, doubling per lockout up to 15 minutes. The laptop, Tailscale and home Wi-Fi are counted in three separate buckets, each with its own few places in the sign-in queue, so guesses on one can't lock you out on another. A request on the Wi-Fi listener must be addressed to that listener (anything else gets 403), so it can't pose as the laptop or the phone. Password and code checks run strictly one at a time.
 - Sessions created by a relayed request are marked `remote`. Turning phone access or Wi-Fi access off deletes every `remote` session, which includes sessions of the other kind of remote access.
-- **(in this release)** The server can list signed-in devices (`GET /api/sessions`) and revoke one from this PC.
+- The server can list signed-in devices (`GET /api/sessions`) and revoke one from this PC.
 
 **No-password mode** (off by default, this PC only). The server writes `runtime\local.token` at each start. The launcher trades it for a single-use sign-in link that expires after 2 minutes, so the token never reaches the browser or its history. The mode is refused while phone or Wi-Fi access is on, and turning either on switches it off.
 
-**Internal endpoints** under `/api/internal/` are for the launcher, stop script, `/aiusage` skill and **(in this release)** the tray host. They require a direct loopback request and the per-start `shutdown.token` (or `local.token` for launch links). The server proves it is the right server to the launcher: `/api/health?challenge=...` answers with an HMAC of the challenge keyed by the shutdown token and bound to the port.
+**Internal endpoints** under `/api/internal/` are for the launcher, stop script, `/aiusage` skill and the tray host. They require a direct loopback request and the per-start `shutdown.token` (or `local.token` for launch links). The server proves it is the right server to the launcher: `/api/health?challenge=...` answers with an HMAC of the challenge keyed by the shutdown token and bound to the port.
 
 ## The three ways in
 

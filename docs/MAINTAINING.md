@@ -74,7 +74,7 @@ vulnerability reports and Dependabot alerts anyway, but this makes sure.)
 - **Default notifications email**: pick the address that should receive them. A filter in your mail
   app can sort them into a folder.
 
-**3. On the phone (Galaxy S24 Ultra or any Android phone).**
+**3. On an Android phone.**
 
 1. Install **GitHub** from the Google Play Store (published by GitHub) and sign in with the account that
    owns the repository.

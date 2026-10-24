@@ -2,8 +2,6 @@
 
 How to build, run and debug AI Bucket Monitor from source. For the contribution process (style, pull requests, the rules for provider adapters) see [../CONTRIBUTING.md](../CONTRIBUTING.md). For tests see [TESTING.md](TESTING.md). For how the pieces fit together see [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Items marked **(in this release)** are part of the 1.0 release work.
-
 ## Requirements
 
 - Windows 11. The launcher, folder permissions, certificate generation and desktop notifications use Windows tools. Much of the server also runs elsewhere, but it is only supported and tested on Windows.
@@ -21,7 +19,7 @@ From `package.json`:
 | Command | What it does |
 |---|---|
 | `npm run dev` | `scripts/dev.mjs`: the API server (restarts when `server/` or `shared/` changes) and the Vite dev server (hot reload). Open <http://127.0.0.1:5173>. Real providers; data in `%LOCALAPPDATA%\AIBucketMonitor\dev` unless `ABM_DATA_DIR` is set. |
-| `npm run dev:fixtures` | The same, with labeled demo data (`ABM_FIXTURES=mixed`). Data in the `demo` subfolder of the data folder. **(in this release)** It also seeds a believable demo history (`ABM_DEMO_HISTORY=1`). |
+| `npm run dev:fixtures` | The same, with labeled demo data (`ABM_FIXTURES=mixed`). Data in the `demo` subfolder of the data folder. It also seeds a believable demo history (`ABM_DEMO_HISTORY=1`). |
 | `npm run typecheck` | `tsc` over `tsconfig.app.json` (`src`, `shared`), `tsconfig.server.json` (`server`, `shared`, `tests`) and `tsconfig.e2e.json` (`e2e`). No output files. |
 | `npm run build` | Typecheck, then `vite build` into `dist/`. |
 | `npm start` | Runs the server (`server/index.ts`) on port 4829, serving `dist/`. |
@@ -31,8 +29,8 @@ From `package.json`:
 | `npm run reset-password` | Sets a new admin password, or clears a sign-in lockout (`-- --unlock`), from this PC. |
 | `npm run install-skill` | Installs or updates the `/aiusage` Claude Code skill (`-- --remove` removes it). |
 | `npm run aiusage -- <mode>` | The skill's engine: `open`, `phone`, `status`, `start`, `stop`, `wifi`, `wifi-off`. |
-| `npm run package:stage` | **(in this release)** Builds the self-contained program folder the installer packages. See [Installer and tray host](#installer-and-tray-host-in-this-release). |
-| `npm run package` | **(in this release)** Builds the installer from the staged folder. |
+| `npm run package:stage` | Builds the self-contained program folder the installer packages. See [Installer and tray host](#installer-and-tray-host). |
+| `npm run package` | Builds the installer from the staged folder. |
 
 Other scripts in `scripts/` (run with `node` unless noted):
 
@@ -47,8 +45,8 @@ Other scripts in `scripts/` (run with `node` unless noted):
 | `screenshot.mjs` | Desktop and phone screenshots of a running instance (`--login` signs in with the test password). |
 | `capture-docs-screenshots.mjs` | Regenerates `docs/images` from a throwaway demo instance. Build first. |
 | `make-icon.mjs` | Redraws the `.ico` and the home-screen icons, using Edge through Playwright. |
-| `license-report.mjs` | **(in this release)** Inventory of dependency licenses. `--summary` and `--check` modes. |
-| `stage-release.ps1` | **(in this release)** Stages the release program folder (PowerShell). |
+| `license-report.mjs` | Inventory of dependency licenses. `--summary` and `--check` modes. |
+| `stage-release.ps1` | Stages the release program folder (PowerShell). |
 | `build-installer.ps1` | What `npm run package` runs: stages the folder, signs when signing variables are set, and compiles the installer (PowerShell). |
 
 ## Running modes
@@ -70,22 +68,26 @@ In development the Vite dev server proxies `/api` to the API port, and the serve
 
 ## Environment variables
 
+None is required. The app never reads a `.env` file by itself; set variables in your shell, or copy [`.env.example`](../.env.example) to `.env` (git-ignored) and start with `node --env-file=.env --disable-warning=ExperimentalWarning server/index.ts`. The installed app ignores both.
+
 | Variable | Meaning |
 |---|---|
 | `ABM_PORT` | Server port. Default 4829 (`npm run dev` uses 4839). |
 | `ABM_HOST` | Must be a loopback address. The server refuses anything else. |
 | `ABM_DATA_DIR` | Data folder. Demo mode adds a `demo` subfolder to it. |
 | `ABM_FIXTURES` | Demo mode: `1` for `mixed`, or a scenario name (`mixed`, `states`, `empty`, `exhausted`, `flaky`). `--fixtures=<scenario>` on the command line does the same. |
-| `ABM_DEMO_HISTORY` | **(in this release)** `1` seeds demo history in the `mixed` scenario. |
+| `ABM_DEMO_HISTORY` | `1` seeds demo history in the `mixed` scenario. |
 | `ABM_EXTRA_HOSTS` | Extra `Host` values (loopback names with a port) the server accepts. For the dev proxy. |
 | `ABM_DIST_DIR` | Serve the built dashboard from another folder. |
-| `ABM_TIMEZONE` | **(in this release)** Time zone used for calendar days. Default is the PC's own. |
+| `ABM_TIMEZONE` | Time zone used for calendar days. Default is the PC's own. |
 | `ABM_WIFI_PORT` | Port of the Wi-Fi listener. Default 4843. |
 | `ABM_CLAUDE_CONFIG_DIR`, `CLAUDE_CONFIG_DIR` | Claude Code's configuration folder. Default `~/.claude`. |
 | `ABM_CLAUDE_PATH`, `ABM_CODEX_PATH`, `ABM_AGY_PATH`, `ABM_GEMINI_PATH`, `ABM_GROK_PATH`, `ABM_TAILSCALE_PATH` | Use this executable (or `.js` entry point) instead of searching PATH. Used as given or not at all. Tests point these at the fakes in `tests/fixtures/`. |
 | `ABM_DEV` | `1` for development mode. Set by `scripts/dev.mjs`. |
 | `ABM_NO_PROVIDER_PROCESSES` | `1` never starts a provider tool (tests). |
 | `ABM_QUIET` | `1` silences info and warning logs (tests). |
+| `ABM_DIAGNOSTICS` | `1` logs slow database calls, a blocked event loop and slow requests (SQL text only, never values). The browser tests set it. |
+| `CLAUDE_CODE_GIT_BASH_PATH` | Claude Code's own setting, read by the status-line script (`bridge/claude-statusline.mjs`) to find Git Bash when it runs a status line you had before. |
 | `PW_CHANNEL` | Playwright browser channel. Default `msedge`. |
 | `ABM_NO_BROWSER` | `1`: the tray app opens no browser and starts the launcher with `-NoBrowser` (tests). |
 | `ABM_TOAST_AUMID` | App id used for the server's fallback desktop notifications. Default: Windows PowerShell's. |
@@ -111,9 +113,9 @@ In development the Vite dev server proxies `/api` to the API port, and the serve
 - If a CLI's output changes, capture one reply from the real tool, remove identifiers, and add it to `tests/server/providers.test.ts` as the failing case before changing the parser.
 - The Gemini adapter keeps the raw output of its last check in `gemini\last-agy-output.json` (emails removed).
 
-## Installer and tray host (in this release)
+## Installer and tray host
 
-**(in this release)** The release adds a Windows tray host and an installer.
+The release adds a Windows tray host and an installer.
 
 - **Tray host.** `desktop/AIBucketMonitor.cs`, with `desktop/AIBucketMonitor.manifest` and `desktop/AssemblyInfo.cs`. It is a small C# program, built with the .NET Framework C# compiler that ships with Windows (`csc.exe` under `%windir%\Microsoft.NET\Framework64\v4.0.30319\`), so it needs no extra SDK. The comment at the top of the source lists its command-line options (`--no-browser`, `--exit`, `--reset-password`) and the environment variables it honours.
 - **Staging.** `npm run package:stage` runs `scripts/stage-release.ps1`. It type-checks, builds the dashboard, installs the production dependencies (`npm ci --omit=dev`), copies the server, scripts and a Node.js runtime, compiles the tray host, writes third-party notices, and checks that the result contains no tests, sources or personal files. The output goes under `release\`; the program folder is `release\stage\`. It needs Node.js 24.7 or newer and `npm` on PATH, and downloads nothing beyond what `npm ci` fetches from `package-lock.json`.
@@ -123,4 +125,4 @@ In development the Vite dev server proxies `/api` to the API port, and the serve
 
 The server's dependencies are deliberately few: Hono, its Node adapter, and `uqr` for QR codes (drawn locally, never fetched). The dashboard's libraries (React, Radix, Lucide and the bundled font) are compiled into `dist/` by Vite. Adding any dependency needs a reason and a discussion first. Prefer Node built-ins.
 
-**(in this release)** `node scripts/license-report.mjs --summary` lists the licenses of the whole dependency tree and flags anything that is not on its allow-list.
+`node scripts/license-report.mjs --summary` lists the licenses of the whole dependency tree and flags anything that is not on its allow-list.

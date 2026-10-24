@@ -38,6 +38,7 @@ import {
   hasForwardingHeaders,
   isDirectLocalRequest,
   isWifiRequest,
+  maskAccount,
   NO_PHONE,
   NO_WIFI,
   remoteAccessOn,
@@ -74,6 +75,22 @@ import {
 } from './settings.ts';
 
 export const SESSION_COOKIE = 'abm_session';
+
+/** Least time between two provider checks that a Refresh from another device can start. */
+export const REMOTE_REFRESH_COOLDOWN_MS = 60 * 1000;
+
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const LOCAL_PATH = /\b[A-Za-z]:\\[^\r\n"]*/g;
+
+/**
+ * What other devices see of the provider accounts and this PC's folders: e-mail addresses only
+ * as "a…@example.com", and no local paths (they are of use only on the laptop itself).
+ */
+export function forOtherDevices<T>(payload: T): T {
+  return JSON.parse(JSON.stringify(payload), (_key, value: unknown) =>
+    typeof value === 'string' ? value.replace(EMAIL, (m) => maskAccount(m)).replace(LOCAL_PATH, '(a folder on the laptop)') : value,
+  ) as T;
+}
 
 /** The launcher's server check: HMAC of the challenge, keyed by the shutdown token, bound to the port. */
 export function healthProof(shutdownToken: string, port: number, challenge: string): string {
@@ -732,17 +749,27 @@ export function createApp(deps: AppDeps) {
     if (!deps.shutdownToken || !token || !safeEqual(token, deps.shutdownToken)) return c.json({ error: 'Forbidden' }, 403);
     if (!getAdmin(db)) return c.json({ error: 'Finish first-time setup (create your password) before turning on Wi-Fi access.' }, 409);
     const body = await readBody(c);
-    return body.enabled === true ? withAuthLock(c, () => turnWifiOn(c)) : turnWifiOff(c);
+    if (body.enabled !== true) return turnWifiOff(c);
+    // The token alone proves only that the caller can read the data folder. If that folder isn't
+    // private to this Windows account, another account could read it too: ask for the password.
+    if (!deps.dataDirPrivate) {
+      return c.json({ error: "The data folder isn't private to your Windows account, so Wi-Fi access can't be turned on from here. Turn it on in Settings → Access on the laptop, with your password." }, 409);
+    }
+    return withAuthLock(c, () => turnWifiOn(c));
   });
 
-  app.get('/api/dashboard', (c) => c.json(monitor.dashboard()));
+  const dashboardFor = (c: Context) => (isDirectLocalRequest(c, config.port) ? monitor.dashboard() : forOtherDevices(monitor.dashboard()));
+
+  app.get('/api/dashboard', (c) => c.json(dashboardFor(c)));
 
   app.post('/api/refresh', async (c) => {
     const body = await readBody(c);
     const provider = body.provider as ProviderId | undefined;
     if (provider && !PROVIDER_IDS.includes(provider)) return c.json({ error: 'Unknown provider.' }, 400);
-    await (provider ? monitor.refresh(provider, true) : monitor.refreshAll(true));
-    return c.json(monitor.dashboard());
+    // Another device may refresh, but can't make the laptop start provider tools more than once a minute.
+    const cooldown = isDirectLocalRequest(c, config.port) ? undefined : REMOTE_REFRESH_COOLDOWN_MS;
+    await (provider ? monitor.refresh(provider, true, cooldown) : monitor.refreshAll(true, cooldown));
+    return c.json(dashboardFor(c));
   });
 
   app.get('/api/history', (c) => {
@@ -919,7 +946,7 @@ export function createApp(deps: AppDeps) {
       title: monitor.snapshot(id).displayName,
       lines: monitor.sourceDetails(id),
     }));
-    return c.json({
+    const sources = {
       providers: details,
       app: [
         { label: 'Data folder', value: config.dataDir },
@@ -927,7 +954,8 @@ export function createApp(deps: AppDeps) {
         { label: 'Mode', value: config.fixtureScenario ? `Demo data (${config.fixtureScenario})` : 'Live' },
         { label: 'Password last changed', value: admin.password_changed_at },
       ],
-    });
+    };
+    return c.json(isDirectLocalRequest(c, config.port) ? sources : forOtherDevices(sources));
   });
 
   // Provider connection management.

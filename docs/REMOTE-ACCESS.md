@@ -111,14 +111,14 @@ Remote devices are **view-only by default**:
 | Remote device can | Remote device cannot |
 |---|---|
 | View the dashboard, history, activity calendar, weekly summary and alerts | Change settings or manual values, unless you allow it (below) |
-| Press Refresh (checks the providers' own tools, read-only) | Connect, disconnect, sign in to, or turn providers on or off |
+| Press Refresh (checks the providers' own tools, read-only; at most once a minute per provider) | Connect, disconnect, sign in to, or turn providers on or off |
 | Dismiss alerts | Turn phone access, Wi-Fi access, no-password mode or changes from other devices on or off |
 | Download the CSV export | Clear history, change the password, sign out other devices, or revoke a device |
 | Sign out | Stop the server, or start sign-in windows, installers or any program other than the read-only provider and Tailscale status checks that Refresh and Settings already trigger |
 
 The PC can allow remote devices to change settings and manual values (Settings, Access, on the PC, with your password). It is off by default and can be turned off again. Everything in the right-hand column stays PC-only regardless.
 
-Remember that view-only is not "no information". A signed-in remote device can read all usage data, the account email as reported by the provider tools, and the data-source details panel, which includes file paths such as your Windows user folder.
+Remember that view-only is not "no information". A signed-in remote device can read all usage data and the data-source details panel. Account e-mail addresses reported by the provider tools are shown to it only in part (first letter and domain, like `o…@example.com`), and file paths on the PC, such as your Windows user folder, are replaced with "(a folder on the laptop)".
 
 ## Tailscale Funnel is never enabled
 

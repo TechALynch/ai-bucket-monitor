@@ -16,7 +16,8 @@
 #              runs here, and this job has NO access to any secret.
 #   package    First checks the staged folder against this commit (scripts/verify-stage.ps1: source
 #              files byte-for-byte, packages against a fresh `npm ci --ignore-scripts`, node.exe's
-#              signature, and a tray host compiled again here). Then compiles the installer with
+#              signature and its SHA-256 against the one the build job recorded before running any
+#              third-party code, and a tray host compiled again here). Then compiles the installer with
 #              scripts/build-installer.ps1 and signs it IF the signing secrets exist. It runs no
 #              dependency code, only npm's installer (with scripts off), the repository's own
 #              PowerShell and Inno Setup. It is the only job that can read the signing secrets, and
@@ -146,6 +147,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      node_sha256: ${{ steps.node.outputs.sha256 }}
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
     steps:
@@ -169,6 +172,17 @@ jobs:
         run: |
           echo "Node.js $(node --version) will be bundled into the installer."
           echo "Bundled Node.js runtime: $(node --version)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Fingerprinted before any third-party code runs in this job. The package job refuses a staged
+      # node.exe that differs, so a later step can't swap in another (older, still validly signed)
+      # runtime. A later step can't change this step's output.
+      - name: Fingerprint the bundled Node.js runtime
+        id: node
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Get-Command node).Source).Hash.ToLowerInvariant()
+          Write-Host "node.exe SHA-256: $hash"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "sha256=$hash"
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
@@ -282,6 +296,18 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-stage.ps1 -StageDir release/stage
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The staged node.exe must be the runtime the build job set up before it ran third-party code.
+      - name: Check the staged Node.js runtime
+        shell: pwsh
+        env:
+          EXPECTED_NODE_SHA256: ${{ needs.build.outputs.node_sha256 }}
+        run: |
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath 'release\stage\node\node.exe').Hash.ToLowerInvariant()
+          if (-not $env:EXPECTED_NODE_SHA256 -or $actual -ne $env:EXPECTED_NODE_SHA256) {
+            throw "release\stage\node\node.exe ($actual) is not the runtime the build job set up ($env:EXPECTED_NODE_SHA256)."
+          }
+          Write-Host "Staged node.exe is the build job's runtime: $actual"
 
       # Artifact transfer changes file times. The launcher decides whether to rebuild the dashboard
       # by comparing file times, so give every staged file the same time, as stage-release.ps1 does.

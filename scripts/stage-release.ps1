@@ -121,7 +121,8 @@ if ($PrebuiltDist) {
     Write-Warn 'Skipping the type check (-SkipTypecheck). Do not ship a build made this way.'
   }
   Write-Step 'Building the dashboard'
-  Invoke-Checked 'The dashboard build' { & npx vite build --outDir (Join-Path $StageDir 'dist') --emptyOutDir --logLevel warn }
+  # --no: use the locked vite in node_modules, never download one.
+  Invoke-Checked 'The dashboard build' { & npx --no -- vite build --outDir (Join-Path $StageDir 'dist') --emptyOutDir --logLevel warn }
 }
 
 # ---- 6. Copy the files the app needs -------------------------------------------------------------
@@ -293,6 +294,8 @@ function Get-PackageJson([string]$Name) {
 $bundledRoots = @('react', 'react-dom', 'lucide-react', 'radix-ui', '@fontsource-variable/archivo', 'simple-icons', 'tailwindcss')
 $seen = New-Object 'System.Collections.Generic.HashSet[string]'
 $queue = New-Object 'System.Collections.Generic.Queue[string]'
+# Packages listed without any license text; the verification step below refuses the stage for them.
+$missingLicenseText = New-Object 'System.Collections.Generic.List[string]'
 foreach ($r in $bundledRoots) { $queue.Enqueue($r) }
 $notices = New-Object System.Text.StringBuilder
 [void]$notices.AppendLine('THIRD-PARTY NOTICES')
@@ -318,10 +321,16 @@ while ($queue.Count -gt 0) {
   [void]$notices.AppendLine('------------------------------------------------------------------------')
   [void]$notices.AppendLine(($name + ' ' + $info.version + '  (' + $licenseId + ')'))
   [void]$notices.AppendLine('------------------------------------------------------------------------')
+  # Packages that publish no license file to npm: the text from their upstream repository.
+  $upstreamLicense = Join-Path $Root ('assets\licenses\' + $name.Replace('/', '-').TrimStart('@') + '-LICENSE.txt')
   if ($licenseFile) {
     [void]$notices.AppendLine((Get-Content -LiteralPath $licenseFile.FullName -Raw).TrimEnd())
+  } elseif (Test-Path -LiteralPath $upstreamLicense) {
+    [void]$notices.AppendLine('(No license file is published with this package on npm; this is the license from its upstream repository.)')
+    [void]$notices.AppendLine((Get-Content -LiteralPath $upstreamLicense -Raw).TrimEnd())
   } else {
     [void]$notices.AppendLine('License: ' + $licenseId + ' (no license file is published with this package)')
+    $missingLicenseText.Add($name + ' ' + $info.version)
   }
   [void]$notices.AppendLine('')
   $count++
@@ -400,6 +409,12 @@ foreach ($item in (Get-ChildItem -LiteralPath $StageDir -Force)) {
 foreach ($f in $all) {
   $rel = Get-Rel $f.FullName
   if ($rel.StartsWith('src\') -and ($SrcFilesStaged -notcontains $rel)) { $problems.Add('unexpected source file: ' + $rel) }
+}
+
+# Every package in the notices must carry its license text. For a package that publishes no license
+# file to npm, add its upstream license as assets\licenses\<name>-LICENSE.txt.
+foreach ($pkg in $missingLicenseText) {
+  $problems.Add('THIRD-PARTY-NOTICES.txt has no license text for ' + $pkg + ': add its upstream license as assets\licenses\<name>-LICENSE.txt')
 }
 
 # Every relative import of the staged code must resolve to a file in the stage.

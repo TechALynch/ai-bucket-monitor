@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { killTree, type ResolvedCommand } from '../lib/exec.ts';
+import { scrubSecrets } from '../lib/scrub.ts';
 
 // Minimal client for the official Grok Build CLI's agent mode: `grok agent stdio` speaks the Agent
 // Client Protocol (JSON-RPC 2.0 over stdio, one JSON object per line). Only two requests are ever
@@ -51,18 +52,7 @@ export type GrokFailureKind = 'signed_out' | 'api_key' | 'expired' | 'rate_limit
 const AUTH_REQUIRED = -32000;
 const METHOD_NOT_FOUND = -32601;
 
-/**
- * Removes anything shaped like a credential from text that came from the CLI before it is
- * stored, shown or logged: bearer tokens, JWTs, xAI API keys, and long opaque strings.
- */
-export function scrubSecrets(text: string): string {
-  return text
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [removed]')
-    .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g, '[token removed]')
-    .replace(/\bxai-[A-Za-z0-9_-]{8,}/g, '[key removed]')
-    .replace(/[A-Za-z0-9_-]{40,}/g, '[removed]')
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
-}
+export { scrubSecrets };
 
 /** Sorts a failed `x.ai/billing` answer into what the card should say. */
 export function classifyGrokError(code: number | undefined, data: string): { kind: GrokFailureKind; error: string } {

@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { killTree, type ResolvedCommand } from '../lib/exec.ts';
 
-// Claude Code's own structured /usage data, through its documented headless control protocol:
+// Claude Code's own structured /usage data, through its headless control protocol (the stream-json
+// input is documented; the `get_usage` request is not, so this is Experimental):
 // `claude -p --input-format stream-json` answers a `get_usage` control request with the plan's
 // rate-limit windows from the claude.ai usage endpoint. Only control requests are ever sent
 // (initialize, get_usage) and never a user message, so no model turn can start. The reply also

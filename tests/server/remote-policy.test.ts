@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import path from 'node:path';
 import { openDb } from '../../server/db.ts';
@@ -6,6 +6,8 @@ import { clearResolveCache } from '../../server/lib/exec.ts';
 import { funnelExposesConfig, funnelFromServeStatus, invalidateTailscaleStatus } from '../../server/access.ts';
 import { readFileSync } from 'node:fs';
 import { exportPageSql } from '../../server/export.ts';
+import { fixtureAdapters } from '../../server/providers/fixtures.ts';
+import type { ProviderAdapter } from '../../server/providers/types.ts';
 import { checkForUpdate, compareVersions } from '../../server/updates.ts';
 import { FIXTURES_DIR, cookieFrom, rawRequest, setupAndLogin, startTestServer, tempDir, type TestServer } from '../helpers.ts';
 
@@ -30,14 +32,15 @@ afterEach(async () => {
 });
 
 /** Turns phone access on and signs a "phone" in; returns headers for its requests. */
-async function phone() {
-  const laptop = await setupAndLogin(s, PASSWORD);
+async function phone(server: TestServer = s) {
+  process.env.FAKE_TS_PORT = String(server.port);
+  const laptop = await setupAndLogin(server, PASSWORD);
   expect((await laptop.post('/api/access/phone', { enabled: true, currentPassword: PASSWORD })).status).toBe(200);
   const base = { host: PHONE_HOST, origin: `https://${PHONE_HOST}`, 'x-forwarded-for': '100.64.0.9' };
-  const login = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD }, headers: base });
+  const login = await rawRequest(server.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD }, headers: base });
   expect(login.status).toBe(200);
   const headers = { ...base, cookie: cookieFrom(login), 'x-csrf-token': login.json().csrfToken as string };
-  const call = (method: string, p: string, body: unknown = {}) => rawRequest(s.url, method, p, { body, headers });
+  const call = (method: string, p: string, body: unknown = {}) => rawRequest(server.url, method, p, { body, headers });
   return { laptop, headers, call };
 }
 
@@ -102,6 +105,77 @@ describe('devices', () => {
     expect((await call('GET', '/api/dashboard')).status).toBe(401);
     expect(((await laptop.get('/api/sessions')).json().sessions as unknown[]).length).toBe(1);
     expect((await laptop.del('/api/sessions/not-an-id')).json()).toEqual({ ok: false });
+  });
+});
+
+describe('what other devices see and can start', () => {
+  const ACCOUNT = 'someone@example.com';
+  const CLI_PATH = 'C:\\Users\\someone\\AppData\\Roaming\\npm\\codex.cmd';
+  let checks = 0;
+  const codex: ProviderAdapter = {
+    id: 'openai',
+    displayName: 'OpenAI',
+    minIntervalMinutes: 2,
+    staticLinks: [],
+    refresh: async () => {
+      checks += 1;
+      return {
+        connection: 'connected',
+        connectionDetail: `Signed in as ${ACCOUNT}`,
+        plan: 'Plus',
+        accountLabel: ACCOUNT,
+        liveCapable: true,
+        allowances: [],
+        info: [],
+        unsupported: [],
+        links: [],
+        error: null,
+        sourceDetails: [{ label: 'Codex CLI', value: CLI_PATH }],
+      };
+    },
+  };
+  let p: TestServer;
+  beforeEach(async () => {
+    checks = 0;
+    // The demo adapters for the other providers, and this one for OpenAI.
+    p = await startTestServer({ adapters: fixtureAdapters('mixed').map((a) => (a.id === 'openai' ? codex : a)) });
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    await p.close();
+  });
+
+  it('shows the provider account only masked and no local paths, while this PC sees both', async () => {
+    const { laptop, call } = await phone(p);
+    await laptop.post('/api/refresh', {});
+    const mine = JSON.stringify([(await laptop.get('/api/dashboard')).json(), (await laptop.get('/api/sources')).json()]);
+    expect(mine).toContain(ACCOUNT);
+    expect(mine).toContain(JSON.stringify(CLI_PATH).slice(1, -1));
+    expect(mine).toContain(JSON.stringify(p.config.dataDir).slice(1, -1));
+
+    const dashboard = (await call('GET', '/api/dashboard')).json();
+    const openai = (dashboard.providers as { provider: string; accountLabel: string | null }[]).find((x) => x.provider === 'openai')!;
+    expect(openai.accountLabel).toBe('s…@example.com');
+    const theirs = JSON.stringify([dashboard, (await call('GET', '/api/sources')).json(), (await call('POST', '/api/refresh')).json()]);
+    expect(theirs).not.toContain(ACCOUNT);
+    expect(theirs).not.toContain('someone\\\\AppData');
+    expect(theirs).not.toContain(JSON.stringify(p.config.dataDir).slice(1, -1));
+    expect(theirs).toContain('(a folder on the laptop)');
+  });
+
+  it('can press Refresh, but starts a provider check at most once a minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { laptop, call } = await phone(p);
+    expect((await call('POST', '/api/refresh')).status).toBe(200);
+    expect(checks).toBe(1);
+    vi.setSystemTime(Date.now() + 30_000);
+    await call('POST', '/api/refresh', { provider: 'openai' });
+    expect(checks).toBe(1); // within a minute of the last check: nothing new is started
+    await laptop.post('/api/refresh', {});
+    expect(checks).toBe(2); // the laptop keeps its short cooldown
+    vi.setSystemTime(Date.now() + 61_000);
+    await call('POST', '/api/refresh');
+    expect(checks).toBe(3);
   });
 });
 

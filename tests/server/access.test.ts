@@ -475,6 +475,14 @@ describe('launcher sign-in links and checks', () => {
       expect(on.status).toBe(409);
       expect(on.json().error).toMatch(/private/);
       expect((await rawRequest(p.url, 'POST', '/api/session/local', { body: { token: TEST_LOCAL_TOKEN } })).status).toBe(403);
+      // The /aiusage token can't open the Wi-Fi listener either (other accounts may read the token),
+      // but it can still turn Wi-Fi access off.
+      const wifi = (enabled: boolean) => rawRequest(p.url, 'POST', '/api/internal/wifi', { body: { enabled }, headers: { 'x-shutdown-token': p.shutdownToken } });
+      const refused = await wifi(true);
+      expect(refused.status).toBe(409);
+      expect(refused.json().error).toMatch(/private/);
+      expect(getAccess(p.db).wifi.enabled).toBe(false);
+      expect((await wifi(false)).status).toBe(200);
     } finally {
       await p.close();
     }

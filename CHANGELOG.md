@@ -8,6 +8,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+
+- **Provider errors are scrubbed for every provider.** Error text from Claude Code, Codex, Antigravity and Grok has bearer tokens, key- or token-shaped strings and e-mail addresses removed before it is written to `server.log`, stored or shown on a card (before, only Grok's was).
+- **Other devices see less of this PC.** A phone or Wi-Fi device sees provider account e-mail addresses only as first letter and domain, and no file paths on the PC (the dashboard and the data-source details); the laptop still sees them in full.
+- **Other devices can't make the PC run provider tools often.** A Refresh from another device starts a provider's check at most once a minute (the laptop keeps its 10-second limit).
+- **Release builds check the bundled Node.js runtime.** The release workflow records `node.exe`'s SHA-256 before any third-party code runs and refuses a staged runtime that differs; staging also stops when a listed package has no license text.
+- **`/aiusage wifi` needs a private data folder.** When the server couldn't make its data folder private to your Windows account, the token-only `/aiusage wifi` request can no longer turn home Wi-Fi access on (turning it on in Settings with the password still works, and turning it off always works).
+
+### Fixed
+
+- **License notices.** `THIRD-PARTY-NOTICES.txt` now carries the MIT license text of `react-remove-scroll-bar`, which publishes no license file to npm (taken from its upstream repository). Installers built earlier list the package without its text.
+- **Packaging never downloads a build tool.** `scripts/stage-release.ps1` runs the locked `vite` (`npx --no`).
+
+### Documentation
+
+- Codex's `app-server` source is now labelled Experimental (OpenAI calls the command experimental), the Claude `get_usage` request is described as not formally documented, Claude Team plans as untested, and a new "Provider terms" section in `docs/PROVIDERS.md` (linked from the README) points to the providers' terms on automated and third-party access.
+- `.env.example` lists every optional setting (none is required; nothing loads it automatically), and two missing variables are documented.
+
 ## [1.0.0-beta.2] - not yet published
 
 ### Added

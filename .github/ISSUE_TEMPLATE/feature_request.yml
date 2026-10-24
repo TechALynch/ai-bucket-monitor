@@ -48,7 +48,7 @@ body:
       multiple: true
       options:
         - Dashboard (what you see)
-        - Provider readings (Claude, OpenAI, Gemini)
+        - Provider readings (Claude, OpenAI, Gemini, Grok)
         - Alerts or pace
         - Phone or home Wi-Fi access
         - Installer or launcher

@@ -53,10 +53,10 @@ Status labels mean exactly this:
 
 | Provider | Official tool it uses | What you see | Status |
 |---|---|---|---|
-| **Claude** (Pro, Max, Team) | Claude Code: headless `get_usage` check | 5-hour and weekly limits, per-model weekly limits, usage credits, any time | Experimental |
+| **Claude** (Pro and Max; Team untested) | Claude Code: headless `get_usage` check | 5-hour and weekly limits, per-model weekly limits, usage credits, any time | Experimental |
 | | Claude Code plugin | 5-hour and weekly limits after each Claude Code reply | Experimental |
 | | Claude Code status line | 5-hour and weekly limits after each reply, terminal sessions | Supported |
-| **OpenAI** (ChatGPT plans) | Codex CLI `app-server` | Codex 5-hour and weekly windows, model-specific buckets, credits, plan | Supported |
+| **OpenAI** (ChatGPT plans) | Codex CLI `app-server` | Codex 5-hour and weekly windows, model-specific buckets, credits, plan | Experimental |
 | **Gemini** (Google AI Pro and Ultra) | Antigravity CLI (`agy`) `/usage` and `/credits` | Antigravity quota groups with their 5-hour and weekly windows (including a separate Gemini 4 Argon quota when your plan has one), AI credits | Experimental |
 | **Gemini app** | None exists | 5-hour and weekly app limits (where Gemini 4 counts on Pro) | Manual |
 | **Grok** (SuperGrok, SuperGrok Heavy, X Premium), optional | Grok CLI (`grok agent stdio`): the `x.ai/billing` request its own `/usage` screen makes | One shared usage pool (percent used, weekly or monthly reset), plan name, purchased Grok credits, on-demand spend against your cap | Experimental |
@@ -173,6 +173,7 @@ Then double-click **`AI Bucket Monitor.cmd`**. On first launch it installs depen
 - **Stop:** double-click **`Stop AI Bucket Monitor.cmd`**.
 - **Another port:** `"AI Bucket Monitor.cmd" -Port 4900`.
 - **In a terminal:** `npm ci`, then `npm run build`, then `npm start`. Press Ctrl+C to stop.
+- **Settings:** none is needed. The optional environment variables (port, data folder, demo mode, ...) are listed in [`.env.example`](.env.example) and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#environment-variables).
 - **Moved the folder?** Start once with `AI Bucket Monitor.cmd` from the new place. It re-points the desktop icon, plugin and skill.
 
 The server listens on `127.0.0.1` only. Other devices cannot reach it unless you turn on [phone or Wi-Fi access](#mobile-access).
@@ -195,6 +196,8 @@ The server listens on `127.0.0.1` only. Other devices cannot reach it unless you
 
 This app never asks for your provider passwords. Each provider card shows the next step, and **Settings → Providers** lets you connect, reconnect, sign in again or disconnect at any time. Turning a provider off never signs you out of it.
 
+No provider has reviewed or approved this app, and some providers' terms restrict automated or third-party access to their services. Read [Provider terms](docs/PROVIDERS.md#provider-terms) before you turn a provider on; every provider can stay off.
+
 ### Claude
 
 1. Install [Claude Code](https://claude.com/claude-code) and sign in with your Claude plan.
@@ -208,7 +211,7 @@ The Claude desktop app keeps its own sign-in, so the `claude` command can be sig
 1. Install the Codex CLI ([OpenAI's instructions](https://developers.openai.com/codex/cli)). The npm way, `npm install -g @openai/codex`, needs Node.js installed: the copy bundled with this app is only for the app itself.
 2. Sign in with ChatGPT. If you are signed out, the card's **Sign in with ChatGPT** runs `codex login` and sends you to OpenAI's own page.
 
-The app talks to Codex's official `app-server` protocol using Codex's own sign-in. It never reads your tokens. Codex CLI, IDE, desktop app, cloud tasks and ChatGPT Work share these limits.
+The app talks to Codex's official `app-server` protocol using Codex's own sign-in (OpenAI documents the methods used but calls the `app-server` command experimental, hence the Experimental label). It never reads your tokens. Codex CLI, IDE, desktop app, cloud tasks and ChatGPT Work share these limits.
 
 ### Gemini
 
@@ -216,6 +219,8 @@ The app talks to Codex's official `app-server` protocol using Codex's own sign-i
 2. Type `/exit` when done, then press Refresh.
 
 Print-mode `/usage` and `/credits` are answered locally without starting a model turn, so checking uses no quota. The **Gemini app's** own 5-hour and weekly limits (where Gemini 4 counts on Google AI Pro) have no interface any program can read, so type them in from the app: card **⋯** menu → **Add a manual value** → **Gemini app: 5-hour limit** or **weekly limit**.
+
+**Google's terms.** The Antigravity terms (section 6) call using third-party software or tools to access the service a breach that can lead to suspension. This app runs Google's unmodified `agy` CLI with your own sign-in, but Google has not said whether that is allowed. If that concerns you, leave Gemini off and type the values in by hand instead.
 
 ### Grok (xAI)
 
@@ -497,7 +502,7 @@ The project is released under the [MIT License](LICENSE). Copyright © 2026 AJAC
 
 Third-party packages keep their own licenses. `THIRD-PARTY-NOTICES.txt` in the installer reproduces the licenses of the packages bundled into the dashboard; the server's packages keep their license files inside `node_modules\`, and the license of the bundled Node.js runtime is in `node-LICENSE.txt`. The full dependency license inventory, and what ships with the installer, is in [docs/LICENSING.md](docs/LICENSING.md).
 
-Claude, ChatGPT, Codex, Gemini and Antigravity are trademarks of their respective owners. This project uses only their official command-line tools. Some of the interfaces it reads from them are labeled experimental or are not formally documented by the provider (see [docs/PROVIDERS.md](docs/PROVIDERS.md)), so the app parses them strictly and shows nothing rather than guess.
+Claude, ChatGPT, Codex, Gemini, Antigravity, Grok, xAI and Tailscale are trademarks of their respective owners. This project uses only their official command-line tools. Some of the interfaces it reads from them are labeled experimental or are not formally documented by the provider (see [docs/PROVIDERS.md](docs/PROVIDERS.md)), so the app parses them strictly and shows nothing rather than guess.
 
 ## Releases
 

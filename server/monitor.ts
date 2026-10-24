@@ -6,6 +6,7 @@ import type { Db } from './db.ts';
 import { evaluateAlerts } from './alerts.ts';
 import { pruneDaily, RAW_RETENTION_DAYS, rollupSample } from './history.ts';
 import { log } from './lib/log.ts';
+import { scrubSecrets } from './lib/scrub.ts';
 import { desktopToast } from './lib/toast.ts';
 import { localDay } from './lib/time.ts';
 import { computePace } from './pace.ts';
@@ -104,12 +105,15 @@ export class Monitor {
     }
   }
 
-  /** Refreshes one provider. Concurrent callers share the same in-flight refresh. */
-  refresh(id: ProviderId, manual: boolean): Promise<void> {
+  /**
+   * Refreshes one provider. Concurrent callers share the same in-flight refresh. A manual refresh
+   * within `cooldownMs` of the last attempt does nothing (other devices get a longer one).
+   */
+  refresh(id: ProviderId, manual: boolean, cooldownMs = MANUAL_COOLDOWN_MS): Promise<void> {
     const rt = this.runtimes.get(id);
     if (!rt) return Promise.resolve();
     if (rt.inflight) return rt.inflight;
-    if (manual && Date.now() - rt.lastAttemptAt < MANUAL_COOLDOWN_MS) return Promise.resolve();
+    if (manual && Date.now() - rt.lastAttemptAt < cooldownMs) return Promise.resolve();
     const settings = getSettings(this.db);
     if (!settings.providers[id].enabled) return Promise.resolve();
 
@@ -138,13 +142,19 @@ export class Monitor {
     return run;
   }
 
-  refreshAll(manual: boolean): Promise<void> {
-    return Promise.all(PROVIDER_IDS.map((id) => this.refresh(id, manual))).then(() => undefined);
+  refreshAll(manual: boolean, cooldownMs?: number): Promise<void> {
+    return Promise.all(PROVIDER_IDS.map((id) => this.refresh(id, manual, cooldownMs))).then(() => undefined);
   }
 
-  private onFailure(rt: ProviderRuntime, result: AdapterResult | null, message?: string): void {
+  private onFailure(rt: ProviderRuntime, failed: AdapterResult | null, message?: string): void {
     rt.failures += 1;
-    const error = result?.error ?? message ?? 'Refresh failed.';
+    // A CLI's error text can carry a token or an e-mail address; it is logged, stored and shown.
+    const result = failed && {
+      ...failed,
+      error: failed.error && scrubSecrets(failed.error),
+      connectionDetail: failed.connectionDetail && scrubSecrets(failed.connectionDetail),
+    };
+    const error = result?.error ?? scrubSecrets(message ?? 'Refresh failed.');
     log.warn(`refresh failed for ${rt.adapter.id}: ${error}`);
     rt.freshDespiteError = Boolean(result && result.allowances.length > 0);
     if (result && result.allowances.length > 0) {

@@ -2,8 +2,6 @@
 
 What is tested automatically, how to run it, and what is not automated (with a manual checklist for those parts). For setup see [DEVELOPMENT.md](DEVELOPMENT.md).
 
-Items marked **(in this release)** are part of the 1.0 release work.
-
 ## Layers
 
 | Layer | Tool | Where | What it proves |
@@ -74,8 +72,9 @@ Never run the tests against the folder of a running real app, and never point th
 | `db.test.ts` | Journal checks on copies, setting a damaged journal aside, refusing a damaged database, refusing a mixed view before touching a file, checkpoint, daily backups |
 | `packageContainer.test.ts` | Telling that `%LOCALAPPDATA%` is redirected into a packaged app (with stand-ins, and for real on this PC), private copies of the data folder, refusing a database seen half from a private copy, command-line quoting for starts handed to the desktop (including the launcher's PowerShell version), the `/aiusage` hand-over plan and note, the server's start-up warnings |
 | `skill.test.ts` | The `/aiusage` skill file, never overwriting someone else's skill, following a moved app folder, the local summary and its honest text |
-| `insights.test.ts` **(in this release)** | Local days, daily history and backfill, pace, alerts, recommendation, weekly summary, CSV export |
-| `remote-policy.test.ts` **(in this release)** | View-only remote devices and the opt-in, device list and revoke, Funnel detection, tray endpoints, export and alert endpoints, the update check |
+| `monitor-scrub.test.ts` | Provider error text (bearer tokens, API keys, e-mail addresses) is scrubbed before it is logged, stored or shown |
+| `insights.test.ts` | Local days, daily history and backfill, pace, alerts, recommendation, weekly summary, CSV export |
+| `remote-policy.test.ts` | View-only remote devices and the opt-in, what they see of accounts and paths, their refresh limit, device list and revoke, Funnel detection, tray endpoints, export and alert endpoints, the update check |
 | `../ui/layout.test.ts` | The saved Overview layout: damaged, old and newer versions, capped lists, ids from provider tools, order with new and missing providers, hidden providers and limits, a limit seen for the first time, "show only" and undoing it, everything hidden |
 | `../ui/pack.test.ts` | Packing the cards: equal heights on a line, no hole beside a collapsed card, a lone last card widening, no overlaps for random heights |
 
@@ -114,9 +113,9 @@ Grok is off by default in every scenario, as in a real installation: turn it on 
 | Home Wi-Fi: real certificate creation with `New-SelfSignedCertificate`, Windows Firewall prompt, router isolation | Needs Windows policy and a real network | Demo mode simulates the listener. |
 | Real provider tools and accounts | Needs your accounts and could change as providers update | Fakes replay shapes captured from real tools. `scripts/adapter-smoke.ts` is the manual check. |
 | Folder permissions against another Windows account | Needs a second account | The server's behaviour when the folder cannot be made private is tested with a flag. |
-| Tray icon and menus **(in this release)** | Native Windows UI | The server endpoints the tray uses are tested. |
-| The installer on a clean machine **(in this release)** | Needs a clean machine | Nothing. |
-| Desktop notifications appearing on screen **(in this release)** | Windows decides (Focus assist and per-app settings) | The server's queue and fallback are tested; display is not. |
+| Tray icon and menus | Native Windows UI | The server endpoints the tray uses are tested. |
+| The installer on a clean machine | Needs a clean machine | Nothing. |
+| Desktop notifications appearing on screen | Windows decides (Focus assist and per-app settings) | The server's queue and fallback are tested; display is not. |
 | Visual design and screen readers | Human judgement | axe scans catch rule violations only. |
 
 ## Manual checklist
@@ -147,10 +146,10 @@ Run this before publishing a build, on a Windows 11 PC. Use a throwaway data fol
 - [ ] Tailscale on the PC and the phone. Turn on phone access with the password. Open the address on the phone and sign in.
 - [ ] With Serve disabled for the tailnet, the dashboard shows Tailscale's own link. After approving, the next try works.
 - [ ] With HTTPS certificates off for the tailnet, the `http://...:4829` fallback works.
-- [ ] **(in this release)** The phone is view-only: it cannot change settings or manual values, and cannot connect providers or turn access on or off. Allowing changes on the PC makes settings and manual values editable, and only those.
+- [ ] The phone is view-only: it cannot change settings or manual values, and cannot connect providers or turn access on or off. Allowing changes on the PC makes settings and manual values editable, and only those.
 - [ ] Turn phone access off. The phone is signed out at once, `tailscale serve status` shows no forward for the dashboard, and the address no longer loads.
 - [ ] Sleep the PC. The phone cannot reach it. Wake it. The address works again.
-- [ ] `tailscale serve status` and the dashboard Access panel show no Funnel. **(in this release)** Turn Funnel on yourself for the dashboard's port and confirm the panel warns; turn it off again.
+- [ ] `tailscale serve status` and the dashboard Access panel show no Funnel. Turn Funnel on yourself for the dashboard's port and confirm the panel warns; turn it off again.
 - [ ] Stop the app with phone access on, start it, and confirm the phone works again without turning it on again.
 
 ### Home Wi-Fi
@@ -162,7 +161,7 @@ Run this before publishing a build, on a Windows 11 PC. Use a throwaway data fol
 - [ ] Turn it off. Phones are signed out, and the port stops answering.
 - [ ] A guest network with client isolation: confirm the failure is understandable.
 
-### Installer and tray (in this release)
+### Installer and tray
 
 - [ ] On a clean Windows 11 install or account, run the installer. The app starts without Node.js installed separately (the tray host prefers a bundled `node\node.exe` next to it).
 - [ ] Every tray menu entry does what it says: Open dashboard, Pause monitoring, Start with Windows, Open data folder, About, Exit.
@@ -173,7 +172,7 @@ Run this before publishing a build, on a Windows 11 PC. Use a throwaway data fol
 - [ ] Install over an existing install. Data and settings are kept.
 - [ ] Uninstall. Confirm the data folder is kept unless you choose to delete it (as `installer/what-this-app-does.txt` says), that what is removed matches what the uninstaller says, and that nothing (plugin, status line, Tailscale forward) is left behind unannounced.
 
-### Alerts and updates (in this release)
+### Alerts and updates
 
 - [ ] Turn on desktop notifications and press the test button. A notification appears (check Focus assist).
 - [ ] Use fixture data to cross a threshold, hit 100%, and reset. Each fires once.
@@ -187,7 +186,7 @@ Run this before publishing a build, on a Windows 11 PC. Use a throwaway data fol
 
 ### Time and accessibility
 
-- [ ] Change the Windows time zone and restart. Calendar days follow it. **(in this release)**
+- [ ] Change the Windows time zone and restart. Calendar days follow it.
 - [ ] Keyboard only: every control is reachable and visible. With a screen reader, meters and statuses have text equivalents.
 - [ ] 200% zoom and a 360 px wide window: no horizontal scrolling, nothing clipped.
 - [ ] On a real phone (touch): in Customize, drag a card by its handle with a finger. The page scrolls near the top and bottom edges, the card lands where it was let go, and the bar with Done stays at the top. The browser tests drag with a mouse only.

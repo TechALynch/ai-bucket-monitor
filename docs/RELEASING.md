@@ -26,7 +26,7 @@ The release workflow's four jobs, and why they are split:
 - **package** compiles the installer with `scripts/build-installer.ps1` and signs it when a certificate is configured. It runs no npm and no dependency code. It is the only job that can read the signing secrets, and it does not run with them on forks.
 - **publish** checks the checksums, creates the attestations, and creates the draft release.
 
-The split keeps the signing key away from third-party code. To keep it from signing something third-party code changed, the package job first runs `scripts/verify-stage.ps1` on the program folder the build job produced (after running `npm ci`, the tests and the dashboard build). It compares every staged source, script and asset file with the checked-out commit byte for byte, compares the packages with a fresh `npm ci --omit=dev --ignore-scripts` of the lockfile, requires `node.exe` to carry a valid OpenJS Foundation signature, and compiles `AIBucketMonitor.exe` again from the checkout (`csc.exe` only) instead of signing the staged one. Anything that differs stops the release. **One part is not checked:** `dist/`, the built dashboard, because rebuilding it would mean running the build tools in the signing job. A compromised build dependency could still change the dashboard's browser code; its Content-Security-Policy (no third-party origins) limits where such code could send anything.
+The split keeps the signing key away from third-party code. To keep it from signing something third-party code changed, the package job first runs `scripts/verify-stage.ps1` on the program folder the build job produced (after running `npm ci`, the tests and the dashboard build). It compares every staged source, script and asset file with the checked-out commit byte for byte, compares the packages with a fresh `npm ci --omit=dev --ignore-scripts` of the lockfile, requires `node.exe` to carry a valid OpenJS Foundation signature and to be byte-for-byte the runtime the build job set up (its SHA-256 is recorded before any third-party code runs there, so an older, still validly signed runtime can't be swapped in), and compiles `AIBucketMonitor.exe` again from the checkout (`csc.exe` only) instead of signing the staged one. Anything that differs stops the release. **One part is not checked:** `dist/`, the built dashboard, because rebuilding it would mean running the build tools in the signing job. A compromised build dependency could still change the dashboard's browser code; its Content-Security-Policy (no third-party origins) limits where such code could send anything.
 
 Not part of the workflow, on purpose: publishing the release, changing the repository's visibility, and anything that needs a secret other than the optional signing certificate.
 
@@ -249,14 +249,14 @@ Making the repository public is separate from releasing, and it is the owner's d
 
 - [ ] The separate **vulnerability assessment** is finished, its findings are triaged, and nothing rated high or critical is open.
 - [ ] The **owner has approved** making the repository public.
-- [ ] The licensing decisions in the maintainer's private notes are made: project license, trademark note, copyright holder name, provider logos, notice gaps.
+- [ ] The licensing decisions are made: project license, trademark note, copyright holder name, provider logos, notice gaps (see [LICENSING.md](LICENSING.md)).
 
 **Contents of the repository**
 
 - [ ] The maintainer's private git-history review (kept in the git-ignored `private/` folder, never committed) is re-run on the final commit: no secrets in history, the live dashboard password differs from the test values, and the commit identity to show publicly is decided.
 - [ ] A dedicated secret scanner has been run over the whole history once.
-- [ ] No placeholders left: the CODEOWNERS handles (or a decision to leave them commented out), the enforcement contact in `CODE_OF_CONDUCT.md`, and the `TRADEMARKS.md` decision (a reviewed trademark note, or a decision not to add one).
-- [ ] The commit identity is the one you want to show (F2).
+- [ ] No placeholders left: the CODEOWNERS handles (or a decision to leave them commented out), the enforcement contact in `CODE_OF_CONDUCT.md`, and the trademark note (the README's Licensing section; there is no separate `TRADEMARKS.md`).
+- [ ] The commit identity is the one you want to show (author and committer name and e-mail of every commit on `main` and every pull-request head).
 - [ ] The README, SECURITY.md and `docs/PRIVACY.md` match what the app does in this version.
 
 **Settings, right after the switch**

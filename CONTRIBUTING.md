@@ -23,7 +23,7 @@ You need:
 - Windows 11. The launcher, the folder permissions and the Wi-Fi certificate use Windows tools.
 - Node.js 24.7 or newer (`node --version`). The app uses Node's built-in SQLite, Argon2id and TypeScript type stripping.
 - Git.
-- Optional: Microsoft Edge for the browser tests, or Playwright's own Chromium (run `npx playwright install chromium` once, then set `PW_CHANNEL=chromium`), and the provider tools (Claude Code, Codex CLI, Antigravity CLI) if you want live data.
+- Optional: Microsoft Edge for the browser tests, or Playwright's own Chromium (run `npx playwright install chromium` once, then set `PW_CHANNEL=chromium`), and the provider tools (Claude Code, Codex CLI, Antigravity CLI, Grok CLI) if you want live data.
 
 ```
 git clone <your fork's URL>
@@ -110,7 +110,7 @@ Steps:
 These are not style preferences. A reviewer will check each one.
 
 1. **Unknown is `null`, never zero.** Never turn a missing, unparseable or ambiguous value into `0`. A window that has reset since the reading is "unknown until the next reading".
-2. **Use only the provider's official, supported interface.** No private or undocumented endpoints, no reading credential files (`~/.claude/.credentials.json`, `~/.codex/auth.json`, `oauth_creds.json` and the like), no browser cookies or storage, no scraping a signed-in page, no automating a sign-in.
+2. **Use only the provider's own installed tool.** The app never calls a provider's web endpoints itself. Prefer what the provider documents; if a request the tool answers is not documented, or the provider calls it experimental, label the source **Experimental** and say so in [docs/PROVIDERS.md](docs/PROVIDERS.md). No private endpoints, no reading credential files (`~/.claude/.credentials.json`, `~/.codex/auth.json`, `oauth_creds.json` and the like), no browser cookies or storage, no scraping a signed-in page, no automating a sign-in.
 3. **Label the source.** Every allowance carries a `source` (`DataSource`: a short name, a kind, and one sentence saying exactly where the number comes from). Use `verification: 'verified'` only for values read from the official machine-readable source. Set `observedAt` to when the provider produced the value.
 4. **Reading must not spend quota.** If the tool could start a model turn, inspect its reply for turns, tokens or cost, pause automatic checks (store a latch in the `kv` table, as `claude.ts` and `gemini.ts` do) the first time one appears, and fail closed on a reply you do not recognise.
 5. **Derive windows from what the provider reports.** Use the reported duration or name (`windowLabel`), not an assumed plan size.

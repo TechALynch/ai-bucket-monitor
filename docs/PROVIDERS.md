@@ -19,10 +19,10 @@ Unsupported methods are deliberately not used: this app never calls a provider's
 
 | Provider | Official tool | Source | Status | Default check rate |
 |---|---|---|---|---|
-| Claude (Pro, Max, Team) | Claude Code (`claude`) | Live `get_usage` control request | Experimental | Every minute tick; the CLI runs at most every 5 minutes |
+| Claude (Pro and Max; Team untested) | Claude Code (`claude`) | Live `get_usage` control request | Experimental | Every minute tick; the CLI runs at most every 5 minutes |
 | Claude | Claude Code plugin | `session.measure` event, after each reply | Experimental | Per Claude Code reply; file read every minute |
 | Claude | Claude Code status line | Documented status-line input, after each reply | Supported | Per Claude Code reply; file read every minute |
-| OpenAI (ChatGPT plans) | Codex CLI (`codex`) | `app-server`: `account/rateLimits/read` | Supported | Your interval (default 5 min), never faster than 2 min |
+| OpenAI (ChatGPT plans) | Codex CLI (`codex`) | `app-server`: `account/rateLimits/read` | Experimental | Your interval (default 5 min), never faster than 2 min |
 | Gemini (Google AI Pro and Ultra) | Antigravity CLI (`agy`) | `agy -p "/usage"` and `agy -p "/credits"` | Experimental | Your interval, never faster than 10 min |
 | Grok (SuperGrok, SuperGrok Heavy, X Premium), optional, off by default | Grok CLI (`grok`) | `grok agent stdio`: `x.ai/billing` | Experimental | Your interval, never faster than 5 min |
 | Any | You | Manual entry | Manual tracking | Not polled |
@@ -33,7 +33,7 @@ Unsupported methods are deliberately not used: this app never calls a provider's
 
 ### Sources, in order of preference
 
-1. **Live check (Experimental).** If the `claude` command is signed in with a Claude plan, the server runs Claude Code headless and sends two control requests, `initialize` and `get_usage`, over its stream-json protocol. This is the same data as Claude Code's `/usage` screen. It does not wait for a Claude Code reply, so time spent in the Claude apps shows up within minutes. Claude Code labels this interface experimental, so an update could change it. When it stops working, the card falls back to the plugin or status-line readings.
+1. **Live check (Experimental).** If the `claude` command is signed in with a Claude plan, the server runs Claude Code headless and sends two control requests, `initialize` and `get_usage`, over its stream-json protocol. This is the same data as Claude Code's `/usage` screen. It does not wait for a Claude Code reply, so time spent in the Claude apps shows up within minutes. Anthropic documents the stream-json input but, as far as we could find, not the `get_usage` request itself, so an update could change it. When it stops working, the card falls back to the plugin or status-line readings.
 2. **Plugin (Experimental).** `claude-plugin/ai-bucket-monitor-usage` listens for Claude Code's `session.measure` event and records the usage figures Claude Code has already computed. It runs in the Claude desktop app as well as terminals. It depends on Claude Code's plugin hook modules, which Claude Code's own `claude plugin test` command describes as early access.
 3. **Status line (Supported).** `bridge/claude-statusline.mjs` is run by Claude Code as its status line, receives Claude Code's documented status-line JSON, and keeps only `rate_limits`. It works in terminal sessions only; the desktop app does not run status lines.
 
@@ -74,7 +74,7 @@ Not shown, on purpose: the Opus-only and third-party-app weekly rows, which Clau
 
 ## OpenAI (Codex and ChatGPT Work)
 
-**What is read:** your ChatGPT plan's Codex limits, through the Codex CLI's official `app-server` protocol (JSON-RPC over stdio), using Codex's own ChatGPT sign-in. **Status: Supported.**
+**What is read:** your ChatGPT plan's Codex limits, through the Codex CLI's official `app-server` protocol (JSON-RPC over stdio), using Codex's own ChatGPT sign-in. **Status: Experimental**: OpenAI documents the `account/read` and `account/rateLimits/read` methods and the default stdio transport, but describes the `app-server` command itself as experimental and not supported for production workloads.
 
 ### Methods used
 
@@ -204,7 +204,7 @@ Error text from the CLI has anything shaped like a token, key or email address r
 
 Use **Add a manual value** in a card's menu for anything the app cannot read: Gemini app limits, ChatGPT chat limits, a credit balance you looked up.
 
-- Fields: provider, a name, unit (percent, credits, requests, messages, prompts or US dollars), used, total, remaining, a reset date and time, and a note. **(in this release)** You can also say which kind of limit it is (5-hour, daily, weekly or monthly), so a value with no reset time is marked stale once that window has passed.
+- Fields: provider, a name, unit (percent, credits, requests, messages, prompts or US dollars), used, total, remaining, a reset date and time, and a note. You can also say which kind of limit it is (5-hour, daily, weekly or monthly), so a value with no reset time is marked stale once that window has passed.
 - It is shown with a striped bar and a "Manual" tag, its source line reads "Entered by hand", and its source is "Manual entry".
 - It is marked stale once its reset date has passed. A value is never changed by the app.
 - It is stored in `monitor.db` (table `manual_entries`) and is never recorded in history. Alerts, pace estimates and the provider recommendation use provider-reported values only.
@@ -239,6 +239,16 @@ While a provider's source is failing, its last readings are marked stale regardl
 | After a failure | Doubles per consecutive failure, up to 12 times the interval and 60 minutes |
 | Manual Refresh | Ignored within 10 seconds of the last attempt |
 | History | A reading is recorded when its value moved by 0.5 points or more, or at least 15 minutes after the last recorded one |
+
+## Provider terms
+
+No provider has reviewed or approved this app. It runs each provider's own, unmodified tool with your own sign-in, and never handles your credentials, but some providers' terms restrict automated or third-party access, and whether a check like this is allowed is for you to judge:
+
+- Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) (section 3) restrict accessing its services "through automated or non-human means" except with an API key or where Anthropic explicitly permits it. The Claude checks run Claude Code on a timer.
+- Google's [Antigravity terms](https://antigravity.google/terms) (section 6) call using "third party software, tools, or services to access the Service" a breach, and say such actions may lead to suspension of Antigravity or Gemini CLI accounts. The Gemini checks run the `agy` CLI from this app. If that concerns you, leave Gemini off or use manual values.
+- OpenAI and xAI: the methods used are listed above (OpenAI documents its `app-server` methods; xAI's request is in its open-source CLI only).
+
+Every provider can be turned off in Settings → Providers, and manual values never contact anyone.
 
 ## Everything that is not tracked, in one place
 

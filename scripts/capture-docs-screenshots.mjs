@@ -87,6 +87,14 @@ async function shot(page, name, opts = {}) {
   shots.push([name, statSync(file).size]);
 }
 
+/** Grok is off until someone turns it on; the screenshots show it on, as a Grok user would see it. */
+async function turnOnGrok(page) {
+  await page.evaluate(async () => {
+    const token = localStorage.getItem('abm.csrf') ?? '';
+    await fetch('/api/providers/grok/connect', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': token }, body: '{}' });
+  });
+}
+
 async function setTheme(page, theme) {
   await page.evaluate(async (t) => {
     // The dashboard keeps its session token in its own storage; the server wants it with the cookie.
@@ -128,10 +136,17 @@ try {
     await page.getByRole('button', { name: 'Create password and continue' }).click();
     await page.getByTestId('card-claude').waitFor();
     await page.waitForTimeout(900);
+    await turnOnGrok(page);
 
     // ---- desktop dark ----
     await setTheme(page, 'dark');
     await shot(page, 'dashboard-dark', { settle: 1200 });
+
+    // arranging the cards (Customize), then back to the default layout
+    await page.getByTestId('customize-button').click();
+    await page.getByTestId('customize-panel').waitFor();
+    await shot(page, 'customize-dark', { settle: 900 });
+    await page.getByRole('button', { name: 'Done' }).click();
 
     // alerts panel
     const bell = page.getByRole('button', { name: /alerts/i }).first();

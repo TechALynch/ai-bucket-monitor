@@ -4,11 +4,11 @@
 
 Developed by **AJACE Holdings LLC**. Not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google or xAI.
 
-![The AI Bucket Monitor dashboard in dark mode: a headline about the tightest limit, a recommendation, and one card each for Claude, OpenAI and Gemini with usage bars, reset countdowns and pace estimates.](docs/images/dashboard-dark.png)
+![The AI Bucket Monitor dashboard in dark mode: a headline about the tightest limit, a provider strip and a recommendation, and cards for Claude, OpenAI and Gemini with usage bars, reset countdowns and pace estimates (Grok's card is further down).](docs/images/dashboard-dark.png)
 
 *Every screenshot in this file is a real capture of the running app in demo mode, which shows labeled test data instead of anyone's account. See [Dashboard screenshots](#dashboard-screenshots).*
 
-> **Status: 1.0.0-beta.1 is being prepared, not published yet.** The first release will be a beta (a pre-release for testing). There is no public release, and the installer is not code-signed, so Windows SmartScreen or Smart App Control may warn about it or block it, especially after it has been downloaded. See [Releases](#releases).
+> **Status: 1.0.0-beta.2 is being prepared, not published yet.** The first release will be a beta (a pre-release for testing). There is no public release, and the installer is not code-signed, so Windows SmartScreen or Smart App Control may warn about it or block it, especially after it has been downloaded. See [Releases](#releases).
 
 **Contents:** [Overview](#overview) · [Features](#features) · [Providers](#supported-ai-providers) · [Automatic vs manual](#automatic-versus-manual-tracking) · [Screenshots](#dashboard-screenshots) · [Install](#installation) · [Setup](#initial-setup) · [Connect providers](#provider-authentication) · [Monitoring](#usage-monitoring) · [History](#historical-activity) · [Credits](#credits-tracking) · [Notifications](#notifications) · [Phone](#mobile-access) · [Tailscale](#tailscale-remote-access) · [Security](#security-and-privacy) · [Troubleshooting](#troubleshooting) · [FAQ](#frequently-asked-questions) · [Build](#build-from-source) · [Help and feedback](#help-bug-reports-and-feature-requests) · [Contributing](#contributing) · [License](#licensing) · [Releases](#releases) · [Report a vulnerability](#security-reporting)
 
@@ -90,7 +90,9 @@ All captured from the running app in demo mode. To regenerate them, run `npm run
 
 **Main dashboard and provider cards**
 
-![Dashboard overview in dark mode with the headline, recommendation and the Claude, OpenAI and Gemini usage cards.](docs/images/dashboard-dark.png)
+![Dashboard overview in dark mode with the headline, the provider strip (Claude, OpenAI, Gemini and Grok), the recommendation and the first usage cards.](docs/images/dashboard-dark.png)
+
+![Customize mode: each card has a handle, move buttons, Show only and Hide, above a note that the layout is saved in this browser and that hiding changes nothing about monitoring or alerts.](docs/images/customize-dark.png)
 
 ![The same dashboard in light mode.](docs/images/dashboard-light.png)
 
@@ -100,7 +102,7 @@ All captured from the running app in demo mode. To regenerate them, run `npm run
 
 **Credits summary**
 
-![The Credits view: balances and spend per provider, each in its own unit, with where each number came from and a note that amounts are never added together.](docs/images/credits-dark.png)
+![The Credits view: balances and spend per provider (Codex credits, Google AI credits, Grok credits in dollars), each in its own unit, with where each number came from and a note that amounts are never added together.](docs/images/credits-dark.png)
 
 **Alerts**
 
@@ -108,7 +110,7 @@ All captured from the running app in demo mode. To regenerate them, run `npm run
 
 **Settings**
 
-![Settings, Providers section: Claude, OpenAI and Gemini each with Reconnect and Disconnect buttons (Claude and OpenAI also have Sign in again) and a Data source details section.](docs/images/settings-providers.png)
+![Settings, Providers section: Claude, OpenAI, Gemini and Grok each with Reconnect and Disconnect buttons (Claude, OpenAI and Grok also have Sign in again) and a Data source details section.](docs/images/settings-providers.png)
 
 ![Settings, Alerts section: usage alert levels, used-up and reset alerts, and the Windows desktop notification switch with a test button.](docs/images/settings-alerts.png)
 
@@ -499,7 +501,7 @@ Claude, ChatGPT, Codex, Gemini and Antigravity are trademarks of their respectiv
 
 ## Releases
 
-**No release has been published yet.** The first one is planned as **1.0.0-beta.1**, a pre-release: expect rough edges, and please report them (see [Help, bug reports and feature requests](#help-bug-reports-and-feature-requests)). The changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the draft notes are in [docs/releases/v1.0.0-beta.1.md](docs/releases/v1.0.0-beta.1.md).
+**No release has been published yet.** The first one is planned as **1.0.0-beta.2**, a pre-release: expect rough edges, and please report them (see [Help, bug reports and feature requests](#help-bug-reports-and-feature-requests)). (1.0.0-beta.1 was prepared but never published; beta.2 replaces it.) The changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the draft notes are in [docs/releases/v1.0.0-beta.2.md](docs/releases/v1.0.0-beta.2.md).
 
 Releases are built by a GitHub Actions workflow from a version tag, and only ever as a **draft** that a person reads and publishes by hand. Each release is intended to contain:
 

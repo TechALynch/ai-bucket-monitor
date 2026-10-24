@@ -25,6 +25,13 @@ what is implemented, how it avoids noise, and what was investigated for phones.
   balances (credits) never do.
 - One or two alerts from a refresh are shown as separate desktop notifications. More than two are
   combined into one notification ("N usage alerts"), so a refresh can never produce a flurry.
+- **Phone access.** While phone access is on, the PC checks every 2 minutes whether a phone is
+  connected to your tailnet (`tailscale status`). Once a phone has been connected, if no phone can
+  reach the dashboard for 5 minutes in a row (the phone's Tailscale app is switched off, or
+  Tailscale stopped on this PC), one "Phone access" alert is raised, with a desktop notification
+  if those are on. It fires once per disconnection: it can fire again only after a phone has been
+  connected again. The dashboard also shows a flag under the top bar while no phone can reach it
+  (on this PC only), with **Check again**; **Refresh all** checks again too.
 
 ## How desktop notifications are delivered
 

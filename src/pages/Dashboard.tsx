@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import type { AlertsPayload, AppSettings, DashboardPayload, ManualEntry, ProviderId, ProviderSnapshot } from '../../shared/types.ts';
 import { PROVIDER_IDS } from '../../shared/types.ts';
 import { recommendShown } from '../../shared/recommend.ts';
-import { Header, Headline, ProviderStrip } from '../components/Header.tsx';
+import { Header, Headline, PhoneFlag, ProviderStrip } from '../components/Header.tsx';
 import { History } from '../components/History.tsx';
 import { CustomizePanel, FocusBanner, LayoutEmpty, ProvidersHeading } from '../components/LayoutControls.tsx';
 import { ManualEntryDialog } from '../components/ManualEntryDialog.tsx';
@@ -123,6 +123,7 @@ export function Dashboard({
   const [alerts, setAlerts] = useState<AlertsPayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshingAll, setRefreshingAll] = useState(false);
+  const [checkingPhone, setCheckingPhone] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocus, setSettingsFocus] = useState<ProviderId | null>(null);
   const [manualDialog, setManualDialog] = useState<{ provider: ProviderId; entry: ManualEntry | null } | null>(null);
@@ -267,6 +268,19 @@ export function Dashboard({
       report(err);
     } finally {
       setRefreshingAll(false);
+    }
+  };
+
+  // Asks Tailscale again whether a phone can reach the dashboard (Refresh all does this too).
+  const checkPhone = async () => {
+    setCheckingPhone(true);
+    try {
+      await api.access(true);
+      await load();
+    } catch (err) {
+      report(err);
+    } finally {
+      setCheckingPhone(false);
     }
   };
 
@@ -640,6 +654,10 @@ export function Dashboard({
         onLogout={() => void logout()}
         canSignOut={!passwordless}
       />
+
+      {onThisPc && data?.phone && (
+        <PhoneFlag phone={data.phone} checking={checkingPhone} onCheck={() => void checkPhone()} onOpenAccess={() => openSettings('Access')} />
+      )}
 
       <div className="sr-only" role="status" aria-live="polite" data-testid="view-announcement">
         {announcement}

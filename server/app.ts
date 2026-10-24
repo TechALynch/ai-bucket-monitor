@@ -36,6 +36,7 @@ import {
   enablePhoneAccess,
   getAccess,
   hasForwardingHeaders,
+  invalidateTailscaleStatus,
   isDirectLocalRequest,
   isWifiRequest,
   maskAccount,
@@ -58,6 +59,7 @@ import { diagnosticsEnabled, timeRequests } from './lib/diagnostics.ts';
 import { log } from './lib/log.ts';
 import { clearResolveCache, openLoginTerminal } from './lib/exec.ts';
 import type { Monitor } from './monitor.ts';
+import { PhoneWatch } from './phoneWatch.ts';
 import type { WifiController } from './wifi.ts';
 import { getBridgeState, installBridge, setPluginInstalled, uninstallBridge } from './providers/claudeBridge.ts';
 import { CLAUDE_USAGE_LATCH_KEY, clearClaudeAuthCache, clearClaudeUsageCache } from './providers/claude.ts';
@@ -119,6 +121,8 @@ export interface AppDeps {
   wifi?: WifiController;
   /** How long a CSV export may take before it is ended (default five minutes; tests shorten it). */
   exportTimeoutMs?: number;
+  /** Check every few minutes whether a phone can still reach the dashboard (the real server only). */
+  watchPhone?: boolean;
   onShutdown?: () => void;
 }
 
@@ -597,10 +601,23 @@ export function createApp(deps: AppDeps) {
   const simulateTailscale = () => Boolean(config.fixtureScenario) && !process.env.ABM_TAILSCALE_PATH;
   const DEMO_TAILSCALE: TailscaleStatus = { installed: true, running: true, dnsName: 'demo-laptop.example.ts.net', peerOses: ['iOS'], phonesOnline: 1, funnel: false, funnelUnknown: false, account: 'demo@example.com', httpsEnabled: true, detail: 'Demo mode.' };
 
+  // Whether a phone can still reach the dashboard while phone access is on (alerts when it can't).
+  const phoneWatch = new PhoneWatch(db, {
+    port: config.port,
+    simulated: () => (simulateTailscale() ? DEMO_TAILSCALE : null),
+    notify: (notice) => {
+      if (!config.fixtureScenario && !config.disableProviderProcesses) monitor.queueDesktopNotice(notice);
+    },
+  });
+  if (deps.watchPhone) phoneWatch.start();
+
   app.get('/api/access', async (c) => {
     const access = getAccess(db);
-    const status = simulateTailscale() ? DEMO_TAILSCALE : await tailscaleStatus(config.port);
     const onThisPc = isDirectLocalRequest(c, config.port);
+    // "Check again" on the laptop skips the few-seconds cache; other devices always get it.
+    if (onThisPc && c.req.query('fresh') === '1') invalidateTailscaleStatus();
+    const status = simulateTailscale() ? DEMO_TAILSCALE : await tailscaleStatus(config.port);
+    phoneWatch.observe(status);
     // The account's name is shown on this PC only; other devices don't need to see it.
     return c.json({ ...access, onThisPc, tailscale: onThisPc ? status : { ...status, account: null } });
   });
@@ -758,7 +775,10 @@ export function createApp(deps: AppDeps) {
     return withAuthLock(c, () => turnWifiOn(c));
   });
 
-  const dashboardFor = (c: Context) => (isDirectLocalRequest(c, config.port) ? monitor.dashboard() : forOtherDevices(monitor.dashboard()));
+  const dashboardFor = (c: Context) => {
+    const payload = { ...monitor.dashboard(), phone: phoneWatch.summary() };
+    return isDirectLocalRequest(c, config.port) ? payload : forOtherDevices(payload);
+  };
 
   app.get('/api/dashboard', (c) => c.json(dashboardFor(c)));
 
@@ -769,6 +789,8 @@ export function createApp(deps: AppDeps) {
     // Another device may refresh, but can't make the laptop start provider tools more than once a minute.
     const cooldown = isDirectLocalRequest(c, config.port) ? undefined : REMOTE_REFRESH_COOLDOWN_MS;
     await (provider ? monitor.refresh(provider, true, cooldown) : monitor.refreshAll(true, cooldown));
+    // Refresh all on the laptop also checks again, at once, whether a phone can reach the dashboard.
+    if (!provider && cooldown === undefined) await phoneWatch.check(true).catch((err) => log.warn(`phone access check failed: ${(err as Error).message}`));
     return c.json(dashboardFor(c));
   });
 

@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **A flag and an alert when your phone drops off Tailscale.** While phone access is on, the PC checks every 2 minutes whether a phone is connected to your tailnet. The dashboard shows a flag under the top bar while none is (or Tailscale stopped on this PC), with **Check again** and a link to Access settings; **Refresh all** checks again at once. Once a phone has been connected, losing it for 5 minutes raises one **Phone access** alert under the bell, with a Windows notification if those are on.
+
+### Changed
+
+- **The phone's Tailscale status in Settings → Access is easier to see:** a warning with an icon when no phone is connected, a proper **Check again** button that asks Tailscale again at once (not its status from the last few seconds), and the time of the last check.
+
 ## [1.0.0-beta.3] - not yet published
 
 ### Added

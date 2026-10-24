@@ -81,7 +81,8 @@ export const api = {
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ ok: true; csrfToken: string }>('POST', '/api/account/password', { currentPassword, newPassword }),
   signOutOthers: () => request<{ ok: true }>('POST', '/api/account/sign-out-others'),
-  access: () => request<AccessInfo>('GET', '/api/access'),
+  /** `fresh`: ask Tailscale again now instead of using its status from the last few seconds (this PC only). */
+  access: (fresh = false) => request<AccessInfo>('GET', fresh ? '/api/access?fresh=1' : '/api/access'),
   setPasswordless: (enabled: boolean, currentPassword?: string) =>
     request<{ ok: true; csrfToken?: string; signedOut?: boolean }>('POST', '/api/access/passwordless', { enabled, currentPassword }),
   setWifiAccess: (enabled: boolean, currentPassword?: string) =>

@@ -151,6 +151,8 @@ const app = createApp({
   localToken,
   dataDirPrivate: !privacyProblem,
   wifi,
+  // Demo mode and tests never run Tailscale on a timer.
+  watchPhone: !config.fixtureScenario && !config.disableProviderProcesses,
   onShutdown: () => shutdown('stop script'),
 });
 

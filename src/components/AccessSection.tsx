@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { encode } from 'uqr';
-import { Check, Copy, Laptop, ShieldAlert, Smartphone, Wifi } from 'lucide-react';
+import { Check, Copy, Laptop, RefreshCw, ShieldAlert, Smartphone, TriangleAlert, Wifi } from 'lucide-react';
 import type { AccessInfo } from '../../shared/types.ts';
 import { api, ApiError, setCsrfToken } from '../lib/api.ts';
 import { settingsApi } from '../lib/settingsApi.ts';
@@ -115,6 +115,22 @@ export function FunnelWarning() {
   );
 }
 
+/** Asks Tailscale again whether a phone is connected, and says when it last asked. */
+function PhoneCheckButton({ check, onCheck }: { check: { busy: boolean; at: Date | null }; onCheck: () => void }) {
+  return (
+    <span className="mt-2 inline-flex flex-wrap items-center gap-2" data-testid="phone-check">
+      <Button size="sm" busy={check.busy} icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={onCheck}>
+        Check again
+      </Button>
+      {check.at && !check.busy && (
+        <span className="text-[12px] text-ink-3" aria-live="polite">
+          Checked at {check.at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function AccessSection({
   access,
   loadError,
@@ -126,7 +142,8 @@ export function AccessSection({
 }: {
   access: AccessInfo | null;
   loadError: string | null;
-  onReload: () => Promise<void>;
+  /** `fresh`: ask Tailscale again now (the "Check again" button). */
+  onReload: (fresh?: boolean) => Promise<void>;
   onThisPc: boolean;
   canEdit: boolean;
   onSessionChanged: () => void;
@@ -142,6 +159,16 @@ export function AccessSection({
   // waiting for the owner's one-time approval, so the dashboard can carry on by itself afterwards.
   const [pendingPassword, setPendingPassword] = useState<string | null>(null);
   const autoTried = useRef(false);
+  // "Check again" for the phone's Tailscale connection: busy while asking, then when it last asked.
+  const [phoneCheck, setPhoneCheck] = useState<{ busy: boolean; at: Date | null }>({ busy: false, at: null });
+  const checkPhone = async () => {
+    setPhoneCheck((s) => ({ ...s, busy: true }));
+    try {
+      await onReload(true);
+    } finally {
+      setPhoneCheck({ busy: false, at: new Date() });
+    }
+  };
 
   // Everything here changes how this PC is exposed, so it needs the laptop itself.
   const laptop = onThisPc && canEdit;
@@ -332,18 +359,28 @@ export function AccessSection({
                 <p className="text-ink-3">No phone has joined your tailnet yet.</p>
               ) : ts.phonesOnline === 0 ? (
                 <div data-testid="phone-offline">
-                  <Notice>
-                    No phone is connected to Tailscale right now, so the address won't open on it. Open the Tailscale app on your phone
-                    and switch it on.
-                    <Button className="ml-2" size="sm" variant="ghost" onClick={() => void onReload()}>
-                      Check again
-                    </Button>
+                  <Notice tone="warning">
+                    <div className="flex gap-2.5">
+                      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />
+                      <div className="min-w-0">
+                        <p className="font-semibold">Your phone isn't connected to Tailscale</p>
+                        <p className="mt-0.5 text-ink-2">
+                          No phone is connected to Tailscale right now, so the address won't open on it. Open the Tailscale app on your
+                          phone and switch it on.
+                        </p>
+                        <PhoneCheckButton check={phoneCheck} onCheck={() => void checkPhone()} />
+                      </div>
+                    </div>
                   </Notice>
                 </div>
               ) : (
-                <p className="text-ink-3" data-testid="phone-online">
-                  {ts.phonesOnline === 1 ? 'A phone is' : `${ts.phonesOnline} phones are`} connected to Tailscale right now.
-                </p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="phone-online">
+                  <span className="inline-flex items-center gap-1.5 text-ink-2">
+                    <Check className="size-4 text-ok" aria-hidden />
+                    {ts.phonesOnline === 1 ? 'A phone is' : `${ts.phonesOnline} phones are`} connected to Tailscale right now.
+                  </span>
+                  <PhoneCheckButton check={phoneCheck} onCheck={() => void checkPhone()} />
+                </div>
               )}
               <p className="text-ink-3" data-testid="phone-keep-connected">
                 To have Tailscale reconnect by itself: on an iPhone, turn on VPN On Demand in the Tailscale app (tap your profile

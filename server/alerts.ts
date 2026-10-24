@@ -136,10 +136,30 @@ interface EventRow {
   acknowledged: number;
 }
 
+/**
+ * Records an alert about the app itself rather than one provider's usage (phone access stopped
+ * working), if alerts are on. Returns whether it was recorded.
+ */
+export function recordAppAlert(db: Db, settings: AlertSettings, alert: { kind: AlertKind; label: string; title: string; body: string }, now = new Date()): boolean {
+  if (!settings.enabled) return false;
+  db.prepare('INSERT INTO alert_events (at, provider, allowance_id, label, kind, level, title, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    now.toISOString(),
+    '',
+    alert.kind,
+    alert.label,
+    alert.kind,
+    null,
+    alert.title,
+    alert.body,
+  );
+  db.prepare('DELETE FROM alert_events WHERE id NOT IN (SELECT id FROM alert_events ORDER BY id DESC LIMIT ?)').run(KEEP_EVENTS);
+  return true;
+}
+
 const toEvent = (r: EventRow): AlertEvent => ({
   id: r.id,
   at: r.at,
-  provider: r.provider as ProviderId,
+  provider: r.provider ? (r.provider as ProviderId) : null,
   allowanceId: r.allowance_id,
   label: r.label,
   kind: r.kind as AlertKind,

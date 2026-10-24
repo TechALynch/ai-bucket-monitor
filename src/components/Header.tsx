@@ -1,5 +1,5 @@
-import { CircleAlert, Eye, EyeOff, FlaskConical, LogOut, OctagonX, Pause, RefreshCw, Settings } from 'lucide-react';
-import type { Allowance, AlertSettings, AlertsPayload, DashboardPayload, ProviderSnapshot } from '../../shared/types.ts';
+import { CircleAlert, Eye, EyeOff, FlaskConical, LogOut, OctagonX, Pause, RefreshCw, Settings, Smartphone } from 'lucide-react';
+import type { Allowance, AlertSettings, AlertsPayload, DashboardPayload, PhoneConnection, ProviderSnapshot } from '../../shared/types.ts';
 import {
   connectionLabel,
   connectionTone,
@@ -195,6 +195,56 @@ export function Header({
         </div>
       </div>
     </header>
+  );
+}
+
+/**
+ * A flag under the top bar while phone access is on but no phone can reach the dashboard: the
+ * phone's Tailscale is switched off, or Tailscale isn't running on this PC. Shown on this PC only.
+ */
+export function PhoneFlag({
+  phone,
+  checking,
+  onCheck,
+  onOpenAccess,
+}: {
+  phone: PhoneConnection;
+  checking: boolean;
+  onCheck: () => void;
+  onOpenAccess: () => void;
+}) {
+  const pcDown = !phone.tailscaleRunning;
+  if (!pcDown && !(phone.phoneJoined && phone.phonesOnline === 0)) return null;
+  return (
+    <div
+      role="status"
+      data-testid="phone-flag"
+      className="mt-4 flex flex-wrap items-start gap-x-4 gap-y-2.5 rounded-xl border border-[color-mix(in_oklab,var(--warn)_50%,transparent)] bg-[color-mix(in_oklab,var(--warn)_12%,transparent)] px-4 py-3 text-[13.5px] leading-snug text-ink"
+    >
+      <div className="flex min-w-0 flex-[1_1_320px] gap-2.5">
+        <Smartphone className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />
+        <div className="min-w-0">
+          <p className="font-semibold">
+            {pcDown ? "Phone access is down: Tailscale isn't running on this PC" : "Your phone isn't connected to Tailscale"}
+          </p>
+          <p className="mt-0.5 text-ink-2">
+            {pcDown
+              ? 'Open Tailscale on this PC and sign in, so your phone can reach the dashboard.'
+              : "The dashboard won't open on your phone until you switch Tailscale on in its app."}
+            {phone.offlineSince && <> Since {formatTimeWithZone(phone.offlineSince)}.</>}{' '}
+            <span className="text-ink-3">Checked {formatTimeWithZone(phone.checkedAt)}.</span>
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button size="sm" busy={checking} icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={onCheck}>
+          Check again
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onOpenAccess}>
+          Access settings
+        </Button>
+      </div>
+    </div>
   );
 }
 

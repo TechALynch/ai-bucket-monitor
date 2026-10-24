@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Popover } from 'radix-ui';
-import { Bell, CheckCheck, OctagonX, RotateCcw, TriangleAlert } from 'lucide-react';
+import { Bell, CheckCheck, OctagonX, RotateCcw, Smartphone, TriangleAlert } from 'lucide-react';
 import type { AlertEvent, AlertKind, AlertSettings, AlertsPayload } from '../../shared/types.ts';
 import { formatAgo, formatFull, formatWhen } from '../lib/format.ts';
 import { Button, Chip, cx } from './ui.tsx';
@@ -9,6 +9,7 @@ const KIND: Record<AlertKind, { label: string; Icon: typeof Bell }> = {
   threshold: { label: 'Getting close', Icon: TriangleAlert },
   limit: { label: 'Limit reached', Icon: OctagonX },
   reset: { label: 'Reset', Icon: RotateCcw },
+  phone: { label: 'Phone access', Icon: Smartphone },
 };
 
 function AlertRow({ alert, now }: { alert: AlertEvent; now: Date }) {

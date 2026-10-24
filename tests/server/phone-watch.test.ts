@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { getAccess, NO_PHONE, setAccess, type TailscaleStatus } from '../../server/access.ts';
+import { listAlerts } from '../../server/alerts.ts';
+import { openDb } from '../../server/db.ts';
+import { PHONE_GRACE_MS, PhoneWatch } from '../../server/phoneWatch.ts';
+import { getSettings, updateSettings } from '../../server/settings.ts';
+
+const status = (phonesOnline: number, running = true): TailscaleStatus => ({
+  installed: true,
+  running,
+  dnsName: 'laptop.tail1234.ts.net',
+  peerOses: ['android', 'windows'],
+  phonesOnline,
+  funnel: false,
+  funnelUnknown: false,
+  account: null,
+  httpsEnabled: true,
+  detail: '',
+});
+
+function setup({ phoneAccess = true, desktop = false } = {}) {
+  const db = openDb(':memory:');
+  if (phoneAccess) {
+    setAccess(db, { ...getAccess(db), phone: { ...NO_PHONE, enabled: true, host: 'laptop.tail1234.ts.net', scheme: 'https', url: 'https://laptop.tail1234.ts.net/', enabledAt: new Date().toISOString() } });
+  }
+  if (desktop) updateSettings(db, { alerts: { ...getSettings(db).alerts, desktop: true } });
+  const notices: { title: string; body: string }[] = [];
+  const watch = new PhoneWatch(db, { port: 4829, simulated: () => null, notify: (n) => notices.push(n) });
+  const alerts = () => listAlerts(db).alerts.filter((a) => a.kind === 'phone');
+  return { db, watch, notices, alerts };
+}
+
+const at = (t0: number, ms: number) => new Date(t0 + ms);
+
+describe('phone access watch', () => {
+  it('raises one alert once a connected phone has been off Tailscale for the grace period', () => {
+    const { watch, alerts } = setup();
+    const t0 = Date.parse('2026-10-24T20:00:00Z');
+    expect(watch.observe(status(1), at(t0, 0))).toMatchObject({ phonesOnline: 1, phoneJoined: true, offlineSince: null });
+    // The phone switches Tailscale off. Nothing yet: it may only be blinking off.
+    expect(watch.observe(status(0), at(t0, 60_000))?.offlineSince).toBe(at(t0, 60_000).toISOString());
+    watch.observe(status(0), at(t0, 60_000 + PHONE_GRACE_MS - 1000));
+    expect(alerts()).toHaveLength(0);
+    watch.observe(status(0), at(t0, 60_000 + PHONE_GRACE_MS));
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({ kind: 'phone', provider: null, label: 'Phone access', title: 'Your phone is not connected to Tailscale' });
+    expect(alerts()[0]!.body).toMatch(/switch it on/);
+    // Still off later: no second alert for the same disconnection.
+    watch.observe(status(0), at(t0, 60 * 60_000));
+    expect(alerts()).toHaveLength(1);
+    // Back on, then off again for long enough: a new disconnection, a new alert.
+    expect(watch.observe(status(1), at(t0, 61 * 60_000))?.offlineSince).toBeNull();
+    watch.observe(status(0), at(t0, 62 * 60_000));
+    watch.observe(status(0), at(t0, 62 * 60_000 + PHONE_GRACE_MS));
+    expect(alerts()).toHaveLength(2);
+  });
+
+  it('says when Tailscale stopped on this PC instead', () => {
+    const { watch, alerts } = setup();
+    const t0 = Date.now();
+    watch.observe(status(1), at(t0, 0));
+    watch.observe(status(0, false), at(t0, 1000));
+    watch.observe(status(0, false), at(t0, 1000 + PHONE_GRACE_MS));
+    expect(alerts()[0]?.title).toMatch(/Tailscale isn't running on this PC/);
+  });
+
+  it('stays quiet until a phone has been connected, and while phone access is off', () => {
+    const fresh = setup();
+    const t0 = Date.now();
+    fresh.watch.observe(status(0), at(t0, 0));
+    fresh.watch.observe(status(0), at(t0, 2 * PHONE_GRACE_MS));
+    expect(fresh.alerts()).toHaveLength(0);
+
+    const off = setup({ phoneAccess: false });
+    expect(off.watch.observe(status(1), at(t0, 0))).toBeNull();
+    off.watch.observe(status(0), at(t0, 2 * PHONE_GRACE_MS));
+    expect(off.alerts()).toHaveLength(0);
+    expect(off.watch.summary()).toBeNull();
+  });
+
+  it('forgets a connected phone when phone access is turned off', () => {
+    const { db, watch, alerts } = setup();
+    const t0 = Date.now();
+    watch.observe(status(1), at(t0, 0));
+    setAccess(db, { ...getAccess(db), phone: NO_PHONE });
+    expect(watch.observe(status(0), at(t0, 1000))).toBeNull();
+    setAccess(db, { ...getAccess(db), phone: { ...NO_PHONE, enabled: true } });
+    // Turned on again with the phone still off: nothing to report until it has been connected.
+    watch.observe(status(0), at(t0, 2000));
+    watch.observe(status(0), at(t0, 2000 + 2 * PHONE_GRACE_MS));
+    expect(alerts()).toHaveLength(0);
+  });
+
+  it('shows a desktop notification only when those are on', () => {
+    const t0 = Date.now();
+    for (const desktop of [false, true]) {
+      const { watch, notices, alerts } = setup({ desktop });
+      watch.observe(status(1), at(t0, 0));
+      watch.observe(status(0), at(t0, 1000));
+      watch.observe(status(0), at(t0, 1000 + PHONE_GRACE_MS));
+      expect(alerts()).toHaveLength(1);
+      expect(notices).toHaveLength(desktop ? 1 : 0);
+    }
+  });
+});

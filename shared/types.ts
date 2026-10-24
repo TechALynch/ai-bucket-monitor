@@ -155,6 +155,21 @@ export interface DashboardPayload {
   monitoring: { enabled: boolean; intervalMinutes: number };
   providers: ProviderSnapshot[];
   recommendation?: Recommendation | null;
+  /** Whether a phone can reach the dashboard through Tailscale, while phone access is on (else null). */
+  phone?: PhoneConnection | null;
+}
+
+/** The last check of phone access through Tailscale (server/phoneWatch.ts). */
+export interface PhoneConnection {
+  checkedAt: string;
+  /** Tailscale is running and signed in on this PC. */
+  tailscaleRunning: boolean;
+  /** A phone (iOS / android) has joined the tailnet. */
+  phoneJoined: boolean;
+  /** Phones connected to the tailnet at that check. */
+  phonesOnline: number;
+  /** Since when no phone has been able to reach the dashboard (null while one can). */
+  offlineSince: string | null;
 }
 
 export interface ManualEntry {
@@ -196,12 +211,14 @@ export interface AlertSettings {
   desktop: boolean;
 }
 
-export type AlertKind = 'threshold' | 'limit' | 'reset';
+/** `phone`: phone access stopped working (no phone connected to Tailscale). */
+export type AlertKind = 'threshold' | 'limit' | 'reset' | 'phone';
 
 export interface AlertEvent {
   id: number;
   at: string;
-  provider: ProviderId;
+  /** Null for alerts about the app itself rather than one provider's usage (phone access). */
+  provider: ProviderId | null;
   allowanceId: string;
   label: string;
   kind: AlertKind;

@@ -343,6 +343,25 @@ describe('phone access through Tailscale', () => {
     expect((await c.get('/api/access')).json().tailscale).toMatchObject({ peerOses: ['iOS', 'windows'], phonesOnline: 0 });
   });
 
+  it('checks the phone again on "Check again" and on Refresh all, and reports it on the dashboard', async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    // Phone access off: nothing about phones on the dashboard.
+    expect((await c.get('/api/dashboard')).json().phone).toBeNull();
+    await enablePhone(c);
+    expect((await c.get('/api/access?fresh=1')).json().tailscale.phonesOnline).toBe(1);
+    expect((await c.get('/api/dashboard')).json().phone).toMatchObject({ tailscaleRunning: true, phoneJoined: true, phonesOnline: 1, offlineSince: null });
+
+    // The phone switches Tailscale off. Tailscale's status is cached for a few seconds...
+    process.env.FAKE_TS_MODE = 'phone-offline';
+    expect((await c.get('/api/access')).json().tailscale.phonesOnline).toBe(1);
+    // ...but "Check again" asks it again at once,
+    expect((await c.get('/api/access?fresh=1')).json().tailscale.phonesOnline).toBe(0);
+    expect((await c.get('/api/dashboard')).json().phone).toMatchObject({ phonesOnline: 0, offlineSince: expect.any(String) });
+    // and so does Refresh all on the laptop.
+    delete process.env.FAKE_TS_MODE;
+    expect((await c.post('/api/refresh', {})).json().phone).toMatchObject({ phonesOnline: 1, offlineSince: null });
+  });
+
   it('says whether HTTPS certificates are on for the tailnet, so the dashboard can wait for the approval', async () => {
     const c = await setupAndLogin(s, PASSWORD);
     process.env.FAKE_TS_MODE = 'serve-disabled';

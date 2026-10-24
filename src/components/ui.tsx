@@ -190,7 +190,7 @@ export function Field({
   );
 }
 
-export function Notice({ tone = 'info', children }: { tone?: 'info' | 'error' | 'success'; children: ReactNode }) {
+export function Notice({ tone = 'info', children }: { tone?: 'info' | 'error' | 'success' | 'warning'; children: ReactNode }) {
   return (
     <div
       role={tone === 'error' ? 'alert' : 'status'}
@@ -198,6 +198,7 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'error' | 
         'rounded-[var(--radius-ctl)] border px-3 py-2.5 text-[13px] leading-snug',
         tone === 'error' && 'border-[color-mix(in_oklab,var(--crit)_40%,transparent)] bg-[color-mix(in_oklab,var(--crit)_10%,transparent)] text-ink',
         tone === 'success' && 'border-[color-mix(in_oklab,var(--ok)_40%,transparent)] bg-[color-mix(in_oklab,var(--ok)_10%,transparent)] text-ink',
+        tone === 'warning' && 'border-[color-mix(in_oklab,var(--warn)_50%,transparent)] bg-[color-mix(in_oklab,var(--warn)_12%,transparent)] text-ink',
         tone === 'info' && 'border-line-strong bg-surface-2 text-ink-2',
       )}
     >

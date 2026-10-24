@@ -7,9 +7,9 @@ export function useAccess(open: boolean) {
   const [access, setAccess] = useState<AccessInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (fresh = false) => {
     try {
-      setAccess(await api.access());
+      setAccess(await api.access(fresh));
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof ApiError ? err.message : 'Could not read access settings.');

@@ -23,7 +23,7 @@
     "package:stage": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stage-release.ps1"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.4",
+    "@hono/node-server": "^2.1.5",
     "hono": "^4.13.13",
     "uqr": "^0.1.3"
   },

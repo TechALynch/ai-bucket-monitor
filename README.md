@@ -8,7 +8,7 @@ Developed by **AJACE Holdings LLC**. Not affiliated with, endorsed by or sponsor
 
 *Every screenshot in this file is a real capture of the running app in demo mode, which shows labeled test data instead of anyone's account. See [Dashboard screenshots](#dashboard-screenshots).*
 
-> **Status: 1.0.0-beta.3 is being prepared, not published yet.** The first release will be a beta (a pre-release for testing). There is no public release, and the installer is not code-signed, so Windows SmartScreen or Smart App Control may warn about it or block it, especially after it has been downloaded. See [Releases](#releases).
+> **Status: 1.0.0-beta.4 is being prepared, not published yet.** The first release will be a beta (a pre-release for testing). There is no public release, and the installer is not code-signed, so Windows SmartScreen or Smart App Control may warn about it or block it, especially after it has been downloaded. See [Releases](#releases).
 
 **Contents:** [Overview](#overview) · [Features](#features) · [Providers](#supported-ai-providers) · [Automatic vs manual](#automatic-versus-manual-tracking) · [Screenshots](#dashboard-screenshots) · [Install](#installation) · [Setup](#initial-setup) · [Connect providers](#provider-authentication) · [Monitoring](#usage-monitoring) · [History](#historical-activity) · [Credits](#credits-tracking) · [Notifications](#notifications) · [Phone](#mobile-access) · [Tailscale](#tailscale-remote-access) · [Security](#security-and-privacy) · [Troubleshooting](#troubleshooting) · [FAQ](#frequently-asked-questions) · [Build](#build-from-source) · [Help and feedback](#help-bug-reports-and-feature-requests) · [Contributing](#contributing) · [License](#licensing) · [Releases](#releases) · [Report a vulnerability](#security-reporting)
 
@@ -511,7 +511,7 @@ Claude, ChatGPT, Codex, Gemini, Antigravity, Grok, xAI and Tailscale are tradema
 
 ## Releases
 
-**No release has been published yet.** The first one is planned as **1.0.0-beta.3**, a pre-release: expect rough edges, and please report them (see [Help, bug reports and feature requests](#help-bug-reports-and-feature-requests)). (1.0.0-beta.1 and 1.0.0-beta.2 were prepared but never published; beta.3 replaces them.) The changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the draft notes are in [docs/releases/v1.0.0-beta.3.md](docs/releases/v1.0.0-beta.3.md).
+**No release has been published yet.** The first one is planned as **1.0.0-beta.4**, a pre-release: expect rough edges, and please report them (see [Help, bug reports and feature requests](#help-bug-reports-and-feature-requests)). (1.0.0-beta.1, beta.2 and beta.3 were prepared but never published; beta.4 replaces them.) The changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the draft notes are in [docs/releases/v1.0.0-beta.4.md](docs/releases/v1.0.0-beta.4.md).
 
 Releases are built by a GitHub Actions workflow from a version tag, and only ever as a **draft** that a person reads and publishes by hand. Each release is intended to contain:
 

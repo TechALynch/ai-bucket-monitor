@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Dependencies:** `@hono/node-server` 2.1.5 (runs in the app), and newer development and build tools (React 19.3.1, Radix UI 1.8.1, Lucide 1.59.0, Playwright 1.64.1, Vitest 5.0.5, axe-core for Playwright 4.14.0) and CodeQL action 4.39.0.
+
+### Documentation
+
+- **A private e-mail for security reports:** SECURITY.md and the README now list admin@ajaceholdings.com next to GitHub's private "Report a vulnerability" button.
+
 ## [1.0.0-beta.4] - not yet published
 
 ### Added

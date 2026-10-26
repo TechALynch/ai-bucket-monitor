@@ -95,6 +95,16 @@ async function turnOnGrok(page) {
   });
 }
 
+/** Demo mode turns Gemini on; a new install starts with it off, next to the note about Google's terms. */
+async function turnOffGemini(page) {
+  await page.evaluate(async () => {
+    const token = localStorage.getItem('abm.csrf') ?? '';
+    await fetch('/api/providers/gemini/disconnect', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': token }, body: '{}' });
+  });
+  await page.reload();
+  await page.getByTestId('card-claude').waitFor();
+}
+
 async function setTheme(page, theme) {
   await page.evaluate(async (t) => {
     // The dashboard keeps its session token in its own storage; the server wants it with the cookie.
@@ -154,6 +164,8 @@ try {
       await bell.click();
       await shot(page, 'alerts-panel');
       await page.keyboard.press('Escape');
+      // Closing the panel hands focus back to the bell; without this its focus ring shows in the next views.
+      await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
     }
 
     // other views
@@ -199,6 +211,8 @@ try {
     await page.getByLabel('Confirm password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Create password and continue' }).click();
     await page.getByTestId('card-claude').waitFor();
+    await turnOffGemini(page);
+    await page.getByTestId('gemini-terms-note').first().waitFor();
     await page.waitForTimeout(1200);
     await shot(page, 'onboarding-checklist', { settle: 1000 });
     await ctx.close();

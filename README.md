@@ -132,7 +132,7 @@ All captured from the running app in demo mode. To regenerate them, run `npm run
 
 ![First-run screen where the admin password is created, with three short notes about what the app does.](docs/images/onboarding-create-password.png)
 
-![The first-run checklist: choose what to monitor, connect each provider, alerts, and optional phone access.](docs/images/onboarding-checklist.png)
+![The first-run checklist: choose what to monitor (Claude and OpenAI on; Gemini and Grok off, with a one-line note about Google's terms under Gemini), connect each provider, alerts, and optional phone access.](docs/images/onboarding-checklist.png)
 
 ## Installation
 

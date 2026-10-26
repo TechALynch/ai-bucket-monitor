@@ -14,7 +14,7 @@ Developed by **AJACE Holdings LLC**. Not affiliated with, endorsed by or sponsor
 
 ## Overview
 
-AI Bucket Monitor is a private dashboard that runs on your own Windows PC. It shows how much of your **Claude**, **OpenAI Codex (the limits on your ChatGPT plan)**, **Google Gemini (Antigravity)** and, optionally, **xAI Grok** allowances you have used, what is left, and when each limit resets. Over time it also shows a calendar of when you used them, how fast you are using the current window, and where it is best to spend next.
+AI Bucket Monitor is a private dashboard that runs on your own Windows PC. It shows how much of your **Claude**, **OpenAI Codex (the limits on your ChatGPT plan)** and, optionally, **Google Gemini (Antigravity)** and **xAI Grok** allowances you have used, what is left, and when each limit resets. Over time it also shows a calendar of when you used them, how fast you are using the current window, and where it is best to spend next.
 
 Three rules shape everything it does:
 
@@ -57,7 +57,7 @@ Status labels mean exactly this:
 | | Claude Code plugin | 5-hour and weekly limits after each Claude Code reply | Experimental |
 | | Claude Code status line | 5-hour and weekly limits after each reply, terminal sessions | Supported |
 | **OpenAI** (ChatGPT plans) | Codex CLI `app-server` | Codex 5-hour and weekly windows, model-specific buckets, credits, plan | Experimental |
-| **Gemini** (Google AI Pro and Ultra) | Antigravity CLI (`agy`) `/usage` and `/credits` | Antigravity quota groups with their 5-hour and weekly windows (including a separate Gemini 4 Argon quota when your plan has one), AI credits | Experimental |
+| **Gemini** (Google AI Pro and Ultra), optional | Antigravity CLI (`agy`) `/usage` and `/credits` | Antigravity quota groups with their 5-hour and weekly windows (including a separate Gemini 4 Argon quota when your plan has one), AI credits | Experimental |
 | **Gemini app** | None exists | 5-hour and weekly app limits (where Gemini 4 counts on Pro) | Manual |
 | **Grok** (SuperGrok, SuperGrok Heavy, X Premium), optional | Grok CLI (`grok agent stdio`): the `x.ai/billing` request its own `/usage` screen makes | One shared usage pool (percent used, weekly or monthly reset), plan name, purchased Grok credits, on-demand spend against your cap | Experimental |
 | **Grok** per product (chat, Imagine, Voice, Build) | None exists | xAI reports only the shared pool total | Not available |
@@ -215,12 +215,19 @@ The app talks to Codex's official `app-server` protocol using Codex's own sign-i
 
 ### Gemini
 
-1. Press **Set up live Gemini quotas** on the Gemini card (the first-run checklist calls it **Set up Gemini**; if the Antigravity CLI is installed but signed out, the button reads **Sign in to Antigravity CLI**). It opens a visible terminal that runs Google's official Antigravity installer (`irm https://antigravity.google/cli/install.ps1 | iex`) if `agy` is not found, and then starts `agy` so you can sign in with your Google account. You can read that script first, or install the Antigravity CLI yourself.
-2. Type `/exit` when done, then press Refresh.
+Gemini monitoring is **off until you turn it on**, because of Google's terms:
 
-Print-mode `/usage` and `/credits` are answered locally without starting a model turn, so checking uses no quota. The **Gemini app's** own 5-hour and weekly limits (where Gemini 4 counts on Google AI Pro) have no interface any program can read, so type them in from the app: card **⋯** menu → **Add a manual value** → **Gemini app: 5-hour limit** or **weekly limit**.
+**Google's terms.** The Antigravity terms (section 6) call using third-party software or tools to access the service a breach that can lead to suspension. This app runs Google's unmodified `agy` CLI with your own sign-in, but Google has not said whether that is allowed. The app repeats this note next to every switch that turns Gemini on. If that concerns you, leave Gemini off and type the values in by hand instead: **Add a manual value** works while monitoring is off and starts no Google tool.
 
-**Google's terms.** The Antigravity terms (section 6) call using third-party software or tools to access the service a breach that can lead to suspension. This app runs Google's unmodified `agy` CLI with your own sign-in, but Google has not said whether that is allowed. If that concerns you, leave Gemini off and type the values in by hand instead.
+To read Gemini automatically:
+
+1. Press **Turn on monitoring** on the Gemini card (or in **Settings → Providers**, or switch Gemini on in the first-run checklist).
+2. Press **Set up live Gemini quotas** on the Gemini card (the first-run checklist calls it **Set up Gemini**; if the Antigravity CLI is installed but signed out, the button reads **Sign in to Antigravity CLI**). It opens a visible terminal that runs Google's official Antigravity installer (`irm https://antigravity.google/cli/install.ps1 | iex`) if `agy` is not found, and then starts `agy` so you can sign in with your Google account. You can read that script first, or install the Antigravity CLI yourself.
+3. Type `/exit` when done, then press Refresh.
+
+Print-mode `/usage` and `/credits` are answered locally without starting a model turn, so checking uses no quota. The **Gemini app's** own 5-hour and weekly limits (where Gemini 4 counts on Google AI Pro) have no interface any program can read, so type them in from the app: **Add a manual value** on the card (or its **⋯** menu) → **Gemini app: 5-hour limit** or **weekly limit**.
+
+An installation that was already set up before 1.0.0-beta.5 keeps Gemini as it was: on, unless you had turned it off.
 
 ### Grok (xAI)
 

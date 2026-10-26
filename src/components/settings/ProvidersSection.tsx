@@ -3,6 +3,7 @@ import { Collapsible } from 'radix-ui';
 import { ChevronDown } from 'lucide-react';
 import type { DashboardPayload, ProviderId, SourceDetail } from '../../../shared/types.ts';
 import { connectionLabel, formatAgo, formatFull } from '../../lib/format.ts';
+import { GeminiTermsNote } from '../GeminiTermsNote.tsx';
 import { ProviderMark } from '../ProviderLogo.tsx';
 import { Button } from '../ui.tsx';
 import { DetailList } from './primitives.tsx';
@@ -53,6 +54,7 @@ export function ProvidersSection({
               </div>
             </div>
             <p className="mt-3 text-[13px] leading-snug text-ink-2">{p.connectionDetail}</p>
+            {p.provider === 'gemini' && p.connection === 'disabled' && <GeminiTermsNote className="mt-3" />}
             {!laptop ? (
               <p className="mt-3 text-[12.5px] text-ink-3">Connect, sign in and turn off providers on the laptop itself.</p>
             ) : (

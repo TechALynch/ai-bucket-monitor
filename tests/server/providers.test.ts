@@ -20,7 +20,7 @@ import { copyFileSync, readFileSync, existsSync, mkdirSync, realpathSync, writeF
 import { applyTimeStatus, windowLabel, type ProviderAdapter } from '../../server/providers/types.ts';
 import { Monitor } from '../../server/monitor.ts';
 import type { Allowance } from '../../shared/types.ts';
-import { manualToAllowance } from '../../server/settings.ts';
+import { getSettings, manualToAllowance, updateSettings } from '../../server/settings.ts';
 import { FIXTURES_DIR, tempDir } from '../helpers.ts';
 
 const NOW = new Date('2026-10-08T18:00:00Z');
@@ -472,6 +472,8 @@ describe('monitor with a partly failed check', () => {
       }),
     };
     const monitor = new Monitor(db, config, [adapter]);
+    // Gemini is off on a new install until the person turns it on.
+    updateSettings(db, { providers: { ...getSettings(db).providers, gemini: { enabled: true } } });
     await monitor.refresh('gemini', false);
     used = 90;
     fail = true;

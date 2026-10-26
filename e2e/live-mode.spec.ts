@@ -20,4 +20,27 @@ test('real mode shows no demo banner and no invented numbers', async ({ page }) 
   await expect(page.getByTestId('onboarding')).toBeVisible();
   await expect(page.getByTestId('recommendation')).toHaveAttribute('data-provider', 'none');
   await page.screenshot({ path: path.join(SHOTS, 'live-disabled-providers.png'), fullPage: true });
+
+  // Gemini stays off on a new install, with the note about Google's terms next to each way to turn it on.
+  const gemini = page.getByTestId('card-gemini');
+  await expect(gemini).toHaveAttribute('data-connection', 'disabled');
+  await expect(gemini.getByTestId('gemini-terms-note')).toContainText('Antigravity terms');
+  await expect(page.getByTestId('onboarding-toggle-gemini')).toHaveAttribute('data-state', 'unchecked');
+  await expect(page.getByTestId('onboarding').getByTestId('gemini-terms-note')).toBeVisible();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Settings' });
+  await sheet.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Providers' }).click();
+  await expect(sheet.locator('#settings-provider-gemini').getByTestId('gemini-terms-note')).toBeVisible();
+  await expect(sheet.locator('#settings-provider-openai').getByTestId('gemini-terms-note')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // Values typed in by hand need no Google tool, so they work while Gemini stays off.
+  await gemini.getByRole('button', { name: 'Add a manual value' }).click();
+  const dlg = page.getByRole('dialog', { name: /Add a manual value for Gemini/ });
+  await dlg.getByRole('button', { name: 'Gemini app: weekly limit' }).click();
+  await dlg.getByLabel('Used (%)').fill('44');
+  await dlg.getByRole('button', { name: 'Add value' }).click();
+  await expect(gemini.getByText('Manual', { exact: true })).toBeVisible();
+  await expect(gemini).toHaveAttribute('data-connection', 'disabled');
+  await gemini.screenshot({ path: path.join(SHOTS, 'live-gemini-off-manual.png') });
 });

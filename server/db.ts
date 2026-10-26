@@ -120,6 +120,20 @@ const MIGRATIONS: string[] = [
   `
   CREATE INDEX IF NOT EXISTS usage_samples_time ON usage_samples (observed_at, allowance_id);
   `,
+  // 1.0.0-beta.5: Gemini monitoring is off by default (Google's Antigravity terms restrict third-party
+  // tools), so a new install turns it on only by choice. A database that was already in use keeps
+  // what it had: on, unless the person had turned it off. A brand-new one has no admin and no
+  // readings yet, and is left alone.
+  `
+  INSERT INTO kv (key, value)
+    SELECT 'settings', '{}'
+    WHERE NOT EXISTS (SELECT 1 FROM kv WHERE key = 'settings')
+      AND (EXISTS (SELECT 1 FROM admin) OR EXISTS (SELECT 1 FROM provider_state));
+  UPDATE kv SET value = json_set(value, '$.providers', json('{}'))
+    WHERE key = 'settings' AND json_type(value, '$.providers') IS NULL;
+  UPDATE kv SET value = json_set(value, '$.providers.gemini', json('{"enabled":true}'))
+    WHERE key = 'settings' AND json_type(value, '$.providers.gemini') IS NULL;
+  `,
 ];
 
 /**

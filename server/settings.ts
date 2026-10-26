@@ -19,9 +19,20 @@ export const DEFAULT_SETTINGS: AppSettings = {
   refreshIntervalMinutes: 5,
   theme: 'dark',
   alerts: DEFAULT_ALERTS,
-  providers: { claude: { enabled: true }, openai: { enabled: true }, gemini: { enabled: true }, grok: { enabled: false } },
+  // Gemini and Grok are off until the person turns them on: Google's Antigravity terms restrict
+  // third-party tools, and Grok is experimental. (Databases from before 1.0.0-beta.5 keep Gemini on; see db.ts.)
+  providers: { claude: { enabled: true }, openai: { enabled: true }, gemini: { enabled: false }, grok: { enabled: false } },
   onboardingCompleted: false,
 };
+
+/**
+ * Demo mode shows every provider but Grok, as a set-up install would: on a demo database that has
+ * no settings yet, Gemini starts on. Never used outside demo mode.
+ */
+export function applyDemoDefaults(db: Db): void {
+  if (kvGet(db, 'settings') !== null) return;
+  kvSet(db, 'settings', { ...DEFAULT_SETTINGS, providers: { ...DEFAULT_SETTINGS.providers, gemini: { enabled: true } } });
+}
 
 const cleanThresholds = (raw: unknown[]): number[] =>
   [...new Set(raw.map(Number).filter((n) => Number.isInteger(n) && n >= 50 && n <= 99))].sort((a, b) => a - b).slice(0, 4);

@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Gemini is off until you turn it on.** Google's Antigravity terms (section 6) call using third-party software or tools with the service a breach that can lead to suspension, and Google hasn't said whether running its own `agy` CLI from this app counts. A new installation therefore runs no Google tool until you switch Gemini on, and the card, **Settings → Providers** and the first-run checklist show a note about those terms next to every control that does. The Gemini card offers **Add a manual value** while monitoring is off, since values typed in by hand start nothing. An installation set up by an earlier version keeps Gemini as it was (on, unless you had turned it off); demo mode still shows it on.
 - **Dependencies:** `@hono/node-server` 2.1.5 (runs in the app), and newer development and build tools (React 19.3.1, Radix UI 1.8.1, Lucide 1.59.0, Playwright 1.64.1, Vitest 5.0.5, axe-core for Playwright 4.14.0) and CodeQL action 4.39.0.
 
 ### Documentation

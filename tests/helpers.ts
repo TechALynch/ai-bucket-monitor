@@ -11,6 +11,7 @@ import { openDb, type Db } from '../server/db.ts';
 import { Monitor } from '../server/monitor.ts';
 import { fixtureAdapters } from '../server/providers/fixtures.ts';
 import type { ProviderAdapter } from '../server/providers/types.ts';
+import { applyDemoDefaults } from '../server/settings.ts';
 
 export const TEST_LOCAL_TOKEN = 'TEST-LOCAL-TOKEN-abcdefghijklmnop';
 export const FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -68,6 +69,8 @@ export async function startTestServer(opts: { adapters?: ProviderAdapter[]; scen
   // Port is unknown until listen; allow any localhost port via a permissive check below.
   const db = openDb(':memory:');
   const demo = opts.demo ?? true;
+  // As the real server does in demo mode (server/index.ts).
+  if (demo) applyDemoDefaults(db);
   const placeholder = loadConfig({ dataDir, port: 1, fixtureScenario: demo ? (opts.scenario ?? 'mixed') : null, disableProviderProcesses: demo, ...(opts.distDir ? { distDir: opts.distDir } : {}) });
   const monitor = new Monitor(db, placeholder, opts.adapters ?? fixtureAdapters(opts.scenario ?? 'mixed'));
   let setupCode: string | null = 'TEST-SETUP-CODE-123456';

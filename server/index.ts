@@ -19,6 +19,7 @@ import { geminiAdapter } from './providers/gemini.ts';
 import { grokAdapter } from './providers/grok.ts';
 import { openaiAdapter } from './providers/openai.ts';
 import { getAccess, NO_WIFI, setAccess } from './access.ts';
+import { applyDemoDefaults } from './settings.ts';
 import { createWifiController } from './wifi.ts';
 
 startDiagnostics();
@@ -67,6 +68,7 @@ setInterval(() => {
 setInterval(backupDaily, 6 * 60 * 60 * 1000).unref();
 
 const adapters = config.fixtureScenario ? fixtureAdapters(config.fixtureScenario) : [claudeAdapter, openaiAdapter, geminiAdapter, grokAdapter];
+if (config.fixtureScenario) applyDemoDefaults(db);
 const monitor = new Monitor(db, config, adapters);
 
 // Demo mode with ABM_DEMO_HISTORY=1: a believable stretch of history for trying the dashboard and for screenshots.

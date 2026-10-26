@@ -23,7 +23,7 @@ Unsupported methods are deliberately not used: this app never calls a provider's
 | Claude | Claude Code plugin | `session.measure` event, after each reply | Experimental | Per Claude Code reply; file read every minute |
 | Claude | Claude Code status line | Documented status-line input, after each reply | Supported | Per Claude Code reply; file read every minute |
 | OpenAI (ChatGPT plans) | Codex CLI (`codex`) | `app-server`: `account/rateLimits/read` | Experimental | Your interval (default 5 min), never faster than 2 min |
-| Gemini (Google AI Pro and Ultra) | Antigravity CLI (`agy`) | `agy -p "/usage"` and `agy -p "/credits"` | Experimental | Your interval, never faster than 10 min |
+| Gemini (Google AI Pro and Ultra), optional, off by default | Antigravity CLI (`agy`) | `agy -p "/usage"` and `agy -p "/credits"` | Experimental | Your interval, never faster than 10 min |
 | Grok (SuperGrok, SuperGrok Heavy, X Premium), optional, off by default | Grok CLI (`grok`) | `grok agent stdio`: `x.ai/billing` | Experimental | Your interval, never faster than 5 min |
 | Any | You | Manual entry | Manual tracking | Not polled |
 
@@ -111,6 +111,8 @@ Only account and rate-limit read methods are called. The client never sends a me
 ## Gemini (Antigravity)
 
 **What is read:** quotas from Google's Antigravity CLI (`agy`), which Google moved Google AI Pro and Ultra users to from Gemini CLI. **Status: Experimental**, because the JSON shape of `/usage` and `/credits` is not formally documented. The adapter was written against agy 1.3.2 output.
+
+**Off by default** (since 1.0.0-beta.5), because of Google's terms (see [Provider terms](#provider-terms)): nothing runs `agy` until you turn Gemini on, and every control that does (the card, Settings → Providers, the first-run checklist) shows a note about those terms next to it. Manual values work while it is off. A database set up by an earlier version keeps Gemini as it was: on, unless it had been turned off (migration in `server/db.ts`; demo mode turns it on).
 
 ### Commands used
 
@@ -245,7 +247,7 @@ While a provider's source is failing, its last readings are marked stale regardl
 No provider has reviewed or approved this app. It runs each provider's own, unmodified tool with your own sign-in, and never handles your credentials, but some providers' terms restrict automated or third-party access, and whether a check like this is allowed is for you to judge:
 
 - Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) (section 3) restrict accessing its services "through automated or non-human means" except with an API key or where Anthropic explicitly permits it. The Claude checks run Claude Code on a timer.
-- Google's [Antigravity terms](https://antigravity.google/terms) (section 6) call using "third party software, tools, or services to access the Service" a breach, and say such actions may lead to suspension of Antigravity or Gemini CLI accounts. The Gemini checks run the `agy` CLI from this app. If that concerns you, leave Gemini off or use manual values.
+- Google's [Antigravity terms](https://antigravity.google/terms) (section 6) call using "third party software, tools, or services to access the Service" a breach, and say such actions may lead to suspension of Antigravity or Gemini CLI accounts. The Gemini checks run the `agy` CLI from this app, so Gemini is off until you turn it on, and the app shows this note next to every control that does. If that concerns you, leave Gemini off and use manual values.
 - OpenAI and xAI: the methods used are listed above (OpenAI documents its `app-server` methods; xAI's request is in its open-source CLI only).
 
 Every provider can be turned off in Settings → Providers, and manual values never contact anyone.

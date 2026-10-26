@@ -327,11 +327,15 @@ test.describe('first-run checklist', () => {
     // 1: turn Gemini off. The connect step then says so.
     const gemini = panel.getByTestId('onboarding-toggle-gemini');
     await expect(gemini).toHaveAttribute('data-state', 'checked');
+    await expect(panel.getByTestId('gemini-terms-note')).toHaveCount(0);
     await gemini.click();
     await expect(gemini).toHaveAttribute('data-state', 'unchecked');
     await expect(panel.getByTestId('onboarding-connect-gemini')).toContainText('Switched off');
+    // Off: the note about Google's terms sits under the switch that turns it back on.
+    await expect(panel.getByTestId('gemini-terms-note')).toContainText('Antigravity terms');
     await gemini.click();
     await expect(gemini).toHaveAttribute('data-state', 'checked');
+    await expect(panel.getByTestId('gemini-terms-note')).toHaveCount(0);
 
     // 2: the per-provider next step uses the card's own actions.
     await expect(panel.getByTestId('onboarding-connect-claude')).toContainText('Found on this PC');

@@ -3,6 +3,7 @@ import { Bell, Check, Plug, RefreshCw, Smartphone, Terminal } from 'lucide-react
 import type { AppSettings, DashboardPayload, ProviderId, ProviderSnapshot } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { nextStepFor } from '../lib/format.ts';
+import { GeminiTermsNote } from './GeminiTermsNote.tsx';
 import { ProviderLogo } from './ProviderLogo.tsx';
 import { Button, Notice, Toggle } from './ui.tsx';
 
@@ -149,6 +150,7 @@ export function Onboarding({
                     onChange={(v) => void toggleProvider(p.provider, v)}
                     testId={`onboarding-toggle-${p.provider}`}
                   />
+                  {p.provider === 'gemini' && !settings.providers.gemini.enabled && <GeminiTermsNote className="mt-2" />}
                 </div>
               </div>
             ))}

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { Allowance, ProviderSnapshot } from '../../shared/types.ts';
 import { connectionLabel, connectionTone, formatAgo, formatFull, nextStepFor } from '../lib/format.ts';
+import { GeminiTermsNote } from './GeminiTermsNote.tsx';
 import { Meter, MeterCompact } from './Meter.tsx';
 import { ProviderMark } from './ProviderLogo.tsx';
 import { Button, IconButton, InfoPopover, Spinner, Tip, cx } from './ui.tsx';
@@ -96,10 +97,19 @@ function SetupCallout({ p, actions, busy }: { p: ProviderSnapshot; actions: Card
   if (step.kind === 'turnOn') {
     return (
       <div className="inset p-4">
-        <p className="t-body">Monitoring is off for {p.displayName}. Nothing is checked until you turn it back on.</p>
-        <Button className="mt-3" icon={<Power className="size-4" />} {...run('connect', actions.connect)}>
-          Turn on monitoring
-        </Button>
+        <p className="t-body">Monitoring is off for {p.displayName}. Nothing is checked until you turn it on.</p>
+        {p.provider === 'gemini' && <GeminiTermsNote className="mt-2.5" />}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button icon={<Power className="size-4" />} {...run('connect', actions.connect)}>
+            Turn on monitoring
+          </Button>
+          {/* Values typed in by hand need no Google tool, so they are offered while Gemini stays off. */}
+          {p.provider === 'gemini' && (
+            <Button icon={<Plus className="size-4" />} onClick={actions.addManual}>
+              Add a manual value
+            </Button>
+          )}
+        </div>
       </div>
     );
   }
@@ -408,9 +418,12 @@ export function ProviderCard({
               )}
               {onThisPc && <DropdownMenu.Separator className="my-1 h-px bg-[var(--line)]" />}
               {!onThisPc ? null : p.connection === 'disabled' ? (
-                <MenuItem onSelect={() => void wrapped.connect()} icon={<Power className="size-4" />}>
-                  Turn on monitoring
-                </MenuItem>
+                // Gemini is turned on from the card itself, next to the note about Google's terms.
+                p.provider === 'gemini' ? null : (
+                  <MenuItem onSelect={() => void wrapped.connect()} icon={<Power className="size-4" />}>
+                    Turn on monitoring
+                  </MenuItem>
+                )
               ) : (
                 <MenuItem onSelect={() => void wrapped.disconnect()} icon={<Power className="size-4" />}>
                   {p.provider === 'claude' ? 'Disconnect Claude Code' : 'Turn off monitoring'}

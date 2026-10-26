@@ -97,8 +97,10 @@ function SetupCallout({ p, actions, busy }: { p: ProviderSnapshot; actions: Card
   if (step.kind === 'turnOn') {
     return (
       <div className="inset p-4">
-        <p className="t-body">Monitoring is off for {p.displayName}. Nothing is checked until you turn it on.</p>
-        {p.provider === 'gemini' && <GeminiTermsNote className="mt-2.5" />}
+        <p className="t-body">
+          {p.provider === 'gemini' ? 'Gemini monitoring is off.' : `Monitoring is off for ${p.displayName}. Nothing is checked until you turn it on.`}
+        </p>
+        {p.provider === 'gemini' && <GeminiTermsNote className="mt-2" />}
         <div className="mt-3 flex flex-wrap gap-2">
           <Button icon={<Power className="size-4" />} {...run('connect', actions.connect)}>
             Turn on monitoring

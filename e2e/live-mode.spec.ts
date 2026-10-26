@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { SHOTS, setupViaLink, startServer, waitForCards, type RunningServer } from './harness.ts';
+import { SHOTS, noHorizontalOverflow, setupViaLink, startServer, waitForCards, type RunningServer } from './harness.ts';
 
 // Real (non-demo) mode with provider processes disabled: proves the app never shows
 // fixture data unless demo mode is on, and degrades cleanly when providers can't be checked.
@@ -24,7 +24,18 @@ test('real mode shows no demo banner and no invented numbers', async ({ page }) 
   // Gemini stays off on a new install, with the note about Google's terms next to each way to turn it on.
   const gemini = page.getByTestId('card-gemini');
   await expect(gemini).toHaveAttribute('data-connection', 'disabled');
-  await expect(gemini.getByTestId('gemini-terms-note')).toContainText('Antigravity terms');
+  await expect(gemini.getByTestId('gemini-terms-note')).toContainText('may conflict with Google’s terms');
+  await expect(gemini).toContainText('Gemini monitoring is off.');
+  await expect(gemini.getByTestId('gemini-terms-note').getByRole('link', { name: 'Provider terms' })).toBeVisible();
+  await expect(gemini.getByRole('button', { name: 'Turn on monitoring' })).toBeVisible();
+  await expect(gemini.getByRole('button', { name: 'Add a manual value' })).toBeVisible();
+  await expect(gemini).not.toContainText(/suspen|terminat|\bban/i);
+  await gemini.screenshot({ path: path.join(SHOTS, 'live-gemini-off-desktop.png') });
+  await page.setViewportSize({ width: 360, height: 800 });
+  expect(await noHorizontalOverflow(page)).toBe(true);
+  await gemini.scrollIntoViewIfNeeded();
+  await gemini.screenshot({ path: path.join(SHOTS, 'live-gemini-off-narrow.png') });
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await expect(page.getByTestId('onboarding-toggle-gemini')).toHaveAttribute('data-state', 'unchecked');
   await expect(page.getByTestId('onboarding').getByTestId('gemini-terms-note')).toBeVisible();
   await page.getByRole('button', { name: 'Settings' }).click();

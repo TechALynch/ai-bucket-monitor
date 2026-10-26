@@ -332,7 +332,7 @@ test.describe('first-run checklist', () => {
     await expect(gemini).toHaveAttribute('data-state', 'unchecked');
     await expect(panel.getByTestId('onboarding-connect-gemini')).toContainText('Switched off');
     // Off: the note about Google's terms sits under the switch that turns it back on.
-    await expect(panel.getByTestId('gemini-terms-note')).toContainText('Antigravity terms');
+    await expect(panel.getByTestId('gemini-terms-note')).toContainText('may conflict with Google’s terms');
     await gemini.click();
     await expect(gemini).toHaveAttribute('data-state', 'checked');
     await expect(panel.getByTestId('gemini-terms-note')).toHaveCount(0);

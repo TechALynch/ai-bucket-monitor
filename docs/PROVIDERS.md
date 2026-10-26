@@ -112,7 +112,7 @@ Only account and rate-limit read methods are called. The client never sends a me
 
 **What is read:** quotas from Google's Antigravity CLI (`agy`), which Google moved Google AI Pro and Ultra users to from Gemini CLI. **Status: Experimental**, because the JSON shape of `/usage` and `/credits` is not formally documented. The adapter was written against agy 1.3.2 output.
 
-**Off by default** (since 1.0.0-beta.5), because of Google's terms (see [Provider terms](#provider-terms)): nothing runs `agy` until you turn Gemini on, and every control that does (the card, Settings → Providers, the first-run checklist) shows a note about those terms next to it. Manual values work while it is off. A database set up by an earlier version keeps Gemini as it was: on, unless it had been turned off (migration in `server/db.ts`; demo mode turns it on).
+**Off by default**, because of Google's terms (see [Provider terms](#provider-terms)): nothing runs `agy` until you turn Gemini on, and every control that does (the card, Settings → Providers, the first-run checklist) shows a note about those terms next to it. Manual values work while it is off. A database set up by an earlier version keeps Gemini as it was: on, unless it had been turned off (migration in `server/db.ts`; demo mode turns it on).
 
 ### Commands used
 

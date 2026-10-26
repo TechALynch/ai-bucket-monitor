@@ -8,7 +8,7 @@ Developed by **AJACE Holdings LLC**. Not affiliated with, endorsed by or sponsor
 
 *Every screenshot in this file is a real capture of the running app in demo mode, which shows labeled test data instead of anyone's account. See [Dashboard screenshots](#dashboard-screenshots).*
 
-> **Status: 1.0.0-beta.5 is being prepared, not published yet.** The first release will be a beta (a pre-release for testing). There is no public release, and the installer is not code-signed, so Windows SmartScreen or Smart App Control may warn about it or block it, especially after it has been downloaded. See [Releases](#releases).
+> **Status: 1.0.0-beta.6 is being prepared, not published yet.** The first release will be a beta (a pre-release for testing). There is no public release, and the installer is not code-signed, so Windows SmartScreen or Smart App Control may warn about it or block it, especially after it has been downloaded. See [Releases](#releases).
 
 **Contents:** [Overview](#overview) · [Features](#features) · [Providers](#supported-ai-providers) · [Automatic vs manual](#automatic-versus-manual-tracking) · [Screenshots](#dashboard-screenshots) · [Install](#installation) · [Setup](#initial-setup) · [Connect providers](#provider-authentication) · [Monitoring](#usage-monitoring) · [History](#historical-activity) · [Credits](#credits-tracking) · [Notifications](#notifications) · [Phone](#mobile-access) · [Tailscale](#tailscale-remote-access) · [Security](#security-and-privacy) · [Troubleshooting](#troubleshooting) · [FAQ](#frequently-asked-questions) · [Build](#build-from-source) · [Help and feedback](#help-bug-reports-and-feature-requests) · [Contributing](#contributing) · [License](#licensing) · [Releases](#releases) · [Report a vulnerability](#security-reporting)
 
@@ -217,7 +217,7 @@ The app talks to Codex's official `app-server` protocol using Codex's own sign-i
 
 Gemini monitoring is **off until you turn it on**, because of Google's terms:
 
-**Google's terms.** The Antigravity terms (section 6) call using third-party software or tools to access the service a breach that can lead to suspension. This app runs Google's unmodified `agy` CLI with your own sign-in, but Google has not said whether that is allowed. The app repeats this note next to every switch that turns Gemini on. If that concerns you, leave Gemini off and type the values in by hand instead: **Add a manual value** works while monitoring is off and starts no Google tool.
+**Google's terms.** The Antigravity terms (section 6) call using third-party software or tools to access the service a breach that can lead to suspension. This app runs Google's unmodified `agy` CLI with your own sign-in, but Google has not said whether that is allowed. Next to every switch that turns Gemini on, the app shows a one-line note about this with a link to the [provider terms](docs/PROVIDERS.md#provider-terms). If that concerns you, leave Gemini off and type the values in by hand instead: **Add a manual value** works while monitoring is off and starts no Google tool.
 
 To read Gemini automatically:
 
@@ -227,7 +227,7 @@ To read Gemini automatically:
 
 Print-mode `/usage` and `/credits` are answered locally without starting a model turn, so checking uses no quota. The **Gemini app's** own 5-hour and weekly limits (where Gemini 4 counts on Google AI Pro) have no interface any program can read, so type them in from the app: **Add a manual value** on the card (or its **⋯** menu) → **Gemini app: 5-hour limit** or **weekly limit**.
 
-An installation that was already set up before 1.0.0-beta.5 keeps Gemini as it was: on, unless you had turned it off.
+An installation set up by an earlier build keeps Gemini as it was: on, unless you had turned it off.
 
 ### Grok (xAI)
 
@@ -253,7 +253,7 @@ Grok is optional and **off until you turn it on**. Nothing about the other provi
 - No per-product split (chat, Imagine, Voice, Build): the CLI reports only the pool total, and nothing is estimated.
 - No message or token counts: xAI publishes allowances only as percentages of each plan.
 - xAI API keys (console.x.ai) are not supported. Their billing is separate. The card's **xAI API usage** link (also on the **Credits** tab) opens your API usage in the xAI console (`console.x.ai/team/default/usage`, which opens the team you are signed in to); it is never counted as subscription usage.
-- So far tested only against demo data and a simulated CLI. Whether every plan (in particular X Premium bought through x.com) reports its pool to the Grok CLI is not yet confirmed.
+- Checked with one real Grok subscription, besides demo data and a simulated CLI. Whether every plan (in particular X Premium bought through x.com) reports its pool to the Grok CLI is not yet confirmed.
 
 ## Usage monitoring
 
@@ -518,7 +518,7 @@ Claude, ChatGPT, Codex, Gemini, Antigravity, Grok, xAI and Tailscale are tradema
 
 ## Releases
 
-**No release has been published yet.** The first one is planned as **1.0.0-beta.5**, a pre-release: expect rough edges, and please report them (see [Help, bug reports and feature requests](#help-bug-reports-and-feature-requests)). (1.0.0-beta.1 to beta.4 were prepared but never published; beta.5 replaces them.) The changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the draft notes are in [docs/releases/v1.0.0-beta.5.md](docs/releases/v1.0.0-beta.5.md).
+**No release has been published yet.** The first one is planned as **1.0.0-beta.6**, a pre-release: expect rough edges, and please report them (see [Help, bug reports and feature requests](#help-bug-reports-and-feature-requests)). (1.0.0-beta.1 to beta.5 were prepared but never published; beta.6 replaces them.) The changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the draft notes are in [docs/releases/v1.0.0-beta.6.md](docs/releases/v1.0.0-beta.6.md).
 
 Releases are built by a GitHub Actions workflow from a version tag, and only ever as a **draft** that a person reads and publishes by hand. Each release is intended to contain:
 

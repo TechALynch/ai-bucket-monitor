@@ -1,0 +1,5 @@
+# Known test values for Gitleaks (https://github.com/gitleaks/gitleaks), one fingerprint per line.
+# tests/fixtures/fake-grok.mjs: a made-up JWT-shaped token (payload {"sub":"test"}) in the fake Grok CLI's
+# "expired" error, so the tests can check that tokens are removed from error text. It grants access to nothing.
+dce01f17070a7a72f7a81632110c3da0d730138a:tests/fixtures/fake-grok.mjs:jwt:71
+tests/fixtures/fake-grok.mjs:jwt:73

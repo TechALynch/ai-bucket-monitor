@@ -65,6 +65,8 @@ const replies = {
   },
 };
 
+// `expired` carries a made-up token (payload {"sub":"test"}, dummy signature): the tests check that tokens are
+// removed from error text before it is logged, stored or shown. It opens nothing; listed in .gitleaksignore.
 const errors = {
   'signed-out': { code: -32000, message: 'Authentication required', data: 'Authentication required to fetch billing data' },
   'api-key': { code: -32000, message: 'Authentication required', data: 'Billing data requires auth with grok.com. Run `grok login` to authenticate.' },

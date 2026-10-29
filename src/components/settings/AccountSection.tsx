@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, setCsrfToken } from '../../lib/api.ts';
+import { fieldValue } from '../../lib/form.ts';
 import { Button, Field, Input, Notice } from '../ui.tsx';
 
 function PasswordForm() {
@@ -10,14 +11,16 @@ function PasswordForm() {
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
     setDone(false);
-    if (next !== confirm) return setError("The new passwords don't match.");
+    const form = e.currentTarget;
+    const newPassword = fieldValue(form, 'newPassword', next);
+    if (newPassword !== fieldValue(form, 'confirmPassword', confirm)) return setError("The new passwords don't match.");
     setBusy(true);
     try {
-      const r = await api.changePassword(current, next);
+      const r = await api.changePassword(fieldValue(form, 'currentPassword', current), newPassword);
       setCsrfToken(r.csrfToken);
       setCurrent('');
       setNext('');
@@ -34,13 +37,13 @@ function PasswordForm() {
     <form onSubmit={submit} className="grid gap-3" aria-label="Change password">
       <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
       <Field label="Current password">
-        {(p) => <Input {...p} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />}
+        {(p) => <Input {...p} name="currentPassword" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />}
       </Field>
       <Field label="New password" hint="At least 10 characters. A short phrase works well.">
-        {(p) => <Input {...p} type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={10} />}
+        {(p) => <Input {...p} name="newPassword" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={10} />}
       </Field>
       <Field label="Confirm new password">
-        {(p) => <Input {...p} type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />}
+        {(p) => <Input {...p} name="confirmPassword" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />}
       </Field>
       {error && <Notice tone="error">{error}</Notice>}
       {done && <Notice tone="success">Password changed. Other browsers have been signed out.</Notice>}

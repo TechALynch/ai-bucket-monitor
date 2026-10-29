@@ -260,7 +260,8 @@ export const claudeAdapter: ProviderAdapter = {
 
     if (!auth.installed) {
       base.connection = 'not_installed';
-      base.connectionDetail = 'Claude Code is not installed on this PC. Install it to read live 5-hour and weekly usage.';
+      base.connectionDetail =
+        "Claude Code's command-line tool (claude) isn't installed on this PC. This app needs it even if you use the Claude desktop app: install it to read live 5-hour and weekly usage.";
       base.links.unshift({ label: 'Install Claude Code', url: 'https://code.claude.com/docs/en/setup' });
       return base;
     }

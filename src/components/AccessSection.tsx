@@ -3,6 +3,7 @@ import { encode } from 'uqr';
 import { Check, Copy, Laptop, RefreshCw, ShieldAlert, Smartphone, TriangleAlert, Wifi } from 'lucide-react';
 import type { AccessInfo } from '../../shared/types.ts';
 import { api, ApiError, setCsrfToken } from '../lib/api.ts';
+import { fieldValue } from '../lib/form.ts';
 import { settingsApi } from '../lib/settingsApi.ts';
 import { AccountSection } from './settings/AccountSection.tsx';
 import { DevicesList } from './settings/DevicesList.tsx';
@@ -38,25 +39,29 @@ function QrCode({ value, size = 168 }: { value: string; size?: number }) {
 
 function ConfirmPassword({
   label,
+  note,
   busy,
   onSubmit,
   onCancel,
 }: {
   label: string;
+  /** What happens next that the person should know before confirming. */
+  note?: string;
   busy: boolean;
   onSubmit: (password: string) => void;
   onCancel: () => void;
 }) {
   const [pw, setPw] = useState('');
-  const submit = (e: FormEvent) => {
+  const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    onSubmit(pw);
+    onSubmit(fieldValue(e.currentTarget, 'currentPassword', pw));
   };
   return (
     <form onSubmit={submit} className="mt-3 grid gap-3 rounded-xl border border-line bg-surface p-3">
       <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
+      {note && <p className="text-[12.5px] leading-snug text-ink-2">{note}</p>}
       <Field label="Confirm with your password">
-        {(p) => <Input {...p} type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required autoFocus />}
+        {(p) => <Input {...p} name="currentPassword" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required autoFocus />}
       </Field>
       <div className="flex gap-2">
         <Button type="submit" size="sm" variant="primary" busy={busy}>
@@ -521,6 +526,7 @@ export function AccessSection({
         ) : confirm === 'wifi' ? (
           <ConfirmPassword
             label="Turn on Wi-Fi access"
+            note="Windows will then ask whether Node.js JavaScript Runtime, the engine this app runs on, may use networks. Allow Private networks only, not Public."
             busy={busy === 'wifi-on'}
             onCancel={() => setConfirm(null)}
             onSubmit={(pw) => void run('wifi', 'wifi-on', () => api.setWifiAccess(true, pw), 'Home Wi-Fi access is on.')}

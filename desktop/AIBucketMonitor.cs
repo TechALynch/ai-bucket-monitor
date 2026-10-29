@@ -1650,7 +1650,7 @@ namespace AIBucketMonitor
         {
             string text = AppEnv.Product + " " + AppEnv.Version + "\r\n"
                 + "Developed by AJACE Holdings LLC. MIT License.\r\n"
-                + "Not affiliated with Anthropic, OpenAI or Google.\r\n\r\n"
+                + "Not affiliated with Anthropic, OpenAI, Google or xAI.\r\n\r\n"
                 + "It runs only on this PC, reads each provider's own tools, and sends nothing to analytics services.\r\n"
                 + "Closing the browser tab does not stop monitoring; use Exit in the tray menu for that.\r\n\r\n"
                 + "Dashboard: http://127.0.0.1:" + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + "\r\n"

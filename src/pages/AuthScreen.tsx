@@ -3,6 +3,7 @@ import { Eye, EyeOff, Gauge, Lock, Monitor, Smartphone } from 'lucide-react';
 import { AppMark } from '../components/Header.tsx';
 import { Button, Field, Input, Notice } from '../components/ui.tsx';
 import { api, ApiError, setCsrfToken } from '../lib/api.ts';
+import { fieldValue } from '../lib/form.ts';
 
 const REMEMBER_KEY = 'abm.remember';
 function readRemember(): boolean {
@@ -123,13 +124,15 @@ export function SetupScreen({ onDone }: { onDone: () => void }) {
     return () => window.removeEventListener('hashchange', consume);
   }, []);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
-    if (password !== confirm) return setError("The passwords don't match.");
+    const form = e.currentTarget;
+    const pw = fieldValue(form, 'password', password);
+    if (pw !== fieldValue(form, 'confirmPassword', confirm)) return setError("The passwords don't match.");
     setBusy(true);
     try {
-      const r = await api.setup(code.trim(), password);
+      const r = await api.setup(fieldValue(form, 'setupCode', code).trim(), pw);
       setCsrfToken(r.csrfToken);
       onDone();
     } catch (err) {
@@ -149,14 +152,14 @@ export function SetupScreen({ onDone }: { onDone: () => void }) {
         <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
         {showCodeField && (
           <Field label="Setup code" hint="You do not need this when you open the page from the AI Bucket Monitor icon. Otherwise it is shown in the launcher window, and saved as setup-code.txt in %LOCALAPPDATA%\AIBucketMonitor.">
-            {(p) => <Input {...p} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" required spellCheck={false} />}
+            {(p) => <Input {...p} name="setupCode" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" required spellCheck={false} />}
           </Field>
         )}
         <Field label="Password" hint="At least 10 characters. A short phrase works well.">
-          {(p) => <PasswordInput {...p} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={10} autoFocus />}
+          {(p) => <PasswordInput {...p} name="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={10} autoFocus />}
         </Field>
         <Field label="Confirm password">
-          {(p) => <PasswordInput {...p} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />}
+          {(p) => <PasswordInput {...p} name="confirmPassword" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />}
         </Field>
         {error && <Notice tone="error">{error}</Notice>}
         <Button type="submit" variant="primary" busy={busy} className="mt-1">
@@ -188,13 +191,14 @@ export function LoginScreen({ onDone, expired, passwordlessAvailable }: { onDone
     return () => window.clearInterval(id);
   }, [lockedUntil]);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
+    const form = e.currentTarget;
     setBusy(true);
     try {
       saveRemember(remember);
-      const r = await api.login(username, password, remember);
+      const r = await api.login(fieldValue(form, 'username', username), fieldValue(form, 'password', password), remember);
       setCsrfToken(r.csrfToken);
       onDone();
     } catch (err) {
@@ -227,10 +231,10 @@ export function LoginScreen({ onDone, expired, passwordlessAvailable }: { onDone
           expired && <Notice>Your session ended. Sign in again to continue.</Notice>
         )}
         <Field label="Username">
-          {(p) => <Input {...p} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required spellCheck={false} />}
+          {(p) => <Input {...p} name="username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required spellCheck={false} />}
         </Field>
         <Field label="Password">
-          {(p) => <PasswordInput {...p} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus />}
+          {(p) => <PasswordInput {...p} name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus />}
         </Field>
         <label className="flex cursor-pointer items-center gap-2.5 text-[13.5px] text-ink-2">
           <input

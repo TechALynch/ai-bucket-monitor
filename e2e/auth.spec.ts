@@ -44,6 +44,19 @@ test('sign out, wrong password, sign in', async ({ page }) => {
   await expect(page.getByTestId('card-claude')).toBeVisible();
 });
 
+test('signs in with a password filled the way autofill or an assistive tool does, without typing events', async ({ page }) => {
+  await login(page, s);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  const field = page.getByLabel('Password', { exact: true });
+  await expect(field).toBeVisible();
+  // Set the value the way a password manager or a test tool can: no input or change event.
+  await field.evaluate((el, pw) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, pw);
+  }, TEST_ADMIN_PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByTestId('card-claude')).toBeVisible();
+});
+
 test('change password in settings', async ({ page }) => {
   await login(page, s);
   await page.getByRole('button', { name: 'Settings' }).click();

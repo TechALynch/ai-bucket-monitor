@@ -170,11 +170,42 @@ export function parseAgyCredits(input: unknown, observedAt: string): Allowance |
   };
 }
 
-/** Settings key of the safety latch set when the CLI ever answers with a model turn. */
+/**
+ * Settings key of the safety latch that pauses automatic checks: set when the CLI answers with a model
+ * turn, gives no answer several times in a row, or gives a reply that isn't recognized.
+ */
 export const TURN_LATCH_KEY = 'gemini.agyTurnLatch';
 /** Checks in a row that ended with no answer at all (timeout, or an error with no output). */
 export const NO_ANSWER_KEY = 'gemini.agyNoAnswerStreak';
 const NO_ANSWER_LIMIT = 3;
+
+type PauseReason = 'turn' | 'no-answer' | 'unrecognized';
+interface GeminiPause {
+  at: string;
+  detail: string;
+  reason?: PauseReason;
+}
+
+/** Why checks were paused. Pauses saved before 1.0.0-beta.7 carry only `detail`. */
+function pauseReason(p: GeminiPause): PauseReason {
+  if (p.reason) return p.reason;
+  if (/in a row ended without an answer/.test(p.detail)) return 'no-answer';
+  if (p.detail === 'unrecognized reply') return 'unrecognized';
+  return 'turn';
+}
+
+/** What the card says while checks stay paused. */
+export function pauseMessage(p: GeminiPause): string {
+  const again = 'Reconnect Gemini in Settings to try again.';
+  switch (pauseReason(p)) {
+    case 'no-answer':
+      return `Automatic Gemini checks are paused: on ${p.at} the Antigravity CLI gave no answer (${p.detail}), and a missing answer can't prove that no quota was used. Check that agy still runs and is signed in, then reconnect Gemini in Settings to try again.`;
+    case 'unrecognized':
+      return `Automatic Gemini checks are paused: on ${p.at} the Antigravity CLI gave a reply this app didn't recognize, which could mean it treated the command as a prompt. ${again}`;
+    default:
+      return `Automatic Gemini checks are paused: on ${p.at} the Antigravity CLI started a model turn instead of answering locally (${p.detail}). ${again}`;
+  }
+}
 
 /**
  * Describes the model work a print-mode reply did ("1 turn, 2299 tokens"), or null when it
@@ -457,10 +488,10 @@ export const geminiAdapter: ProviderAdapter = {
 
     // Safety latch: if the CLI ever answered with a model turn, stop calling it until the
     // person reconnects Gemini. Checking usage must never spend usage.
-    const latch = kvGet<{ at: string; detail: string }>(ctx.db, TURN_LATCH_KEY);
+    const latch = kvGet<GeminiPause>(ctx.db, TURN_LATCH_KEY);
     if (latch) {
       base.connection = 'error';
-      base.error = `Automatic Gemini checks are paused: on ${latch.at} the Antigravity CLI started a model turn instead of answering locally (${latch.detail}). Reconnect Gemini in Settings to try again.`;
+      base.error = pauseMessage(latch);
       base.connectionDetail = base.error;
       return base;
     }
@@ -476,15 +507,15 @@ export const geminiAdapter: ProviderAdapter = {
     // runs it. agy 1.4.5 accepts only "true" here ("1" still starts the updater).
     const agyEnv = { ...process.env, NO_COLOR: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
     // Pausing always starts the no-answer count afresh.
-    const pause = (detail: string) => {
-      kvSet(ctx.db, TURN_LATCH_KEY, { at: observedAt, detail });
+    const pause = (detail: string, reason: PauseReason) => {
+      kvSet(ctx.db, TURN_LATCH_KEY, { at: observedAt, detail, reason } satisfies GeminiPause);
       kvSet(ctx.db, NO_ANSWER_KEY, null);
     };
     const usageRes = await runCommand(agy, printArgs('/usage'), 45000, { cwd: agyCwd, env: agyEnv });
     const usageJsonRaw = tryJson(usageRes.stdout);
     const usageTurn = spentTurn(usageJsonRaw);
     if (usageTurn) {
-      pause(usageTurn);
+      pause(usageTurn, 'turn');
       base.connection = 'error';
       base.error = `The Antigravity CLI started a model turn for /usage (${usageTurn}). Automatic Gemini checks are paused so they never spend your quota.`;
       base.connectionDetail = base.error;
@@ -503,7 +534,7 @@ export const geminiAdapter: ProviderAdapter = {
       creditsRes = await runCommand(agy, printArgs('/credits'), 45000, { cwd: agyCwd, env: agyEnv });
       const creditsJsonRaw = tryJson(creditsRes.stdout);
       creditsTurn = spentTurn(creditsJsonRaw);
-      if (creditsTurn) pause(creditsTurn);
+      if (creditsTurn) pause(creditsTurn, 'turn');
       else credits = parseAgyCreditsCommand(creditsJsonRaw, observedAt) ?? parseAgyCredits(creditsJsonRaw, observedAt);
     }
     try {
@@ -544,7 +575,7 @@ export const geminiAdapter: ProviderAdapter = {
               : (stderrLine ?? `Antigravity CLI failed (exit code ${usageRes.code ?? 'unknown'}).`);
         if (cleanButUnrecognized) base.sourceDetails.push({ label: 'Raw output', value: path.join(ctx.config.dataDir, 'gemini', 'last-agy-output.json') });
         const streak = (kvGet<number>(ctx.db, NO_ANSWER_KEY) ?? 0) + 1;
-        if (streak >= NO_ANSWER_LIMIT) pause(`${streak} checks in a row ended without an answer`);
+        if (streak >= NO_ANSWER_LIMIT) pause(`${streak} checks in a row ended without an answer`, 'no-answer');
         else kvSet(ctx.db, NO_ANSWER_KEY, streak);
         base.connection = 'error';
         base.error = msg.slice(0, 300);
@@ -555,7 +586,7 @@ export const geminiAdapter: ProviderAdapter = {
         return base;
       }
       // Fail closed: an unrecognized reply might mean the CLI treated the command as a prompt.
-      pause('unrecognized reply');
+      pause('unrecognized reply', 'unrecognized');
       base.connection = 'error';
       base.error =
         "Antigravity CLI answered, but its output format wasn't recognized, so nothing is shown and automatic Gemini checks are paused. Reconnect Gemini in Settings to try again.";

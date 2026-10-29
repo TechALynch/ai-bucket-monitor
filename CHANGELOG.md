@@ -8,6 +8,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Sign-in and the other password forms use what is in the box.** A password filled in by browser autofill, a password manager or an assistive or test tool, without the typing events the page listened for, was sent as empty: the dashboard said "Incorrect username or password" and counted a failed attempt. Setup, sign-in, Change password and the password confirmations in Settings → Access now read the fields themselves when you submit.
+- **A paused Gemini check says why it paused.** After the Antigravity CLI gave no answer three checks in a row, the card kept saying the CLI "started a model turn instead of answering locally", which wasn't what happened. It now says the CLI gave no answer (or gave a reply that wasn't recognized), and what to check before reconnecting. Pauses saved by an earlier version are described the same way.
+- **The tray's About box names xAI** in its "not affiliated" line, like the dashboard.
+
+### Changed
+
+- **The server log says what turned things on, and how.** `server.log` now records each provider being turned on or off (by Connect / Turn on monitoring, Disconnect, or a switch in the dashboard), manual values being added, changed or deleted (the provider only, never the value or its name), and whether Wi-Fi access was turned on from the dashboard with the password or by `/aiusage wifi`.
+- **Before Wi-Fi access turns on,** the password confirmation says that Windows will ask whether Node.js JavaScript Runtime may use networks, and to allow Private networks only.
+- **The Claude card says what is missing** when Claude Code's command-line tool isn't installed, and that this app needs it even with the Claude desktop app.
+
+### Documentation
+
+- README: the Windows Firewall rules created for Wi-Fi access stay after uninstalling, and how to remove them.
+
 ## [1.0.0-beta.6] - not yet published
 
 ### Changed

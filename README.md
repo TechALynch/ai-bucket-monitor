@@ -154,7 +154,7 @@ The installer:
 
 To update: press **Settings → About → Check for updates**. It contacts GitHub only when you press it, and only to compare version numbers. Then run the newer installer over the old one.
 
-To remove the app, use Windows **Settings → Apps**. The uninstaller does not undo changes made outside its own folders, so first open the dashboard on the PC, turn off **phone access** (otherwise Tailscale keeps forwarding to the dashboard's port) and press **Disconnect** on the Claude card (otherwise the status line and plugin added to Claude Code stay behind and point at the removed folder).
+To remove the app, use Windows **Settings → Apps**. The uninstaller does not undo changes made outside its own folders, so first open the dashboard on the PC, turn off **phone access** (otherwise Tailscale keeps forwarding to the dashboard's port) and press **Disconnect** on the Claude card (otherwise the status line and plugin added to Claude Code stay behind and point at the removed folder). If you turned on Wi-Fi access and allowed Node.js through Windows Firewall, Windows keeps those rules (named **Node.js JavaScript Runtime**, for the app's `node\node.exe`); removing them needs administrator rights: **Windows Security → Firewall & network protection → Advanced settings → Inbound Rules**.
 
 Silent install for scripts: `AIBucketMonitor-Setup-<version>.exe /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /TASKS=""`
 

@@ -295,7 +295,22 @@ describe('Gemini adapter against a fake agy', () => {
     delete process.env.FAKE_AGY_MODE;
     const paused = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
     expect(paused.error).toMatch(/paused/);
+    // It says what happened: no answer, not a model turn.
+    expect(paused.error).toMatch(/gave no answer \(3 checks in a row ended without an answer\)/);
+    expect(paused.error).not.toMatch(/model turn/);
     expect(readFileSync(log, 'utf8').trim().split('\n').length).toBe(3);
+  });
+
+  it('describes a pause saved by an earlier version by what caused it', async () => {
+    const db = openDb(':memory:');
+    const at = '2026-10-28T10:00:00.000Z';
+    kvSet(db, TURN_LATCH_KEY, { at, detail: '3 checks in a row ended without an answer' });
+    expect((await geminiAdapter.refresh({ config, db, manual: true, now: new Date() })).error).toMatch(/gave no answer/);
+    kvSet(db, TURN_LATCH_KEY, { at, detail: 'unrecognized reply' });
+    expect((await geminiAdapter.refresh({ config, db, manual: true, now: new Date() })).error).toMatch(/didn't recognize/);
+    kvSet(db, TURN_LATCH_KEY, { at, detail: 'num_turns 1' });
+    expect((await geminiAdapter.refresh({ config, db, manual: true, now: new Date() })).error).toMatch(/started a model turn/);
+    expect(existsSync(log)).toBe(false);
   });
 
   it('takes only a real sign-in message as signed out, so a crash trace still counts toward the pause', async () => {

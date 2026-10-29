@@ -718,7 +718,7 @@ export function createApp(deps: AppDeps) {
   // Home Wi-Fi access: an HTTPS listener on the local network (server/wifi.ts).
   const DEMO_WIFI = { port: 4843, hosts: ['192.168.1.20:4843'], fingerprint: 'DE:MO:00:00' };
 
-  const turnWifiOn = async (c: Context) => {
+  const turnWifiOn = async (c: Context, how: string) => {
     const result = config.fixtureScenario
       ? ({ ok: true, ...DEMO_WIFI } as const)
       : deps.wifi
@@ -737,7 +737,7 @@ export function createApp(deps: AppDeps) {
     deleteLocalSessions(db);
     const session = c.get('session') as SessionRecord | undefined;
     const csrfToken = session?.kind === 'local' ? startSession(c)?.csrfToken : undefined;
-    log.info(`home Wi-Fi access turned on (${result.hosts.join(', ')})`);
+    log.info(`home Wi-Fi access turned on ${how} (${result.hosts.join(', ')})`);
     return c.json({ ok: true, access: getAccess(db), passwordlessTurnedOff: wasPasswordless, csrfToken });
   };
 
@@ -757,7 +757,7 @@ export function createApp(deps: AppDeps) {
     if (body.enabled !== true) return turnWifiOff(c);
     return withAuthLock(c, async () => {
       const bad = await checkPassword(c, body.currentPassword);
-      return bad ?? (await turnWifiOn(c));
+      return bad ?? (await turnWifiOn(c, 'from the dashboard on this PC, password confirmed'));
     });
   });
 
@@ -776,7 +776,7 @@ export function createApp(deps: AppDeps) {
     if (!deps.dataDirPrivate) {
       return c.json({ error: "The data folder isn't private to your Windows account, so Wi-Fi access can't be turned on from here. Turn it on in Settings → Access on the laptop, with your password." }, 409);
     }
-    return withAuthLock(c, () => turnWifiOn(c));
+    return withAuthLock(c, () => turnWifiOn(c, 'by /aiusage wifi on this PC'));
   });
 
   const dashboardFor = (c: Context) => {
@@ -962,6 +962,11 @@ export function createApp(deps: AppDeps) {
     const result = updateSettings(db, body);
     if (typeof result === 'string') return c.json({ error: result }, 400);
     if (!before.monitoringEnabled && result.monitoringEnabled) void monitor.refreshAll(false);
+    for (const id of PROVIDER_IDS) {
+      if (before.providers[id].enabled !== result.providers[id].enabled) {
+        log.info(`${id} monitoring turned ${result.providers[id].enabled ? 'on' : 'off'} (a switch in the dashboard on this PC)`);
+      }
+    }
     return c.json(result);
   });
 
@@ -1019,6 +1024,7 @@ export function createApp(deps: AppDeps) {
     if (id === 'grok') clearGrokCache();
     const s = getSettings(db);
     updateSettings(db, { providers: { ...s.providers, [id]: { enabled: true } } });
+    log.info(`${id} monitoring turned on${s.providers[id].enabled ? ' again' : ''} (Connect or Turn on monitoring, on this PC)`);
     await monitor.refresh(id, false);
     return c.json({ ok: true, message, dashboard: monitor.dashboard() });
   });
@@ -1042,6 +1048,7 @@ export function createApp(deps: AppDeps) {
     }
     const s = getSettings(db);
     updateSettings(db, { providers: { ...s.providers, [id]: { enabled: false } } });
+    log.info(`${id} monitoring turned off (Disconnect, on this PC)`);
     if (id === 'gemini') kvSet(db, NO_ANSWER_KEY, null);
     monitor.clear(id);
     return c.json({ ok: true, message, dashboard: monitor.dashboard() });
@@ -1090,17 +1097,22 @@ export function createApp(deps: AppDeps) {
     if (countManualEntries(db) >= MAX_MANUAL_ENTRIES) {
       return c.json({ error: `You can keep up to ${MAX_MANUAL_ENTRIES} manual values. Delete one you no longer need first.` }, 400);
     }
-    return c.json({ entry: saveManualEntry(db, v) });
+    const entry = saveManualEntry(db, v);
+    log.info(`manual value added for ${v.provider}`);
+    return c.json({ entry });
   });
   app.put('/api/manual/:id', async (c) => {
     const id = c.req.param('id');
     if (!listManualEntries(db).some((e) => e.id === id)) return c.json({ error: 'Entry not found.' }, 404);
     const v = validateManualEntry(await readBody(c));
     if (typeof v === 'string') return c.json({ error: v }, 400);
-    return c.json({ entry: saveManualEntry(db, v, id) });
+    const entry = saveManualEntry(db, v, id);
+    log.info(`manual value changed for ${v.provider}`);
+    return c.json({ entry });
   });
   app.delete('/api/manual/:id', (c) => {
     const ok = deleteManualEntry(db, c.req.param('id'));
+    if (ok) log.info('manual value deleted');
     return ok ? c.json({ ok: true }) : c.json({ error: 'Entry not found.' }, 404);
   });
 

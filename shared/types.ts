@@ -85,6 +85,7 @@ export interface PaceEstimate {
 export type ConnectionState =
   | 'connected' // live source configured and answering
   | 'waiting' // configured, waiting for first reading
+  | 'checking' // the first check hasn't finished, or hasn't been answered yet
   | 'needs_setup' // a one-time local step is required
   | 'signed_out' // provider CLI is installed but not signed in
   | 'not_installed' // provider CLI not found on this PC

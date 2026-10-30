@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -298,12 +299,18 @@ test.describe('activity calendar, weekly summary and export', () => {
     await expect(week).not.toContainText(/tokens used|\$\d/);
   });
 
-  test('export link carries the chosen filters', async ({ page }) => {
+  test('export asks for the chosen filters, with the session token in a header', async ({ page }) => {
     await openActivity(page, s);
     const link = page.getByTestId('export-link');
-    await expect(link).toHaveAttribute('download', '');
+    const download = async () => {
+      const [request, file] = await Promise.all([page.waitForRequest(/\/api\/export\.csv/), page.waitForEvent('download'), link.click()]);
+      return { url: new URL(request.url()), token: await request.headerValue('x-csrf-token'), file };
+    };
     // Defaults: the last 90 days of daily history, all providers.
-    let url = new URL((await link.getAttribute('href'))!, s.url);
+    const first = await download();
+    let url = first.url;
+    expect(first.token).toBeTruthy();
+    expect(url.searchParams.has('csrf')).toBe(false);
     expect(url.pathname).toBe('/api/export.csv');
     expect(url.searchParams.get('from')).toBe(back(89));
     expect(url.searchParams.get('to')).toBe(back(0));
@@ -313,7 +320,7 @@ test.describe('activity calendar, weekly summary and export', () => {
     await page.getByTestId('export-provider').selectOption('claude');
     await page.getByTestId('export-readings').check();
     await page.getByTestId('export-from').fill(back(30));
-    url = new URL((await link.getAttribute('href'))!, s.url);
+    url = (await download()).url;
     expect(url.searchParams.get('provider')).toBe('claude');
     expect(url.searchParams.get('granularity')).toBe('readings');
     expect(url.searchParams.get('from')).toBe(back(30));
@@ -322,13 +329,9 @@ test.describe('activity calendar, weekly summary and export', () => {
     // The file itself: daily history for Claude includes a seeded day and no other provider.
     await page.getByTestId('export-daily').check();
     await page.getByTestId('export-from').fill(back(61));
-    const href = (await link.getAttribute('href'))!;
-    const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
-    expect(download.suggestedFilename()).toMatch(/^ai-bucket-monitor-daily-\d{4}-\d{2}-\d{2}\.csv$/);
-    const res = await page.request.get(`${s.url}${href}`);
-    expect(res.status()).toBe(200);
-    expect(res.headers()['content-type']).toContain('text/csv');
-    const body = await res.text();
+    const { file } = await download();
+    expect(file.suggestedFilename()).toMatch(/^ai-bucket-monitor-daily-\d{4}-\d{2}-\d{2}\.csv$/);
+    const body = readFileSync((await file.path())!, 'utf8');
     expect(body.split('\r\n')[0]).toBe('day,provider,allowance_id,label,window,highest_percent_used,lowest_percent_used,observed_increase_percent,readings,resets');
     expect(body).toContain(`${back(4)},claude,claude.five_hour,5-hour session,five_hour,42,42,55,20,2`);
     expect(body).not.toContain(',openai,');

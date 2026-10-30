@@ -113,6 +113,7 @@ export function severity(a: Allowance): number {
 export const CONNECTION_LABEL: Record<ConnectionState, string> = {
   connected: 'Live',
   waiting: 'Waiting for data',
+  checking: 'Checking…',
   needs_setup: 'Needs setup',
   signed_out: 'Signed out',
   not_installed: 'Not installed',
@@ -137,6 +138,7 @@ export function connectionTone(p: ProviderSnapshot): ConnectionTone {
     case 'connected':
       return p.allowances.some((a) => a.verification !== 'manual' && a.status === 'stale') ? 'pending' : 'live';
     case 'waiting':
+    case 'checking':
     case 'needs_setup':
       return 'pending';
     case 'error':

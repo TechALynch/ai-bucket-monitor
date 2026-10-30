@@ -370,23 +370,20 @@ test('about: version, publisher, privacy and the update check in plain words', a
   await page.unroute('**/api/update-check');
 });
 
-test('data: export link carries the choices and downloads; deleting history asks first', async ({ page }) => {
+test('data: export asks for the choices and downloads; deleting history asks first', async ({ page }) => {
   await login(page, s);
   await waitForCards(page);
   const sheet = await openSettings(page);
   await showSection(sheet, 'Data');
   const link = sheet.getByTestId('export-link');
-  // A link can't carry a header, so it carries the page's own session token.
-  const token = encodeURIComponent(await csrfOf(page));
-  expect(token).not.toBe('');
-  await expect(link).toHaveAttribute('href', `/api/export.csv?granularity=daily&csrf=${token}`);
-
   await sheet.getByLabel('Provider', { exact: true }).selectOption('claude');
   await sheet.getByLabel('Detail', { exact: true }).selectOption('readings');
   await sheet.getByLabel('From (optional)').fill('2026-01-01');
   await sheet.getByLabel('To (optional)').fill('2026-12-31');
-  await expect(link).toHaveAttribute('href', `/api/export.csv?from=2026-01-01&to=2026-12-31&provider=claude&granularity=readings&csrf=${token}`);
-  const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
+  const [request, download] = await Promise.all([page.waitForRequest(/\/api\/export\.csv/), page.waitForEvent('download'), link.click()]);
+  // The session token travels in a header, never in the address.
+  expect(new URL(request.url()).search).toBe('?from=2026-01-01&to=2026-12-31&provider=claude&granularity=readings');
+  expect(await request.headerValue('x-csrf-token')).toBe(await csrfOf(page));
   expect(download.suggestedFilename()).toMatch(/^ai-bucket-monitor-readings-\d{4}-\d{2}-\d{2}\.csv$/);
   const file = readFileSync((await download.path())!, 'utf8');
   expect(file.split(/\r?\n/)[0]).toBe('observed_at,provider,allowance_id,label,percent_used');

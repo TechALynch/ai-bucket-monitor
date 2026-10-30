@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { Allowance, DataSource, InfoItem } from '../../shared/types.ts';
 import { ensureDir } from '../config.ts';
 import { kvGet, kvSet } from '../db.ts';
-import { resolveCli, runCommand, type ResolvedCommand } from '../lib/exec.ts';
+import { resolveClaudeCli, runCommand, type ResolvedCommand } from '../lib/exec.ts';
 import { getBridgeState, readBridgeData, readBridgeLastRun } from './claudeBridge.ts';
 import { claudeChildEnv, readClaudeUsage, type ClaudeUsageReply, type ClaudeUsageWindow } from './claudeUsage.ts';
 import { clampPercent, epochToIso, type AdapterContext, type AdapterResult, type ProviderAdapter } from './types.ts';
@@ -40,12 +40,19 @@ const USAGE_RETRY_MS = 60 * 1000;
 let usageCache: { at: number; reply: ClaudeUsageReply | null; error: string | null } | null = null;
 /** When the last live reading was taken, so an older plugin reading never replaces it. */
 let lastLiveAt: number | null = null;
+/** When Claude Code first failed to answer a check since it last did. */
+let unansweredSince: number | null = null;
+/** Claude Code can be slow to answer after an install or a restart: the card waits this long before asking for setup. */
+const FIRST_ANSWER_GRACE_MS = 5 * 60 * 1000;
 /** Set once a fresh answer listed its per-model rows; afterwards an answer without them was served from Claude Code's saved copy. */
 const SAW_MODEL_ROWS_KEY = 'claude.getUsageSawModelRows';
 
 export function clearClaudeUsageCache(opts: { keepLastLive?: boolean } = {}): void {
   usageCache = null;
-  if (!opts.keepLastLive) lastLiveAt = null;
+  if (!opts.keepLastLive) {
+    lastLiveAt = null;
+    unansweredSince = null;
+  }
 }
 
 interface AuthStatus {
@@ -59,9 +66,10 @@ let authCache: { at: number; value: AuthStatus | null; error: string | null } | 
 const AUTH_CACHE_MS = 10 * 60 * 1000;
 
 async function readAuthStatus(force: boolean): Promise<{ value: AuthStatus | null; error: string | null; installed: boolean; path: string | null }> {
-  const cli = await resolveCli('claude', { envOverride: 'ABM_CLAUDE_PATH' });
+  const cli = await resolveClaudeCli();
   if (!cli) return { value: null, error: null, installed: false, path: null };
-  if (!force && authCache && Date.now() - authCache.at < AUTH_CACHE_MS) {
+  // A check that got no answer is tried again soon.
+  if (!force && authCache && Date.now() - authCache.at < (authCache.error ? USAGE_RETRY_MS : AUTH_CACHE_MS)) {
     return { value: authCache.value, error: authCache.error, installed: true, path: cli.display };
   }
   // `claude auth status --json` is an official, local command: it makes no model request. It runs
@@ -249,7 +257,7 @@ export const claudeAdapter: ProviderAdapter = {
     const lastRun = readBridgeLastRun(config);
 
     base.sourceDetails.push(
-      { label: 'Claude Code', value: auth.installed ? auth.path ?? 'found' : 'not found on PATH' },
+      { label: 'Claude Code', value: auth.installed ? auth.path ?? 'found' : 'not found' },
       { label: 'Sign-in', value: auth.value ? (auth.value.loggedIn ? `${auth.value.authMethod ?? 'signed in'}` : 'signed out') : auth.error ?? 'unknown' },
       { label: 'Settings file', value: bridge.settingsPath },
       { label: 'Claude Code plugin (desktop + terminal)', value: bridge.pluginInstalled ? 'installed' : 'not installed' },
@@ -283,6 +291,7 @@ export const claudeAdapter: ProviderAdapter = {
     // 1. Live: Claude Code's own /usage data, when the CLI is signed in with a Claude plan.
     const latch = kvGet<{ at: string; detail: string }>(ctx.db, CLAUDE_USAGE_LATCH_KEY);
     let usageNote: InfoItem | null = null;
+    let unanswered = !auth.value;
     if (cliSignedIn && latch) {
       usageNote = {
         label: 'Live usage checks',
@@ -290,7 +299,7 @@ export const claudeAdapter: ProviderAdapter = {
         hint: `On ${latch.at} a check showed signs of model use (${latch.detail}), so automatic checks stopped. Reconnect Claude in Settings to resume.`,
       };
     } else if (cliSignedIn) {
-      const cli = await resolveCli('claude', { envOverride: 'ABM_CLAUDE_PATH' });
+      const cli = await resolveClaudeCli();
       const u = cli ? await readUsageCached(cli, ctx) : { reply: null, error: 'Claude Code not found.', spent: null };
       if (u.spent) {
         kvSet(ctx.db, CLAUDE_USAGE_LATCH_KEY, { at: new Date().toISOString(), detail: u.spent });
@@ -305,6 +314,7 @@ export const claudeAdapter: ProviderAdapter = {
         const live = mapClaudeUsage(u.reply, possiblySaved ? null : new Date(checkedAt).toISOString());
         if (live.length > 0) {
           if (!possiblySaved) lastLiveAt = checkedAt;
+          unansweredSince = null;
           base.allowances = live;
           if (u.reply.subscription_type) base.plan = PLAN_NAMES[u.reply.subscription_type] ?? u.reply.subscription_type;
           // Per-model weekly limits and usage-credit spend come from the same data now.
@@ -331,6 +341,7 @@ export const claudeAdapter: ProviderAdapter = {
       } else {
         const why = u.error ?? 'Claude Code says plan limits are not available to it right now.';
         base.sourceDetails.push({ label: 'Live usage check', value: why });
+        unanswered = Boolean(u.error);
         // A check failed after live readings worked: keep those (the monitor marks them stale)
         // unless the plugin has recorded something newer since.
         const pluginNewest = Math.max(
@@ -414,6 +425,14 @@ export const claudeAdapter: ProviderAdapter = {
     }
 
     if (!bridge.installed && !bridge.pluginInstalled) {
+      // No answer yet is not the same as nothing set up: a signed-in Claude Code usually answers
+      // within a few minutes, and offering Connect until then sends people to a step they don't need.
+      unansweredSince = unanswered ? (unansweredSince ?? ctx.now.getTime()) : null;
+      if (!data && unansweredSince !== null && ctx.now.getTime() - unansweredSince < FIRST_ANSWER_GRACE_MS) {
+        base.connection = 'checking';
+        base.connectionDetail = 'Checking Claude Code. It can take a few minutes to answer after an install or a restart.';
+        return base;
+      }
       base.connection = 'needs_setup';
       base.connectionDetail = data
         ? 'The Claude Code connection is off. Showing the last reading it recorded.'

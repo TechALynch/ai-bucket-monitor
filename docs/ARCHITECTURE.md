@@ -135,7 +135,7 @@ Everything is under the data folder, `%LOCALAPPDATA%\AIBucketMonitor` by default
 | `gemini\last-agy-output.json` | The last Antigravity CLI output, with email addresses removed, for diagnosis. |
 | `wifi\server.pfx`, `server.cer`, `server.pass` | The Wi-Fi certificate, its passphrase, and the public certificate used to show the fingerprint. |
 | `backups\` | Copies of your Claude `settings.json` made before each change (newest 10), `monitor-auto-<date>.db` (newest 7), and `monitor-<timestamp>.db` from `npm run backup`. |
-| `logs\` | `server.log`, `server.err.log`, `tray.log` (the tray app's own log, installer builds only), and `startup-error.log` when startup fails. |
+| `logs\` | `server.log`, `server.err.log`, `tray.log` (the tray app's own log, installer builds only, where the launcher also says why it stopped early), and `startup-error.log` when startup fails. |
 
 Three preferences are not in the data folder but in each browser's local storage: the theme it shows until the server's setting arrives, whether "keep me signed in" is ticked, and the Overview layout (`abm.dashboardLayout`: card order, hidden and collapsed cards, "show only"). The layout is per browser on purpose: it is presentation only, and a view-only phone can arrange its own without being allowed to change the server's settings. `src/lib/layout.ts` reads it: unusable parts are dropped, a damaged layout is shown as the default and written over only once the person changes something, and one saved by a newer version (a higher `v`) is never written over (`src/lib/useDashboardLayout.ts`). `src/lib/pack.ts` places the cards.
 
@@ -186,7 +186,7 @@ sequenceDiagram
 **Account and sessions.**
 
 - One account, `admin`. The password must be 10 to 256 characters and is hashed with Argon2id (64 MiB, 3 passes) using Node's built-in `crypto.argon2`.
-- First run: the server makes a random setup code, writes it to `setup-code.txt`, and prints it to the log. Creating the password needs it, so a local process cannot claim the account before you do.
+- First run: the server makes a random setup code and writes it to `setup-code.txt` (never to the log). Creating the password needs it, so a local process cannot claim the account before you do. Once the password exists the code is forgotten and the file deleted, and `/api/setup` answers 409.
 - A session token is 32 random bytes. Only its SHA-256 is stored. The cookie is `abm_session`, `HttpOnly`, `SameSite=Strict`, and `Secure` over Tailscale HTTPS and Wi-Fi.
 - Lifetimes: 24 hours idle and 7 days absolute; 30 days with "Keep me signed in".
 - Each session has its own CSRF token. A password change deletes every session.

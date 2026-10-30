@@ -138,8 +138,28 @@ describe('Codex adapter against a fake app-server', () => {
     try {
       const r = await openaiAdapter.refresh({ config, db, manual: false, now: new Date() });
       expect(r.connection).toBe('not_installed');
+      expect(r.connectionDetail).toMatch(/separate install from the Codex app in the Microsoft Store/);
     } finally {
       process.env.PATH = savedPath;
+    }
+  });
+
+  it("finds Codex in the folder OpenAI's installer uses, which may not be on PATH yet", async () => {
+    delete process.env.ABM_CODEX_PATH;
+    const saved = { PATH: process.env.PATH, LOCALAPPDATA: process.env.LOCALAPPDATA };
+    const local = tempDir('abm-local-');
+    const installed = path.join(local, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe');
+    mkdirSync(path.dirname(installed), { recursive: true });
+    writeFileSync(installed, '');
+    process.env.PATH = '';
+    process.env.LOCALAPPDATA = local;
+    clearResolveCache();
+    try {
+      const r = await openaiAdapter.refresh({ config, db, manual: false, now: new Date() });
+      expect(r.sourceDetails.find((d) => d.label === 'Codex CLI')?.value).toBe(installed);
+    } finally {
+      process.env.PATH = saved.PATH;
+      process.env.LOCALAPPDATA = saved.LOCALAPPDATA;
     }
   });
 });

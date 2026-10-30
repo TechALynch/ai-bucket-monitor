@@ -27,7 +27,9 @@ param(
   [switch]$NoPause,
   [string]$DataDir = '',
   # Set when this run was handed to the Windows desktop on purpose: never hand it over again.
-  [switch]$ViaDesktop
+  [switch]$ViaDesktop,
+  # The Windows event that ends this run (tray Exit, AIBucketMonitor.exe --exit).
+  [string]$StopEvent = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,7 +38,13 @@ $AppRoot = Split-Path -Parent $PSScriptRoot
 # -DataDir is ABM_DATA_DIR on the command line: a start handed to the Windows desktop can't carry
 # environment variables. The server started below inherits it.
 if ($DataDir) { $env:ABM_DATA_DIR = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDir) }
-Set-Location -LiteralPath $AppRoot
+# An installed copy comes with its dashboard built and its packages in place, and never downloads or
+# builds anything. (A source checkout has vite.config.ts; the installer doesn't ship it.)
+$installedCopy = -not (Test-Path -LiteralPath (Join-Path $AppRoot 'vite.config.ts'))
+# A source checkout needs its own folder for npm and npx. An installed copy works from the home folder,
+# so nothing it starts (the browser, say) keeps the program folder in use, which would stop the
+# uninstaller removing it.
+Set-Location -LiteralPath $(if ($installedCopy) { $HOME } else { $AppRoot })
 try { $Host.UI.RawUI.WindowTitle = 'AI Bucket Monitor' } catch { }
 
 $DataDir = if ($env:ABM_DATA_DIR) { $env:ABM_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'AIBucketMonitor' }
@@ -44,19 +52,52 @@ $RuntimeDir = Join-Path $DataDir 'runtime'
 $LogDir = Join-Path $DataDir 'logs'
 $Url = "http://127.0.0.1:$Port"
 
+function Write-TrayLog([string]$Message) {
+  try { Add-Content -LiteralPath (Join-Path $LogDir 'tray.log') -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') launcher: $Message" } catch { }
+}
+
+# This script must never outlive its job, whatever it is waiting on: a message box nobody saw, a
+# hung system call or a program that doesn't answer. A second thread ends the process at the deadline,
+# or at once when -StopEvent is signalled. A first run of a source checkout has packages to install.
+# PowerShell won't exit before that thread has ended, so every way out goes through Exit-Launcher.
+$watch = [hashtable]::Synchronized(@{ step = 'starting' })
+$finished = New-Object Threading.ManualResetEvent($false)
+trap { [void]$finished.Set(); break }
+$stopSignal = New-Object Threading.ManualResetEvent($false)
+if ($StopEvent) {
+  try { $stopSignal = New-Object Threading.EventWaitHandle($false, [Threading.EventResetMode]::ManualReset, $StopEvent) } catch { Write-TrayLog "can't watch the stop event: $($_.Exception.Message)" }
+}
+$watchdog = [PowerShell]::Create()
+[void]$watchdog.AddScript({
+  param($ProcessId, $Stop, $Finished, $Seconds, $Watch, $File)
+  $woke = [Threading.WaitHandle]::WaitAny([Threading.WaitHandle[]]@($Stop, $Finished), [TimeSpan]::FromSeconds($Seconds))
+  if ($woke -eq 1) { return }
+  $line = if ($woke -eq 0) { 'asked to stop' } else { "gave up after $Seconds seconds" }
+  try { Add-Content -LiteralPath $File -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') launcher: $line while $($Watch.step)" } catch { }
+  Stop-Process -Id $ProcessId -Force
+}).AddArgument($PID).AddArgument($stopSignal).AddArgument($finished).AddArgument($(if ($installedCopy) { 150 } else { 1800 })).AddArgument($watch).AddArgument((Join-Path $LogDir 'tray.log'))
+[void]$watchdog.BeginInvoke()
+
+function Exit-Launcher([int]$Code) {
+  [void]$finished.Set()
+  exit $Code
+}
+
 function Write-Step([string]$Message) { Write-Host "  > $Message" -ForegroundColor Cyan }
 function Write-Ok([string]$Message) { Write-Host "  $Message" -ForegroundColor Green }
 function Stop-WithError([string]$Message) {
   Write-Host ''
   Write-Host "  $Message" -ForegroundColor Red
   Write-Host ''
+  Write-TrayLog $Message
+  $watch.step = 'showing a message'
   if ($Quiet) {
     Add-Type -AssemblyName PresentationFramework
     [System.Windows.MessageBox]::Show($Message, 'AI Bucket Monitor', 'OK', 'Error') | Out-Null
   } else {
     if (-not $NoPause) { Read-Host '  Press Enter to close' }
   }
-  exit 1
+  Exit-Launcher 1
 }
 
 function Find-Chrome {
@@ -137,6 +178,7 @@ function Start-ViaDesktop([string]$File, [string[]]$Arguments, [int]$Show) {
 
 function Open-Dashboard {
   if ($NoBrowser) { return }
+  $watch.step = 'opening the browser'
   $target = $Url + '/'
   $codeFile = Join-Path $DataDir 'setup-code.txt'
   if (Test-Path -LiteralPath $codeFile) {
@@ -181,6 +223,7 @@ Write-Host '  AI Bucket Monitor' -ForegroundColor White
 Write-Host '  -----------------'
 
 # 1. Node.js 24.7+ (built-in SQLite, Argon2id and TypeScript support are required).
+$watch.step = 'checking Node.js'
 $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
 if (-not $nodeCmd) {
   Stop-WithError 'Node.js is not installed. Install Node.js 24 (LTS) from https://nodejs.org, then run this launcher again.'
@@ -193,6 +236,7 @@ if ([version]$nodeVersion -lt [version]'24.7.0') {
 # 1a. Inside a packaged app (the Claude desktop app's Code tab, for example) Windows gives everything a
 #     private copy of %LOCALAPPDATA%, so the server would get a separate data folder, and a browser
 #     started from here would be inside too. Hand the whole start to the Windows desktop instead.
+$watch.step = 'checking for a packaged app'
 $container = $null
 try {
   $probeOut = & $nodeCmd.Source --disable-warning=ExperimentalWarning (Join-Path $AppRoot 'server\lib\packageContainer.ts') $DataDir
@@ -235,6 +279,7 @@ if ($container -and $container.redirected) {
   }
   Write-Step "This window runs inside $app, where Windows would give AI Bucket Monitor a separate data folder."
   Write-Step 'Handing the start to the Windows desktop...'
+  $watch.step = 'handing the start to the Windows desktop'
   # A server that already answers was not started by this hand-over: it may even run inside $app.
   $wasUp = Test-Health
   try {
@@ -274,7 +319,7 @@ if ($container -and $container.redirected) {
   else { Write-Ok "Running at $Url, outside $app. (This window can't check the server: it may see an old private copy of the data folder.)" }
   if (-not $NoBrowser) { Write-Host '  The dashboard opens from the desktop.' }
   if (-not $Quiet -and -not $NoPause) { Start-Sleep -Seconds 3 }
-  exit 0
+  Exit-Launcher 0
 }
 
 # 1b. If the app folder moved, re-point the desktop icon (keeping its Chrome profile). Only a source
@@ -296,12 +341,13 @@ try {
 } catch { }
 
 # 2. Already running? Just open it (after checking it really is this account's server).
+$watch.step = 'checking the server'
 if (Test-Health) {
   if (Test-OurServer) {
     Write-Ok "Already running at $Url"
     Open-Dashboard
     if (-not $Quiet -and -not $NoPause) { Start-Sleep -Seconds 2 }
-    exit 0
+    Exit-Launcher 0
   }
   $stray = Get-OurServerOnPort $Port
   if (-not $stray) {
@@ -313,10 +359,7 @@ if (Test-Health) {
   for ($i = 0; $i -lt 20 -and (Test-Health); $i++) { Start-Sleep -Milliseconds 250 }
 }
 
-# An installed copy comes with its dashboard built and its packages in place, and never downloads or
-# builds anything. (A source checkout has vite.config.ts; the installer doesn't ship it.)
 $indexHtml = Join-Path $AppRoot 'dist\index.html'
-$installedCopy = -not (Test-Path -LiteralPath (Join-Path $AppRoot 'vite.config.ts'))
 if ($installedCopy -and -not ((Test-Path -LiteralPath $indexHtml) -and (Test-Path -LiteralPath (Join-Path $AppRoot 'node_modules')))) {
   Stop-WithError 'Some of AI Bucket Monitor''s program files are missing. Run its installer again to repair it; your data is kept.'
 }
@@ -359,6 +402,7 @@ foreach ($log in @($outLog, $errLog)) {
 }
 
 Write-Step "Starting the local server on $Url ..."
+$watch.step = 'starting the server'
 $env:ABM_PORT = "$Port"
 # Never inherit settings that would change what the server accepts.
 Remove-Item Env:\ABM_FIXTURES, Env:\ABM_HOST, Env:\ABM_EXTRA_HOSTS -ErrorAction SilentlyContinue
@@ -401,3 +445,4 @@ Write-Host '  The server keeps running after you close this window.'
 Write-Host '  To stop it, double-click "Stop AI Bucket Monitor.cmd".'
 Write-Host ''
 if (-not $Quiet -and -not $NoPause) { Start-Sleep -Seconds 6 }
+Exit-Launcher 0

@@ -101,6 +101,14 @@ export async function resolveCli(
   return value;
 }
 
+/** Claude Code: on PATH, or in the folder its native installer uses, which is not always on PATH. */
+export function resolveClaudeCli(): Promise<ResolvedCommand | null> {
+  return resolveCli('claude', {
+    envOverride: 'ABM_CLAUDE_PATH',
+    fallbacks: isWindows ? [path.join(process.env.USERPROFILE ?? homedir(), '.local', 'bin', 'claude.exe')] : [],
+  });
+}
+
 export function clearResolveCache(): void {
   cache.clear();
 }
@@ -160,8 +168,30 @@ export type SignInFlow = 'claude' | 'openai' | 'gemini' | 'grok';
 
 // Fixed PowerShell scripts, one per provider. Nothing from a request is ever interpolated.
 const SIGN_IN_SCRIPTS: Record<SignInFlow, string> = {
-  claude: `Write-Host 'Running: claude auth login' -ForegroundColor Cyan; claude auth login`,
-  openai: `Write-Host 'Running: codex login' -ForegroundColor Cyan; codex login`,
+  claude: [
+    `$claude = Join-Path $env:USERPROFILE '.local\\bin\\claude.exe'`,
+    `$onPath = Get-Command claude -ErrorAction SilentlyContinue`,
+    `if ($onPath) { $claude = $onPath.Source }`,
+    `if (Test-Path $claude) {`,
+    `  Write-Host 'Running: claude auth login' -ForegroundColor Cyan`,
+    `  & $claude auth login`,
+    `} else {`,
+    `  Write-Host "Claude Code's command-line tool (claude) isn't installed on this PC." -ForegroundColor Yellow`,
+    `  Write-Host 'This app needs it even if you use the Claude desktop app. Install it from https://code.claude.com/docs/en/setup'`,
+    `}`,
+  ].join('\n'),
+  openai: [
+    `$codex = Join-Path $env:LOCALAPPDATA 'Programs\\OpenAI\\Codex\\bin\\codex.exe'`,
+    `$onPath = Get-Command codex -ErrorAction SilentlyContinue`,
+    `if ($onPath) { $codex = $onPath.Source }`,
+    `if (Test-Path $codex) {`,
+    `  Write-Host 'Running: codex login' -ForegroundColor Cyan`,
+    `  & $codex login`,
+    `} else {`,
+    `  Write-Host "The Codex CLI isn't installed on this PC." -ForegroundColor Yellow`,
+    `  Write-Host 'It is a separate install from the Codex app in the Microsoft Store. Install it from https://developers.openai.com/codex/cli'`,
+    `}`,
+  ].join('\n'),
   // Google's official Antigravity CLI installer, then the CLI itself for its first-run Google sign-in.
   gemini: [
     `$agy = Join-Path $env:LOCALAPPDATA 'agy\\bin\\agy.exe'`,
@@ -200,17 +230,22 @@ const SIGN_IN_SCRIPTS: Record<SignInFlow, string> = {
   ].join('\n'),
 };
 
-/**
- * Opens a new, visible terminal window running a provider's official sign-in (or setup)
- * command so the user completes the provider's own flow. Only fixed scripts are run.
- */
-export function openLoginTerminal(flow: SignInFlow): void {
-  const script = [
+/** The whole script a provider's sign-in window runs. */
+export function signInScript(flow: SignInFlow): string {
+  return [
     `$Host.UI.RawUI.WindowTitle = 'AI Bucket Monitor - provider sign-in'`,
     SIGN_IN_SCRIPTS[flow],
     `Write-Host ''`,
     `Write-Host 'You can close this window and return to AI Bucket Monitor, then press Refresh.' -ForegroundColor Green`,
   ].join('\n');
+}
+
+/**
+ * Opens a new, visible terminal window running a provider's official sign-in (or setup)
+ * command so the user completes the provider's own flow. Only fixed scripts are run.
+ */
+export function openLoginTerminal(flow: SignInFlow): void {
+  const script = signInScript(flow);
   if (isWindows) {
     // -EncodedCommand avoids any quoting issues between cmd.exe and PowerShell.
     const encoded = Buffer.from(script, 'utf16le').toString('base64');

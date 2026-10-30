@@ -665,7 +665,7 @@ export function ProviderCard({
                   ? canEdit
                     ? `You can record a value you read on ${name}'s own pages. It will be labeled as manual.`
                     : `${name}'s numbers can't be read automatically. Values typed in on the laptop show up here, labeled as manual.`
-                  : p.connection === 'waiting'
+                  : p.connection === 'waiting' || p.connection === 'checking'
                     ? 'No readings yet.'
                     : p.connection === 'error'
                       ? 'No readings yet because the last refresh failed.'

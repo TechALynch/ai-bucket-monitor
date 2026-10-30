@@ -43,6 +43,9 @@ describe('first-time setup', () => {
     expect(row.password_hash).not.toContain('correct horse');
     const again = await rawRequest(s.url, 'POST', '/api/setup', { body: { setupCode: s.setupCode, password: 'another password!!' } });
     expect(again.status).toBe(409);
+    // The used code signs nobody in and changes nothing.
+    expect((s.db.prepare('SELECT count(*) AS n FROM admin').get() as { n: number }).n).toBe(1);
+    expect((await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: s.setupCode } })).status).toBe(401);
   });
 });
 

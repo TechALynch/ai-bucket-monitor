@@ -5,9 +5,13 @@
 //                               FAKE_CLAUDE_USAGE: none (unsupported, default) | ok | saved (no model rows, as from
 //                               Claude Code's saved copy) | unavailable | spent | assistant | late-result
 //                               FAKE_CLAUDE_PLAN: the reply's subscription_type (default pro)
+//   `plugin ...`                changes FAKE_CLAUDE_DIR's files the way Claude Code 2.1 does: `plugin uninstall`
+//                               leaves an empty enabledPlugins, `plugin marketplace remove` an empty
+//                               extraKnownMarketplaces, and both fail when there is nothing to remove
 // Every stdin message's type/subtype, and whether CLAUDE_CODE_SIMPLE was set, are appended to
 // FAKE_CLAUDE_LOG when that is set.
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 
 const mode = process.env.FAKE_CLAUDE_MODE || 'ok';
 const argv = process.argv.slice(2);
@@ -19,6 +23,49 @@ if (args.startsWith('auth status')) {
   if (mode === 'signed_out') console.log(JSON.stringify({ loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }));
   else if (mode === 'api_key') console.log(JSON.stringify({ ...base, loggedIn: true, authMethod: 'api_key', subscriptionType: null }));
   else console.log(JSON.stringify({ ...base, loggedIn: true, authMethod: 'claude.ai' }));
+  process.exit(0);
+}
+
+if (argv[0] === 'plugin') {
+  const file = (name) => path.join(process.env.FAKE_CLAUDE_DIR, name);
+  const read = (name) => {
+    try {
+      return JSON.parse(readFileSync(file(name), 'utf8'));
+    } catch {
+      return {};
+    }
+  };
+  const write = (name, value) => {
+    mkdirSync(path.dirname(file(name)), { recursive: true });
+    writeFileSync(file(name), JSON.stringify(value, null, 2));
+  };
+  const fail = (message) => {
+    console.error(message);
+    process.exit(1);
+  };
+  const settings = read('settings.json');
+  const known = read('plugins/known_marketplaces.json');
+  const installed = read('plugins/installed_plugins.json');
+  const [, verb, a, b] = argv;
+  if (verb === 'marketplace' && a === 'add') {
+    const source = { source: 'directory', path: b };
+    (settings.extraKnownMarketplaces ??= {})['ai-bucket-monitor'] = { source };
+    known['ai-bucket-monitor'] = { source, installLocation: b };
+  } else if (verb === 'marketplace' && a === 'remove') {
+    if (!known[b]) fail(`Marketplace '${b}' not found`);
+    delete known[b];
+    delete settings.extraKnownMarketplaces[b];
+  } else if (verb === 'install') {
+    (settings.enabledPlugins ??= {})[a] = true;
+    (installed.plugins ??= {})[a] = [{ scope: 'user' }];
+  } else if (verb === 'uninstall') {
+    if (!installed.plugins?.[a]) fail(`Plugin "${a}" not found in installed plugins`);
+    delete installed.plugins[a];
+    delete settings.enabledPlugins[a];
+  }
+  write('settings.json', settings);
+  write('plugins/known_marketplaces.json', known);
+  write('plugins/installed_plugins.json', installed);
   process.exit(0);
 }
 

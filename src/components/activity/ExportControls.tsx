@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
+import { downloadCsv } from '../../lib/download.ts';
 import { exportCsvUrl, type ExportGranularity } from '../../lib/insightsApi.ts';
 import { Input } from '../ui.tsx';
 import { PROVIDER_NAME, PROVIDER_ORDER, addDays, isDayString } from './model.ts';
@@ -9,8 +10,8 @@ const SELECT_CLASS =
   'h-[40px] w-full rounded-[var(--radius-ctl)] border border-line-strong bg-surface-2 px-3 text-sm text-ink focus:border-[var(--focus)] focus:outline-none';
 
 /**
- * Download the recorded history as a CSV file. The link is a plain GET to this PC's own server, so
- * it works the same on a phone. What is and is not in the file is spelled out next to the button.
+ * Download the recorded history as a CSV file. It is a plain GET to this PC's own server, so it
+ * works the same on a phone. What is and is not in the file is spelled out next to the button.
  */
 export function ExportControls({ today, retentionDays }: { today: string; retentionDays: number }) {
   const uid = useId();
@@ -18,6 +19,8 @@ export function ExportControls({ today, retentionDays }: { today: string; retent
   const [from, setFrom] = useState(() => addDays(today, -89));
   const [to, setTo] = useState(today);
   const [granularity, setGranularity] = useState<ExportGranularity>('daily');
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const problem = useMemo(() => {
     if (from && !isDayString(from)) return 'Enter a start date, for example 2026-01-31.';
@@ -26,9 +29,21 @@ export function ExportControls({ today, retentionDays }: { today: string; retent
     return null;
   }, [from, to]);
 
-  const href = exportCsvUrl({ from, to, provider, granularity });
   const fileKind = granularity === 'daily' ? 'daily history' : 'individual readings';
   const radio = 'size-4 accent-[var(--ok)]';
+  const shown = problem ?? failure;
+
+  const download = async () => {
+    setSaving(true);
+    setFailure(null);
+    try {
+      await downloadCsv(exportCsvUrl({ from, to, provider, granularity }));
+    } catch (err) {
+      setFailure((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div data-testid="export-controls">
@@ -82,17 +97,18 @@ export function ExportControls({ today, retentionDays }: { today: string; retent
             <Download className="size-4" aria-hidden /> Download CSV
           </button>
         ) : (
-          <a
-            href={href}
-            download
+          <button
+            type="button"
+            onClick={() => void download()}
+            disabled={saving}
             data-testid="export-link"
             className="inline-flex h-[40px] items-center gap-2 rounded-[var(--radius-ctl)] border border-transparent bg-ink px-4 text-sm font-medium text-bg hover:opacity-90"
           >
             <Download className="size-4" aria-hidden /> Download CSV
-          </a>
+          </button>
         )}
-        <p className="t-meta" role={problem ? 'alert' : undefined} data-testid="export-summary">
-          {problem ?? `Downloads ${fileKind} for ${provider === 'all' ? 'all providers' : PROVIDER_NAME[provider]}${from || to ? `, ${from || 'the start'} to ${to || 'today'}` : ''}.`}
+        <p className="t-meta" role={shown ? 'alert' : undefined} data-testid="export-summary">
+          {shown ?? `Downloads ${fileKind} for ${provider === 'all' ? 'all providers' : PROVIDER_NAME[provider]}${from || to ? `, ${from || 'the start'} to ${to || 'today'}` : ''}.`}
         </p>
       </div>
 

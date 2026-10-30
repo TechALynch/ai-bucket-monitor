@@ -54,6 +54,8 @@ function status(p: ProviderSnapshot): { text: string; ok: boolean } {
       };
     case 'waiting':
       return { text: 'Waiting for the first reading.', ok: false };
+    case 'checking':
+      return { text: 'Checking this PC. This can take a few minutes.', ok: false };
     default:
       return { text: 'The last check did not work. It will try again on its own.', ok: false };
   }
@@ -192,7 +194,7 @@ export function Onboarding({
                       {label}
                     </Button>
                   )}
-                  {(p.connection === 'error' || p.connection === 'waiting') && p.monitoringEnabled && (
+                  {(p.connection === 'error' || p.connection === 'waiting' || p.connection === 'checking') && p.monitoringEnabled && (
                     <Button
                       size="sm"
                       busy={busy === `act-${p.provider}`}

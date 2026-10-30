@@ -1,8 +1,8 @@
 import type { ActivityPayload, ProviderId, WeeklySummary } from '../../shared/types.ts';
-import { csrfHeaders, withCsrf } from './csrf.ts';
+import { csrfHeaders } from './csrf.ts';
 
 // Typed fetch helpers for the Activity view: the daily history, the weekly summary and the CSV
-// export link. All three are read-only GET requests, so they work the same on a view-only device.
+// export address. All three are read-only GET requests, so they work the same on a view-only device.
 
 export class InsightsApiError extends Error {
   status: number;
@@ -55,12 +55,12 @@ export interface ExportRequest {
   granularity: ExportGranularity;
 }
 
-/** The download link for the CSV export. A link can't carry a header, so it carries the session token (csrf.ts). */
+/** The address of the CSV export for these choices (see download.ts). */
 export function exportCsvUrl(r: ExportRequest): string {
   const q = new URLSearchParams();
   if (r.from) q.set('from', r.from);
   if (r.to) q.set('to', r.to);
   if (r.provider !== 'all') q.set('provider', r.provider);
   q.set('granularity', r.granularity);
-  return withCsrf(`/api/export.csv?${q.toString()}`);
+  return `/api/export.csv?${q.toString()}`;
 }

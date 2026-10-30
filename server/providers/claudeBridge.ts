@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { APP_ROOT, dataPaths, ensureDir, type AppConfig } from '../config.ts';
-import { resolveCli, runCommand } from '../lib/exec.ts';
+import { resolveClaudeCli, runCommand } from '../lib/exec.ts';
 
 // Installs / removes the Claude Code status-line bridge. Claude Code passes a documented JSON
 // payload (including `rate_limits`) to the configured `statusLine` command on stdin; the bridge
@@ -90,7 +90,7 @@ function backupSettings(config: AppConfig, file: string): string | null {
   const dir = ensureDir(dataPaths(config.dataDir).backupsDir);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const dest = path.join(dir, `claude-settings-${stamp}.json`);
-  // The app only ever changes `statusLine` and `enabledPlugins`, so the copy never needs the values
+  // The app only ever changes `statusLine` and the plugin's entries, so the copy never needs the values
   // Claude Code may hold credentials in (`env`, the key and credential helpers): those are replaced.
   // A file that isn't valid JSON is copied as it is, so it can still be restored.
   try {
@@ -154,31 +154,97 @@ export function getBridgeState(config: AppConfig): BridgeState {
 }
 
 /**
- * Installs (or removes) the plugin with Claude Code's own CLI, at user scope, from the
- * local marketplace folder in this app. Returns an error message, or null on success.
+ * Installs the plugin with Claude Code's own CLI, at user scope, from the local marketplace
+ * folder in this app. Returns an error message, or null on success.
  */
-export async function setPluginInstalled(installed: boolean): Promise<string | null> {
-  const cli = await resolveCli('claude', { envOverride: 'ABM_CLAUDE_PATH' });
+export async function installPlugin(): Promise<string | null> {
+  const cli = await resolveClaudeCli();
   if (!cli) return 'Claude Code is not installed.';
-  if (installed) {
-    const add = await runCommand(cli, ['plugin', 'marketplace', 'add', PLUGIN_MARKETPLACE_DIR], 60000);
-    if (add.code !== 0 && !/already/i.test(add.stdout + add.stderr)) {
-      return `Could not register the plugin folder: ${(add.stderr || add.stdout).trim().slice(0, 300)}`;
-    }
-    const inst = await runCommand(cli, ['plugin', 'install', PLUGIN_ID, '--scope', 'user', '--json'], 60000);
-    if (inst.code !== 0 && !/already/i.test(inst.stdout + inst.stderr)) {
-      return `Could not install the Claude Code plugin: ${(inst.stderr || inst.stdout).trim().slice(0, 300)}`;
-    }
-    return null;
+  const add = await runCommand(cli, ['plugin', 'marketplace', 'add', PLUGIN_MARKETPLACE_DIR], 60000);
+  if (add.code !== 0 && !/already/i.test(add.stdout + add.stderr)) {
+    return `Could not register the plugin folder: ${(add.stderr || add.stdout).trim().slice(0, 300)}`;
   }
-  const rm = await runCommand(cli, ['plugin', 'uninstall', PLUGIN_ID, '--json'], 60000);
-  if (rm.code !== 0 && !/not installed|not found/i.test(rm.stdout + rm.stderr)) {
-    return `Could not remove the Claude Code plugin: ${(rm.stderr || rm.stdout).trim().slice(0, 300)}`;
+  const inst = await runCommand(cli, ['plugin', 'install', PLUGIN_ID, '--scope', 'user', '--json'], 60000);
+  if (inst.code !== 0 && !/already/i.test(inst.stdout + inst.stderr)) {
+    return `Could not install the Claude Code plugin: ${(inst.stderr || inst.stdout).trim().slice(0, 300)}`;
   }
   return null;
 }
 
 const MARKETPLACE_NAME = 'ai-bucket-monitor';
+
+/** The keys of Claude Code's settings that hold this app's plugin, and the entry it adds to each. */
+const PLUGIN_SETTINGS: [key: string, entry: string][] = [
+  ['enabledPlugins', PLUGIN_ID],
+  ['extraKnownMarketplaces', MARKETPLACE_NAME],
+];
+
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/** Removes one entry from a JSON file of Claude Code's: from the top level, or from `inKey` in it. */
+function deleteJsonEntry(file: string, name: string, inKey?: string): void {
+  if (!existsSync(file)) return;
+  try {
+    const json = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const holder = inKey ? json[inKey] : json;
+    if (!isRecord(holder) || !(name in holder)) return;
+    delete holder[name];
+    writeSettings(file, json);
+  } catch {
+    /* not ours to repair: Claude Code reports a damaged file itself */
+  }
+}
+
+/**
+ * Removes the plugin and its marketplace with Claude Code's own CLI, then what that leaves behind:
+ * `plugin uninstall` keeps an empty `enabledPlugins` and the marketplace, and `marketplace remove`
+ * keeps an empty `extraKnownMarketplaces`. Without the CLI (or with `runCli` off) the entries are
+ * removed from the files directly, so nothing keeps pointing at this app's folder after an
+ * uninstall. Returns an error message, or null on success.
+ */
+export async function removePlugin(config: AppConfig, opts: { runCli: boolean }): Promise<string | null> {
+  const file = claudeSettingsPath(config);
+  const before = readSettings(file);
+  // Empty keys are removed only when this app's entries were there, so a user's own are left alone.
+  const ours = PLUGIN_SETTINGS.some(([key, entry]) => isRecord(before[key]) && entry in before[key]);
+
+  const cli = opts.runCli ? await resolveClaudeCli() : null;
+  if (cli) {
+    const rm = await runCommand(cli, ['plugin', 'uninstall', PLUGIN_ID, '--json'], 60000);
+    if (rm.code !== 0 && !/not installed|not found/i.test(rm.stdout + rm.stderr)) {
+      return `Could not remove the Claude Code plugin: ${(rm.stderr || rm.stdout).trim().slice(0, 300)}`;
+    }
+    const market = await runCommand(cli, ['plugin', 'marketplace', 'remove', MARKETPLACE_NAME], 60000);
+    if (market.code !== 0 && !/not found/i.test(market.stdout + market.stderr)) {
+      return `Could not remove the plugin folder's registration: ${(market.stderr || market.stdout).trim().slice(0, 300)}`;
+    }
+  }
+
+  if (ours) {
+    const settings = readSettings(file);
+    let changed = false;
+    for (const [key, entry] of PLUGIN_SETTINGS) {
+      const value = settings[key];
+      if (!isRecord(value)) continue;
+      if (entry in value) {
+        delete value[entry];
+        changed = true;
+      }
+      if (Object.keys(value).length === 0) {
+        delete settings[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      backupSettings(config, file);
+      writeSettings(file, settings);
+    }
+  }
+  const pluginsDir = path.join(config.claudeConfigDir, 'plugins');
+  deleteJsonEntry(path.join(pluginsDir, 'known_marketplaces.json'), MARKETPLACE_NAME);
+  deleteJsonEntry(path.join(pluginsDir, 'installed_plugins.json'), PLUGIN_ID, 'plugins');
+  return null;
+}
 
 /** Where Claude Code thinks this app's plugin folder is, or null when it is not registered. */
 export function registeredMarketplaceDir(config: AppConfig): string | null {
@@ -232,12 +298,12 @@ export async function repairClaudeIntegration(config: AppConfig): Promise<string
   const registered = registeredMarketplaceDir(config);
   const enabled = (settings.enabledPlugins as Record<string, unknown> | undefined)?.[PLUGIN_ID] === true;
   if (registered && !existsSync(registered) && !samePath(registered, PLUGIN_MARKETPLACE_DIR)) {
-    const cli = await resolveCli('claude', { envOverride: 'ABM_CLAUDE_PATH' });
+    const cli = await resolveClaudeCli();
     if (cli) {
       await runCommand(cli, ['plugin', 'marketplace', 'remove', MARKETPLACE_NAME], 60000);
       // Re-register the folder; reinstall the plugin only if it was enabled before.
       const error = enabled
-        ? await setPluginInstalled(true)
+        ? await installPlugin()
         : (await runCommand(cli, ['plugin', 'marketplace', 'add', PLUGIN_MARKETPLACE_DIR], 60000)).code === 0
           ? null
           : 'marketplace add failed';

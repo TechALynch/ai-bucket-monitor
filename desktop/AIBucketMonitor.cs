@@ -29,10 +29,10 @@
 //   ABM_PORT           server port (default 4829)
 //   ABM_NO_BROWSER=1   never open a browser (testing)
 //
-// Started from inside a packaged app (the Claude desktop app's Code tab, or an installer run from
-// there), Windows would give this program and the server a private copy of %LOCALAPPDATA%, and so a
-// separate data folder. This program then asks the Windows desktop to start it again, outside the
-// package, and exits (see PackageContainer below and server\lib\packageContainer.ts).
+// Started from inside a packaged app (the Claude desktop app's Code tab, for one), Windows would give
+// this program and the server a private copy of %LOCALAPPDATA%, and so a separate data folder. This
+// program then asks the Windows desktop to start it again, outside the package, and exits (see
+// PackageContainer below and server\lib\packageContainer.ts).
 
 using System;
 using System.Collections;
@@ -504,9 +504,10 @@ namespace AIBucketMonitor
         /// proves it is this account's), then, if it is still there, the app's own stop script (which only ever
         /// ends a process it can verify is this app's server). A server that answers on the port but runs from
         /// somewhere else (a source checkout, another copy) is left alone: the stop script would also tidy that
-        /// server's runtime files away, which is not this copy's to do.
+        /// server's runtime files away, which is not this copy's to do. <paramref name="requestedBy"/> tells the
+        /// server's log what asked: "tray" (the Exit menu item) or "exit-command" (--exit).
         /// </summary>
-        public static void StopAll()
+        public static void StopAll(string requestedBy)
         {
             lock (StartGate)
             {
@@ -548,7 +549,7 @@ namespace AIBucketMonitor
                     string token = ReadToken();
                     if (token.Length > 0)
                     {
-                        Http.Request("POST", "/api/internal/shutdown", token, "{}", 5000);
+                        Http.Request("POST", "/api/internal/shutdown", token, "{\"by\":\"" + requestedBy + "\"}", 5000);
                         for (int i = 0; i < 40 && Probe() != ServerState.Down; i++) Thread.Sleep(200);
                     }
                 }
@@ -829,10 +830,17 @@ namespace AIBucketMonitor
     // ------------------------------------------------------------------------------------------
     internal static class Launcher
     {
+        /// <summary>Longest a launcher run may take. The launcher ends itself earlier (see its watchdog).</summary>
+        private const int LauncherLimitMs = 180000;
+
+        private static readonly object CurrentGate = new object();
+        private static Process current;
+
         /// <summary>
-        /// Starts one of the app's scripts with Windows PowerShell. An installed copy has no Node.js on the
-        /// PATH, so the folder of the bundled node.exe is put first for this process only: the scripts
-        /// find "node" there.
+        /// Starts one of the app's scripts with Windows PowerShell, from the home folder: a working folder in
+        /// the program folder would keep that folder in use, and the uninstaller could not remove it. An
+        /// installed copy has no Node.js on the PATH, so the folder of the bundled node.exe is put first for
+        /// this process only: the scripts find "node" there.
         /// </summary>
         public static Process StartPowerShell(string script, string scriptArgs, bool visibleConsole)
         {
@@ -840,7 +848,7 @@ namespace AIBucketMonitor
             psi.FileName = Path.Combine(Environment.SystemDirectory, Path.Combine("WindowsPowerShell", Path.Combine("v1.0", "powershell.exe")));
             psi.Arguments = "-NoProfile -ExecutionPolicy Bypass" + (visibleConsole ? string.Empty : " -WindowStyle Hidden")
                 + " -File \"" + script + "\"" + (string.IsNullOrEmpty(scriptArgs) ? string.Empty : " " + scriptArgs);
-            psi.WorkingDirectory = AppEnv.AppDir;
+            psi.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             psi.UseShellExecute = false;
             psi.CreateNoWindow = !visibleConsole;
             if (AppEnv.UsesBundledNode)
@@ -863,20 +871,29 @@ namespace AIBucketMonitor
                 Log.Write("launcher script is missing: " + AppEnv.StartScript);
                 return -1;
             }
-            string args = "-Port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + " -Quiet -NoPause";
+            string args = "-Port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + " -Quiet -NoPause -StopEvent " + SingleInstance.LauncherStopEvent;
             if (noBrowser || AppEnv.NoBrowserRequested()) args += " -NoBrowser";
             try
             {
                 using (Process p = StartPowerShell(AppEnv.StartScript, args, false))
                 {
                     if (p == null) return -1;
-                    if (!p.WaitForExit(180000))
+                    lock (CurrentGate) current = p;
+                    try
                     {
-                        Log.Write("the launcher is still running after 3 minutes; leaving it");
-                        return -2;
+                        if (!p.WaitForExit(LauncherLimitMs))
+                        {
+                            Log.Write("the launcher did not finish in 3 minutes; ending it");
+                            End(p);
+                            return -2;
+                        }
+                        Log.Write("launcher finished with exit code " + p.ExitCode.ToString(CultureInfo.InvariantCulture));
+                        return p.ExitCode;
                     }
-                    Log.Write("launcher finished with exit code " + p.ExitCode.ToString(CultureInfo.InvariantCulture));
-                    return p.ExitCode;
+                    finally
+                    {
+                        lock (CurrentGate) current = null;
+                    }
                 }
             }
             catch (Exception ex)
@@ -884,6 +901,39 @@ namespace AIBucketMonitor
                 Log.Write("could not run the launcher: " + ex.Message);
                 return -1;
             }
+        }
+
+        /// <summary>
+        /// Ends every launcher of this program folder, the one this copy waits on and any left by a copy that
+        /// is gone: each watches this event. Used on Exit and by --exit, so none outlives the app.
+        /// </summary>
+        public static void StopRunning()
+        {
+            try
+            {
+                EventWaitHandle stop;
+                if (EventWaitHandle.TryOpenExisting(SingleInstance.LauncherStopEvent, out stop))
+                {
+                    using (stop) stop.Set();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("could not signal the launcher: " + ex.Message);
+            }
+            lock (CurrentGate)
+            {
+                if (current != null) End(current);
+            }
+        }
+
+        private static void End(Process p)
+        {
+            try
+            {
+                if (!p.HasExited) p.Kill();
+            }
+            catch (Exception) { /* it has just exited */ }
         }
     }
 
@@ -1147,6 +1197,12 @@ namespace AIBucketMonitor
         private readonly bool sameSettings;
         private bool released;
 
+        /// <summary>The event that ends this program folder's launchers (see scripts\Start-AIBucketMonitor.ps1).</summary>
+        public static string LauncherStopEvent
+        {
+            get { return "Local\\AIBucketMonitor." + ShortHash(AppEnv.ExePath.ToLowerInvariant()) + ".launcher"; }
+        }
+
         public SingleInstance()
         {
             // The program file alone names the copy, so --exit (the installer's, the uninstaller's, the Start
@@ -1315,7 +1371,7 @@ namespace AIBucketMonitor
             ToolStripMenuItem aboutItem = new ToolStripMenuItem("About AI Bucket Monitor");
             aboutItem.Click += delegate { ShowAbout(); };
             ToolStripMenuItem exitItem = new ToolStripMenuItem("Exit");
-            exitItem.Click += delegate { ExitApplication(); };
+            exitItem.Click += delegate { ExitApplication("tray"); };
             menu.Items.Add(openItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(pauseItem);
@@ -1328,7 +1384,9 @@ namespace AIBucketMonitor
 
             tray = new NotifyIcon();
             tray.Icon = LoadIcon();
-            tray.Text = Clip(TrayLabel() + " - starting...");
+            // Windows keeps the first tooltip it sees for a program as that icon's name, for good, and puts it
+            // in front of the current one. So the first is the plain name, and later ones are only the state.
+            tray.Text = Clip(TrayLabel());
             tray.ContextMenuStrip = menu;
             tray.MouseDoubleClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenDashboard(); };
             tray.Visible = true;
@@ -1372,7 +1430,7 @@ namespace AIBucketMonitor
 
         public void RequestExit()
         {
-            try { ui.Post(delegate { ExitApplication(); }, null); }
+            try { ui.Post(delegate { ExitApplication("exit-command"); }, null); }
             catch (Exception) { /* the message loop is already gone: this copy is exiting */ }
         }
 
@@ -1552,19 +1610,18 @@ namespace AIBucketMonitor
         private void ApplyStatus()
         {
             TrayStatus s = status;
-            string product = TrayLabel();
             string text;
-            if (s.Starting) text = product + " - starting...";
+            if (s.Starting) text = "starting...";
             else if (s.State == ServerState.Ours && s.HaveSummary)
             {
-                if (s.Paused) text = product + " - paused";
-                else if (s.Total == 0) text = product + " - no providers on";
-                else text = product + " - " + s.Live.ToString(CultureInfo.InvariantCulture) + " of " + s.Total.ToString(CultureInfo.InvariantCulture) + " providers live";
+                if (s.Paused) text = "paused";
+                else if (s.Total == 0) text = "no providers on";
+                else text = s.Live.ToString(CultureInfo.InvariantCulture) + " of " + s.Total.ToString(CultureInfo.InvariantCulture) + " providers live";
             }
-            else if (s.State == ServerState.Ours) text = product + " - running";
-            else if (s.State == ServerState.Down) text = product + " - server not running";
-            else if (s.State == ServerState.Foreign) text = product + " - port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + " is in use";
-            else text = product + " - checking the server";
+            else if (s.State == ServerState.Ours) text = "running";
+            else if (s.State == ServerState.Down) text = "server not running";
+            else if (s.State == ServerState.Foreign) text = "port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + " is in use";
+            else text = "checking the server";
             text = Clip(text);
             if (text != lastLoggedStatus)
             {
@@ -1574,7 +1631,7 @@ namespace AIBucketMonitor
             tray.Text = text;
         }
 
-        /// <summary>The product name, with the port when it is not the default one (a test copy, say).</summary>
+        /// <summary>The icon's name: the product, with the port when it is not the default one (a test copy, say).</summary>
         private static string TrayLabel()
         {
             return AppEnv.IsDefaultConfig ? AppEnv.Product : AppEnv.Product + " (port " + AppEnv.Port.ToString(CultureInfo.InvariantCulture) + ")";
@@ -1659,11 +1716,11 @@ namespace AIBucketMonitor
             MessageBox.Show(text, "About " + AppEnv.Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
-        private void ExitApplication()
+        private void ExitApplication(string requestedBy)
         {
             if (exiting) return;
             exiting = true;
-            tray.Text = Clip(AppEnv.Product + " - stopping...");
+            tray.Text = "stopping...";
             pollTimer.Stop();
             noticeTimer.Stop();
             ThreadPool.QueueUserWorkItem(delegate
@@ -1671,7 +1728,8 @@ namespace AIBucketMonitor
                 try
                 {
                     Log.Write("exit requested: stopping the server");
-                    Server.StopAll();
+                    Launcher.StopRunning();
+                    Server.StopAll(requestedBy);
                     Server.EndOwnNodeProcesses(AppEnv.IsDefaultConfig);
                 }
                 catch (Exception ex)
@@ -1943,6 +2001,7 @@ namespace AIBucketMonitor
                 Log.Write("--exit: the running copy has a different port or data folder; left running");
                 return ExitOtherSettingsRunning;
             }
+            Launcher.StopRunning();
             if (!instance.IsFirst)
             {
                 wasRunning = true;
@@ -1959,7 +2018,7 @@ namespace AIBucketMonitor
             else
             {
                 // No tray is running. A server started from this folder by the launcher may still be.
-                Server.StopAll();
+                Server.StopAll("exit-command");
             }
             // A plain --exit (the installer's) ends every server of this program folder, whatever ABM_PORT or
             // ABM_DATA_DIR say; one given its own --port or --data-dir only that copy's.

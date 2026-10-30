@@ -54,12 +54,16 @@ written to a file or printed.
   `runtime\shutdown.token`, the same check as `scripts/Start-AIBucketMonitor.ps1`.
 - Opens the dashboard by running that PowerShell launcher, so the setup code and single-use sign-in link
   work exactly as they do from a source checkout. The bundled Node.js is put on the PATH of that child
-  process only.
-- Tooltip: "AI Bucket Monitor - N of M providers live" (polled from `/api/internal/summary` once a minute).
+  process only. The launcher runs from the home folder, so it never keeps the program folder in use. It ends
+  itself after 150 seconds, the tray ends it after 3 minutes, and Exit and `--exit` end it at once through a
+  named event (`-StopEvent`), one left by a tray that crashed included.
+- Tooltip: "N of M providers live" (polled from `/api/internal/summary` once a minute). The icon first registers with the
+  plain product name, because Windows keeps the first tooltip it sees as the icon's name, for good, and shows it in
+  front of the current one.
   Menu: Open dashboard, Pause/Resume monitoring (`/api/internal/monitoring`), Start with Windows (per-user
   `Run` key), Open data folder, About, Exit. Usage alerts queued by the server
   (`/api/internal/alerts/pending`) are shown as notifications.
-- Started from inside a packaged app (the Claude desktop app's Code tab, or an installer run from there), where
+- Started from inside a packaged app (the Claude desktop app's Code tab, for one), where
   Windows would give it and the server a private copy of `%LOCALAPPDATA%` and so a separate data folder, it asks
   the Windows desktop (Explorer) to start it again outside the package, with the same switches plus `--port`,
   `--data-dir` and `--via-desktop`, and exits. It writes nothing before that, not even `tray.log`. `--exit` is not
@@ -73,7 +77,7 @@ written to a file or printed.
 
 Exit, and `--exit`, only stop a server that was started from this program folder (a `node.exe` running from
 `node\node.exe`); a source checkout's server on the same port is left alone. A copy run with another port or data
-folder than the defaults (its tooltip shows the port) stops only the server its data folder recorded for its port,
+folder than the defaults (its icon's name shows the port) stops only the server its data folder recorded for its port,
 since the normal server of this program folder may be running too. A copy that changed only the port shares the
 default data folder: when the server on the default port wrote its runtime files last, Exit leaves both servers
 running (`tray.log` says so), and `--exit` with that `--port` exits with code 2. A plain `--exit` (no `--port` or `--data-dir`), as the installer runs it, ends every

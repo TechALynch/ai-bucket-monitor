@@ -168,6 +168,35 @@ begin
     Result := False;
 end;
 
+// Inside a packaged app (the Claude desktop app's Code tab, for one) Windows gives programs a private
+// copy of the registry and of new folders in %LOCALAPPDATA%, and nothing there reaches the real ones:
+// an install would never show in Settings > Apps, and an uninstall would delete the files but leave
+// the real Apps entry, pointing at an uninstaller that is gone. Same check as
+// server\lib\packageContainer.ts: where does a new folder in %LOCALAPPDATA% really go?
+function InsidePackage(): Boolean;
+var
+  Local, Name: String;
+  F: TFindRec;
+begin
+  Result := False;
+  Local := ExpandConstant('{localappdata}');
+  Name := '.abm-probe-' + Format('%.8x%.8x', [Random($7FFFFFFF), Random($7FFFFFFF)]);
+  if not CreateDir(Local + '\' + Name) then
+    Exit;
+  if FindFirst(Local + '\Packages\*', F) then
+  begin
+    try
+      repeat
+        if DirExists(Local + '\Packages\' + F.Name + '\LocalCache\Local\' + Name) then
+          Result := True;
+      until Result or not FindNext(F);
+    finally
+      FindClose(F);
+    end;
+  end;
+  RemoveDir(Local + '\' + Name);
+end;
+
 // The app runs code from its folder (and Claude Code runs its status line from there), so the folder
 // must be one only this account can change. Folders under the user's own profile are; folders
 // elsewhere, such as C:\ or a shared drive, usually let every account on the PC change files.
@@ -236,6 +265,15 @@ begin
     Result := NotOwnFolderMessage(D);
 end;
 
+function InitializeSetup(): Boolean;
+begin
+  Result := not InsidePackage();
+  if not Result then
+    SuppressibleMsgBox('Setup can''t run from inside another app''s terminal, such as the Claude desktop app''s Code tab: ' +
+      'Windows would keep this install where Settings > Apps can''t see it.' + #13#10#13#10 +
+      'Run the installer from File Explorer instead.', mbError, MB_OK, IDOK);
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Problem: String;
@@ -289,17 +327,12 @@ end;
 // ---------------------------------------------------------------------------------------------
 
 function InitializeUninstall(): Boolean;
-var
-  Stopped: Boolean;
 begin
-  Result := True;
-  if not StopRunningCopy(ExpandConstant('{app}'), Stopped) then
-  begin
-    MsgBox('{#MyAppName} is still running and could not be stopped.' + #13#10#13#10 +
-      'Right-click its icon in the notification area (near the clock), choose Exit, and run the uninstaller again.',
-      mbError, MB_OK);
-    Result := False;
-  end;
+  Result := not InsidePackage();
+  if not Result then
+    SuppressibleMsgBox('The uninstaller can''t run from inside another app''s terminal, such as the Claude desktop app''s Code tab: ' +
+      'Windows would keep the entry in Settings > Apps after the files are gone.' + #13#10#13#10 +
+      'Uninstall from Settings > Apps or the Start menu instead.', mbError, MB_OK, IDOK);
 end;
 
 // The folder the app keeps its data in: ABM_DATA_DIR when set, otherwise %LOCALAPPDATA%\AIBucketMonitor.
@@ -359,16 +392,45 @@ begin
       RegDeleteValue(HKCU, RunKey, RunValue);
 end;
 
+// The uninstaller leaves the program folder behind, and still reports success, when Setup didn't
+// create it (a folder left by an earlier uninstall) or when a running program has it as its working
+// folder. rmdir only removes an empty folder; the second try outlives a program that is about to exit.
+procedure RemoveProgramFolder();
+var
+  Dir: String;
+  Code: Integer;
+begin
+  Dir := ExpandConstant('{app}');
+  if not DirExists(Dir) or FolderHasFiles(Dir) or RemoveDir(Dir) then
+    Exit;
+  Log('The program folder is in use; trying again for half a minute: ' + Dir);
+  Exec(ExpandConstant('{cmd}'),
+    '/d /c "for /l %i in (1,1,6) do (ping -n 6 127.0.0.1 >nul & rmdir "' + Dir + '" 2>nul & if not exist "' + Dir + '" exit)"',
+    ExpandConstant('{sys}'), SW_HIDE, ewNoWait, Code);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Dir: String;
   DeleteIt: Boolean;
+  Stopped: Boolean;
 begin
+  // Here, after "Are you sure?", so answering No leaves the app running. Nothing has been removed yet.
+  if CurUninstallStep = usAppMutexCheck then
+    if not StopRunningCopy(ExpandConstant('{app}'), Stopped) then
+    begin
+      SuppressibleMsgBox('{#MyAppName} is still running and could not be stopped.' + #13#10#13#10 +
+        'Right-click its icon in the notification area (near the clock), choose Exit, and run the uninstaller again.',
+        mbError, MB_OK, IDOK);
+      Abort;
+    end;
+
   if CurUninstallStep = usUninstall then
     RemoveStartWithWindows();
 
   if CurUninstallStep = usPostUninstall then
   begin
+    RemoveProgramFolder();
     Dir := DataFolder();
     // A data folder the user chose (ABM_DATA_DIR) may hold their own folders next to the app's, with
     // names like "logs" or "backups", so it is never deleted here: the user deletes it themselves.

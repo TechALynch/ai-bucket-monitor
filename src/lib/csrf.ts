@@ -29,10 +29,3 @@ export function csrfHeaders(): Record<string, string> {
   const token = getCsrfToken();
   return token ? { 'X-CSRF-Token': token } : {};
 }
-
-/** Adds the token to a download link, which can't carry a header. */
-export function withCsrf(url: string): string {
-  const token = getCsrfToken();
-  if (!token) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}csrf=${encodeURIComponent(token)}`;
-}

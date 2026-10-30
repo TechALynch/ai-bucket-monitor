@@ -62,7 +62,7 @@ import { clearResolveCache, openLoginTerminal } from './lib/exec.ts';
 import type { Monitor } from './monitor.ts';
 import { PhoneWatch } from './phoneWatch.ts';
 import type { WifiController } from './wifi.ts';
-import { getBridgeState, installBridge, setPluginInstalled, uninstallBridge } from './providers/claudeBridge.ts';
+import { getBridgeState, installBridge, installPlugin, removePlugin, uninstallBridge } from './providers/claudeBridge.ts';
 import { CLAUDE_USAGE_LATCH_KEY, clearClaudeAuthCache, clearClaudeUsageCache } from './providers/claude.ts';
 import { NO_ANSWER_KEY, TURN_LATCH_KEY } from './providers/gemini.ts';
 import { clearGrokCache } from './providers/grok.ts';
@@ -124,7 +124,8 @@ export interface AppDeps {
   exportTimeoutMs?: number;
   /** Check every few minutes whether a phone can still reach the dashboard (the real server only). */
   watchPhone?: boolean;
-  onShutdown?: () => void;
+  /** Stops the server; `by` says what asked, for the log. */
+  onShutdown?: (by: string) => void;
 }
 
 type Env = { Variables: { session: SessionRecord; sessionToken: string } };
@@ -279,10 +280,9 @@ export function createApp(deps: AppDeps) {
    * The session's CSRF token is a second credential, not just a guard on writes. The dashboard keeps
    * it in its own origin's storage (browsers scope that by port), so a session cookie that leaked to
    * another server on this computer (browsers send 127.0.0.1 cookies to every port) is useless on
-   * its own. The CSV download is a plain link, so it may carry the token in its query string.
+   * its own.
    */
-  const presentedCsrf = (c: Context): string =>
-    c.req.header('x-csrf-token') ?? (c.req.method === 'GET' && c.req.path === '/api/export.csv' ? (c.req.query('csrf') ?? '') : '');
+  const presentedCsrf = (c: Context): string => c.req.header('x-csrf-token') ?? '';
 
   /** Every session cookie the browser sent, in order (another site on this host can plant extra ones). */
   const sessionCookies = (c: Context): string[] =>
@@ -364,6 +364,16 @@ export function createApp(deps: AppDeps) {
     return c.json({ error: `Too many attempts. Try again in ${seconds} seconds.`, retryAfterSeconds: seconds }, 429);
   };
 
+  const BUCKET_NAME: Record<ThrottleBucket, string> = { local: 'this PC', wifi: 'home Wi-Fi', relayed: 'phone access' };
+
+  /** Counts a failed attempt and logs it: what failed and from where, never what was typed. */
+  const noteAuthFailure = (c: Context, what: string) => {
+    const bucket = bucketOf(c);
+    const r = recordAuthFailure(db, Date.now(), bucket);
+    log.warn(`${what} failed (from ${BUCKET_NAME[bucket]})${r.lockedForMs > 0 ? `: too many attempts, locked for ${Math.ceil(r.lockedForMs / 1000)} seconds` : ''}`);
+    return r;
+  };
+
   // Password and code checks run strictly one after another, and each re-checks the lockout
   // once it is its turn, so a burst of parallel guesses can't slip past the attempt limit.
   // The waiting places are counted per source, so another device that keeps signing in (even with
@@ -440,7 +450,7 @@ export function createApp(deps: AppDeps) {
       const expected = deps.getSetupCode();
       const provided = typeof body.setupCode === 'string' ? body.setupCode.trim() : '';
       if (!expected || !provided || !safeEqual(provided, expected)) {
-        const r = recordAuthFailure(db, Date.now(), bucketOf(c));
+        const r = noteAuthFailure(c, 'setup code');
         if (r.lockedForMs > 0) return lockedOut(c, r.lockedForMs);
         return c.json(
           {
@@ -472,7 +482,7 @@ export function createApp(deps: AppDeps) {
       // Always run the hash check so timing doesn't reveal whether the username matched.
       const ok = (await verifyPassword(password, admin.password_hash)) && username === admin.username.toLowerCase();
       if (!ok) {
-        const r = recordAuthFailure(db, Date.now(), bucketOf(c));
+        const r = noteAuthFailure(c, 'sign-in');
         if (r.lockedForMs > 0) return lockedOut(c, r.lockedForMs);
         return c.json({ error: 'Incorrect username or password.', attemptsLeft: r.attemptsLeft }, 401);
       }
@@ -492,13 +502,15 @@ export function createApp(deps: AppDeps) {
     return c.json({ ok: true });
   });
 
-  app.post('/api/internal/shutdown', (c) => {
-    // Only the stop script on this PC (it reads the token from the owner's data folder).
+  app.post('/api/internal/shutdown', async (c) => {
+    // Only the tray program and the stop script on this PC (they read the token from the owner's data folder).
     if (!isDirectLocalRequest(c, config.port)) return c.json({ error: 'Forbidden' }, 403);
     const token = c.req.header('x-shutdown-token') ?? '';
     if (!deps.shutdownToken || !token || !safeEqual(token, deps.shutdownToken)) return c.json({ error: 'Forbidden' }, 403);
-    log.info('shutdown requested by local stop script');
-    setTimeout(() => deps.onShutdown?.(), 50);
+    const { by } = await readBody(c);
+    const who = by === 'tray' ? 'the tray menu (Exit)' : by === 'exit-command' ? 'AIBucketMonitor.exe --exit (the Stop shortcut, the installer or the uninstaller)' : 'the local stop script';
+    log.info(`shutdown requested by ${who}`);
+    setTimeout(() => deps.onShutdown?.(who), 50);
     return c.json({ ok: true });
   });
 
@@ -568,7 +580,7 @@ export function createApp(deps: AppDeps) {
   /** Verifies the admin password inside the auth lock; returns an error response, or null when correct. */
   const checkPassword = async (c: Context, password: unknown): Promise<Response | null> => {
     if (typeof password !== 'string' || !(await verifyPassword(password, getAdmin(db)!.password_hash))) {
-      const r = recordAuthFailure(db, Date.now(), bucketOf(c));
+      const r = noteAuthFailure(c, 'password confirmation');
       if (r.lockedForMs > 0) return lockedOut(c, r.lockedForMs);
       return c.json({ error: 'Your password is not correct.' }, 400);
     }
@@ -1006,7 +1018,7 @@ export function createApp(deps: AppDeps) {
       try {
         // Status line for terminal sessions, plus the plugin, which also runs in the desktop app.
         const r = installBridge(config);
-        const pluginError = config.disableProviderProcesses ? null : await setPluginInstalled(true);
+        const pluginError = config.disableProviderProcesses ? null : await installPlugin();
         if (pluginError) return c.json({ error: pluginError }, 400);
         message =
           'Claude Code connected (desktop app and terminal). Usage appears after your next Claude Code reply in a newly started session.' +
@@ -1037,7 +1049,7 @@ export function createApp(deps: AppDeps) {
     if (id === 'claude' && !config.fixtureScenario) {
       try {
         const r = uninstallBridge(config);
-        const pluginError = config.disableProviderProcesses ? null : await setPluginInstalled(false);
+        const pluginError = await removePlugin(config, { runCli: !config.disableProviderProcesses });
         if (pluginError) return c.json({ error: pluginError }, 400);
         message = r.restored
           ? 'Claude Code disconnected and your previous status line restored. Cached readings cleared.'

@@ -5,7 +5,7 @@
 import type { AlertSettings, AppSettings, DeviceSession, ProviderId, UpdateInfo } from '../../shared/types.ts';
 import { repository as packageRepository, version as packageVersion } from '../../package.json';
 import { ApiError } from './api.ts';
-import { csrfHeaders, withCsrf } from './csrf.ts';
+import { csrfHeaders } from './csrf.ts';
 
 export const APP_VERSION: string = packageVersion;
 export const PUBLISHER = 'AJACE Holdings LLC';
@@ -75,14 +75,14 @@ export interface ExportChoice {
   to: string;
 }
 
-/** The address of the CSV download for these choices (a plain link; the browser saves the file). */
+/** The address of the CSV download for these choices (see download.ts). */
 export function exportUrl(choice: ExportChoice): string {
   const q = new URLSearchParams();
   if (choice.from) q.set('from', choice.from);
   if (choice.to) q.set('to', choice.to);
   if (choice.provider !== 'all') q.set('provider', choice.provider);
   q.set('granularity', choice.granularity);
-  return withCsrf(`/api/export.csv?${q.toString()}`);
+  return `/api/export.csv?${q.toString()}`;
 }
 
 /** The project's GitHub address, from package.json's "repository" field (fixed when the app is built). */

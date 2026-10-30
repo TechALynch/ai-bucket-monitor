@@ -14,7 +14,7 @@ import type {
   UpdateInfo,
   WeeklySummary,
 } from '../../shared/types.ts';
-import { csrfHeaders, storeCsrfToken, withCsrf } from './csrf.ts';
+import { csrfHeaders, storeCsrfToken } from './csrf.ts';
 
 /** Keeps the token the server gave at sign-in (see csrf.ts). */
 export function setCsrfToken(token: string | null | undefined) {
@@ -100,16 +100,6 @@ export const api = {
   /** Day-by-day activity for the calendar view. */
   activity: (days = 365) => request<ActivityPayload>('GET', `/api/activity?days=${days}`),
   weeklySummary: () => request<WeeklySummary>('GET', '/api/summary/weekly'),
-  /** A link for `<a href download>`: the server sends the file as an attachment. */
-  exportUrl: (opts: { from?: string; to?: string; provider?: ProviderId; granularity?: 'daily' | 'readings' } = {}) => {
-    const q = new URLSearchParams();
-    if (opts.from) q.set('from', opts.from);
-    if (opts.to) q.set('to', opts.to);
-    if (opts.provider) q.set('provider', opts.provider);
-    if (opts.granularity) q.set('granularity', opts.granularity);
-    const s = q.toString();
-    return withCsrf(`/api/export.csv${s ? `?${s}` : ''}`);
-  },
   alerts: (limit = 50) => request<AlertsPayload>('GET', `/api/alerts?limit=${limit}`),
   /** Marks alerts as read: the given ids, or every alert when none are given. Allowed from any device. */
   ackAlerts: (ids?: number[]) => request<{ ok: true; changed: number }>('POST', '/api/alerts/ack', ids ? { ids } : {}),

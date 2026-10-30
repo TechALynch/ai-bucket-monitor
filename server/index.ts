@@ -90,7 +90,7 @@ if (!getAdmin(db)) {
     setupCode = randomToken(12);
     writeFileSync(paths.setupCode, setupCode + '\n', { mode: 0o600 });
   }
-  log.info(`First-time setup: open the dashboard and use setup code ${setupCode}`);
+  log.info(`First-time setup: the dashboard opens with the setup code filled in. It is also in ${paths.setupCode}`);
 } else {
   removeSetupCodeFile(config);
 }
@@ -155,7 +155,7 @@ const app = createApp({
   wifi,
   // Demo mode and tests never run Tailscale on a timer.
   watchPhone: !config.fixtureScenario && !config.disableProviderProcesses,
-  onShutdown: () => shutdown('stop script'),
+  onShutdown: (by) => shutdown(by),
 });
 
 /**

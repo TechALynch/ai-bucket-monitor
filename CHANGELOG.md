@@ -4,11 +4,40 @@ All notable changes to AI Bucket Monitor are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-**State of the history.** Nothing has been published yet. The first release is planned as **1.0.0-beta.7**, a pre-release for testing (1.0.0-beta.1 to beta.6 were prepared and drafted but never published, so their sections below are part of what beta.7 delivers); 1.0.0 follows once the betas have had real use. `package.json` said `1.0.0` from the first commit until the beta was prepared, so the `Baseline` section at the bottom records what those first three commits contained, reconstructed from the git history (2026-10-10 to 2026-10-15). The `[1.0.0-beta.1]` section is everything added on top of that baseline.
+**State of the history.** Nothing has been published yet. The first release is planned as **1.0.0-beta.8**, a pre-release for testing (1.0.0-beta.1 to beta.7 were prepared and drafted but never published, so their sections below are part of what beta.8 delivers); 1.0.0 follows once the betas have had real use. `package.json` said `1.0.0` from the first commit until the beta was prepared, so the `Baseline` section at the bottom records what those first three commits contained, reconstructed from the git history (2026-10-10 to 2026-10-15). The `[1.0.0-beta.1]` section is everything added on top of that baseline.
 
 ## [Unreleased]
 
-## [1.0.0-beta.7] - not yet published
+## [1.0.0-beta.8] - not yet published
+
+### Fixed
+
+- **Claude Code is found when its folder isn't on PATH.** The app now also looks in `%USERPROFILE%\.local\bin`, where Claude Code's native installer puts `claude.exe`, for every check and for Connect and Disconnect. It never changes PATH, and `ABM_CLAUDE_PATH` still means that file or nothing.
+- **The sign-in button runs the exact program it found,** so it no longer ends in a red PowerShell error when the folder isn't on PATH. If the tool isn't installed, the window says so plainly with the install link, for Claude Code and for Codex.
+- **Codex is found in the folder OpenAI's Windows installer uses** (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`), which reaches PATH only for programs started afterwards.
+- **Setup and the uninstaller refuse to run inside a packaged app,** such as a terminal in the Claude desktop app's Code tab, and say what to do instead. Windows keeps their registry changes in that app's private copy: an install never showed in Settings → Apps, and an uninstall deleted the files but left the Apps entry, pointing at an uninstaller that was gone.
+- **Uninstalling no longer leaves an empty program folder.** One could stay when a running program had it as its working folder, or when Setup hadn't created it, for example after an earlier uninstall left it behind. In both cases the uninstaller still reported success. The launcher, and the browser it starts, no longer work from the program folder.
+- **Answering No at the uninstaller's "Are you sure" leaves the app running.** It used to stop the app before asking.
+- **The launcher can't hang.** The one thing it waits on forever is a message box in a hidden window, so it now gives up after 150 seconds whatever it is waiting on, says why in `tray.log`, and Exit and `--exit` end it at once, even one left by a tray that crashed. The tray ends one that runs over 3 minutes instead of leaving it.
+- **Disconnect removes everything Connect added to Claude Code,** the `ai-bucket-monitor` marketplace and the keys it leaves in `settings.json` included, and it works when Claude Code's CLI has been removed. Before, a Disconnect without the CLI failed, and one with it left an entry pointing at the app's folder, which is gone after an uninstall.
+- **The Claude card says Checking… until Claude Code answers,** for up to 5 minutes. After a reinstall it showed Needs setup and Connect Claude Code for a few minutes when nothing needed setting up.
+- **Settings → Data gives backup steps that work for an installed copy.** It told everyone to run `npm run backup`.
+
+### Changed
+
+- **The setup page no longer promises a checklist** that isn't shown when a provider is already connected.
+- **The setup code stays out of `server.log`,** which now only says where to find it. A code stops working once the password exists.
+- **`server.log` records failed sign-ins, setup codes and password confirmations, and lockouts,** with where they came from and never what was typed.
+- **`server.log` says what stopped the server:** the tray's Exit, `--exit` (the Stop shortcut, the installer or the uninstaller) or the stop script.
+- **The CSV export sends the session token in a header.** It is no longer in the address, where it ended up in the browser's history and download list.
+- **The tray icon's name and tooltip.** Windows keeps the first tooltip it sees for a program as the icon's name, so the icon now starts with the plain product name, not a passing "starting...", and the tooltip gives only the state. A PC that ran an earlier build keeps the name Windows stored then.
+- **The Not installed text for Codex** says the CLI is a separate install from the Codex app in the Microsoft Store.
+
+### Documentation
+
+- README: the "A card still says Not installed" entry, the folders the app looks in, and how long a normal sign-in lasts. SECURITY and PRIVACY: what Disconnect does now.
+
+## [1.0.0-beta.7] - drafted, never published (part of 1.0.0-beta.8)
 
 ### Fixed
 
@@ -26,7 +55,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - README: the Windows Firewall rules created for Wi-Fi access stay after uninstalling, and how to remove them.
 
-## [1.0.0-beta.6] - drafted, never published (part of 1.0.0-beta.7)
+## [1.0.0-beta.6] - drafted, never published (part of 1.0.0-beta.8)
 
 ### Changed
 
@@ -37,7 +66,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Grok has been checked with a real subscription**, besides demo data and a simulated CLI. Whether every plan (X Premium in particular) reports its pool is still unconfirmed.
 - The repository description now lists Gemini as optional, like Grok.
 
-## [1.0.0-beta.5] - drafted, never published (part of 1.0.0-beta.7)
+## [1.0.0-beta.5] - drafted, never published (part of 1.0.0-beta.8)
 
 ### Changed
 
@@ -48,7 +77,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **A private e-mail for security reports:** SECURITY.md and the README now list admin@ajaceholdings.com next to GitHub's private "Report a vulnerability" button.
 
-## [1.0.0-beta.4] - drafted, never published (part of 1.0.0-beta.7)
+## [1.0.0-beta.4] - drafted, never published (part of 1.0.0-beta.8)
 
 ### Added
 
@@ -59,7 +88,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The phone's Tailscale status in Settings → Access is easier to see:** a warning with an icon when no phone is connected, a proper **Check again** button that asks Tailscale again at once (not its status from the last few seconds), and the time of the last check.
 - **A phone counts as connected only when it answers.** Tailscale's device list keeps a phone "online" for a few minutes after its app is switched off, so **Check again**, **Refresh all** and opening Settings → Access now ask each phone to answer a `tailscale ping` and show a waiting bar (instead of the old result) until it has. The timed check pings too when it last found no phone.
 
-## [1.0.0-beta.3] - drafted, never published (part of 1.0.0-beta.7)
+## [1.0.0-beta.3] - drafted, never published (part of 1.0.0-beta.8)
 
 ### Added
 
@@ -83,7 +112,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Codex's `app-server` source is now labelled Experimental (OpenAI calls the command experimental), the Claude `get_usage` request is described as not formally documented, Claude Team plans as untested, and a new "Provider terms" section in `docs/PROVIDERS.md` (linked from the README) points to the providers' terms on automated and third-party access.
 - `.env.example` lists every optional setting (none is required; nothing loads it automatically), and two missing variables are documented.
 
-## [1.0.0-beta.2] - drafted, never published (part of 1.0.0-beta.7)
+## [1.0.0-beta.2] - drafted, never published (part of 1.0.0-beta.8)
 
 ### Added
 
@@ -100,7 +129,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Fixed: console window briefly flashing on Windows while usage refreshes.** The Gemini check (`agy -p "/usage"`) let the Antigravity CLI start its background updater, at most every 15 minutes. The updater runs with no console, so the `agy --version` it starts got a new console window of its own, which Windows Terminal (the default terminal on Windows 11) showed for about half a second. The checks now run agy with `AGY_CLI_DISABLE_AUTO_UPDATE=true`; agy still updates itself when you run it. A test now fails if a process the server, the status line or the tray program starts could open a console window (the provider sign-in terminal is the one intended window).
 
-## [1.0.0-beta.1] - drafted, never published (part of 1.0.0-beta.7)
+## [1.0.0-beta.1] - drafted, never published (part of 1.0.0-beta.8)
 
 The first pre-release. It is everything below plus the baseline. Release notes: [docs/releases/v1.0.0-beta.1.md](docs/releases/v1.0.0-beta.1.md).
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Download, Trash2 } from 'lucide-react';
 import type { InfoItem } from '../../../shared/types.ts';
 import { api, ApiError } from '../../lib/api.ts';
+import { downloadCsv } from '../../lib/download.ts';
 import { formatFull } from '../../lib/format.ts';
 import { exportUrl, type ExportChoice, type ExportGranularity } from '../../lib/settingsApi.ts';
 import { Button, Field, Input, Notice } from '../ui.tsx';
@@ -40,8 +41,22 @@ export function DataSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const rangeProblem = choice.from && choice.to && choice.from > choice.to ? 'The start date is after the end date.' : null;
+
+  const download = async () => {
+    setSaving(true);
+    setExportError(null);
+    try {
+      await downloadCsv(exportUrl(choice));
+    } catch (err) {
+      setExportError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const clearHistory = async () => {
     setBusy(true);
@@ -111,12 +126,13 @@ export function DataSection({
                 Download CSV
               </button>
             ) : (
-              <a href={exportUrl(choice)} download className={downloadClass} data-testid="export-link">
+              <button type="button" onClick={() => void download()} disabled={saving} className={downloadClass} data-testid="export-link">
                 <Download className="size-4" aria-hidden />
                 Download CSV
-              </a>
+              </button>
             )}
           </div>
+          {exportError && <Notice tone="error">{exportError}</Notice>}
         </div>
       </Panel>
 
@@ -131,7 +147,11 @@ export function DataSection({
             and the daily export use the daily summaries.
           </p>
           <p className="mt-2 text-[13px] leading-relaxed text-ink-3">
-            Back up with <code className="rounded bg-surface-3 px-1.5 py-0.5 text-ink-2">npm run backup</code> in the app folder.
+            A backup of the database is saved once a day in the <code className="rounded bg-surface-3 px-1.5 py-0.5 text-ink-2">backups</code> folder
+            (the newest seven are kept). To make one now, choose Exit in the tray menu, then copy{' '}
+            <code className="rounded bg-surface-3 px-1.5 py-0.5 text-ink-2">monitor.db</code> and any{' '}
+            <code className="rounded bg-surface-3 px-1.5 py-0.5 text-ink-2">monitor.db-wal</code> and{' '}
+            <code className="rounded bg-surface-3 px-1.5 py-0.5 text-ink-2">monitor.db-shm</code> from the data folder.
           </p>
         </div>
       </Panel>

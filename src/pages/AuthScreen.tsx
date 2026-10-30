@@ -30,7 +30,7 @@ function Highlights() {
   const items = [
     { Icon: Gauge, text: 'Shows how much of your Claude, ChatGPT (Codex), Gemini and Grok limits you have used, and when each one resets.' },
     { Icon: Monitor, text: 'Runs only on this PC. It reads what each provider’s own tools report and never sees your provider passwords.' },
-    { Icon: Smartphone, text: 'Afterwards, a short checklist connects each provider. Phone access is optional and off until you turn it on.' },
+    { Icon: Smartphone, text: 'Afterwards, each provider shows on the dashboard. If one needs a step, its card or a short checklist says what to do. Phone access is optional and off until you turn it on.' },
   ];
   return (
     <ul className="mb-6 grid gap-3" aria-label="What this app does">

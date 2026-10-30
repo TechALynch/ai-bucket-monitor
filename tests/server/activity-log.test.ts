@@ -6,16 +6,20 @@ const PASSWORD = 'correct horse battery';
 
 let s: TestServer;
 let info: MockInstance<(msg: string) => void>;
+let warn: MockInstance<(msg: string) => void>;
 beforeEach(async () => {
   s = await startTestServer();
   info = vi.spyOn(log, 'info');
+  warn = vi.spyOn(log, 'warn');
 });
 afterEach(async () => {
   info.mockRestore();
+  warn.mockRestore();
   await s.close();
 });
 
 const logged = () => info.mock.calls.map((a) => String(a[0])).join('\n');
+const warned = () => warn.mock.calls.map((a) => String(a[0])).join('\n');
 
 // server.log is what tells a tester (or a bug report) whether a provider or Wi-Fi access was turned
 // on by a click, a switch or the /aiusage command.
@@ -56,5 +60,44 @@ describe('the server log records what turned things on, and how', () => {
     const cli = await rawRequest(s.url, 'POST', '/api/internal/wifi', { body: { enabled: true }, headers: { 'x-shutdown-token': s.shutdownToken } });
     expect(cli.status).toBe(200);
     expect(logged()).toMatch(/home Wi-Fi access turned on by \/aiusage wifi on this PC/);
+  });
+});
+
+describe('the server log records failed sign-ins', () => {
+  it('says what failed and from where, and never what was typed', async () => {
+    const wrong = await rawRequest(s.url, 'POST', '/api/setup', { body: { setupCode: 'a-typed-setup-code', password: 'a-typed-new-password' } });
+    expect(wrong.status).toBe(403);
+    expect(warned()).toMatch(/setup code failed \(from this PC\)/);
+
+    await setupAndLogin(s, PASSWORD);
+    const bad = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'a-typed-username', password: 'a-typed-password' } });
+    expect(bad.status).toBe(401);
+    expect(warned()).toMatch(/sign-in failed \(from this PC\)/);
+    expect(warned()).not.toMatch(/a-typed/);
+  });
+
+  it('records a lockout, with how long it lasts', async () => {
+    await setupAndLogin(s, PASSWORD);
+    let status = 0;
+    for (let i = 0; i < 20 && status !== 429; i++) {
+      status = (await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: 'wrong password' } })).status;
+    }
+    expect(status).toBe(429);
+    expect(warned()).toMatch(/sign-in failed \(from this PC\): too many attempts, locked for \d+ seconds/);
+  });
+});
+
+describe('the server log says what stopped the server', () => {
+  const stop = (body: unknown) => rawRequest(s.url, 'POST', '/api/internal/shutdown', { body, headers: { 'x-shutdown-token': s.shutdownToken } });
+
+  it('names the tray, --exit, and the stop script for anything else', async () => {
+    expect((await stop({ by: 'tray' })).status).toBe(200);
+    expect(logged()).toMatch(/shutdown requested by the tray menu \(Exit\)/);
+    expect((await stop({ by: 'exit-command' })).status).toBe(200);
+    expect(logged()).toMatch(/shutdown requested by AIBucketMonitor\.exe --exit/);
+    info.mockClear();
+    expect((await stop({})).status).toBe(200);
+    expect((await stop({ by: 'something typed' })).status).toBe(200);
+    expect(logged().split('\n')).toEqual(['shutdown requested by the local stop script', 'shutdown requested by the local stop script']);
   });
 });

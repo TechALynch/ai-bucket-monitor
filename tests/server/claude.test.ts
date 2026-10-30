@@ -4,11 +4,11 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import path from 'node:path';
 import { loadConfig, type AppConfig } from '../../server/config.ts';
 import { openDb } from '../../server/db.ts';
-import { clearResolveCache } from '../../server/lib/exec.ts';
+import { clearResolveCache, resolveClaudeCli } from '../../server/lib/exec.ts';
 import { invalidateTailscaleStatus } from '../../server/access.ts';
 import { CLAUDE_USAGE_LATCH_KEY, claudeAdapter, clearClaudeAuthCache, clearClaudeUsageCache } from '../../server/providers/claude.ts';
 import { kvGet, kvSet } from '../../server/db.ts';
-import { BRIDGE_SCRIPT, getBridgeState, installBridge, uninstallBridge } from '../../server/providers/claudeBridge.ts';
+import { BRIDGE_SCRIPT, getBridgeState, installBridge, installPlugin, registeredMarketplaceDir, removePlugin, uninstallBridge } from '../../server/providers/claudeBridge.ts';
 import { FIXTURES_DIR, tempDir } from '../helpers.ts';
 
 let config: AppConfig;
@@ -209,10 +209,29 @@ describe('Claude adapter', () => {
   const ctx = () => ({ config, db, manual: true, now: new Date() });
 
   it('asks for setup until the bridge is on', async () => {
+    process.env.FAKE_CLAUDE_USAGE = 'unavailable';
     const r = await claudeAdapter.refresh(ctx());
     expect(r.connection).toBe('needs_setup');
     expect(r.plan).toBe('Max');
     expect(r.allowances).toEqual([]);
+  });
+
+  it('says it is still checking while Claude Code has not answered, and asks for setup only after that', async () => {
+    const start = Date.now();
+    const first = await claudeAdapter.refresh(ctx());
+    expect(first.connection).toBe('checking');
+    expect(first.connectionDetail).toMatch(/^Checking Claude Code/);
+    clearClaudeUsageCache({ keepLastLive: true });
+    expect((await claudeAdapter.refresh({ ...ctx(), now: new Date(start + 4 * 60 * 1000) })).connection).toBe('checking');
+    clearClaudeUsageCache({ keepLastLive: true });
+    expect((await claudeAdapter.refresh({ ...ctx(), now: new Date(start + 6 * 60 * 1000) })).connection).toBe('needs_setup');
+  });
+
+  it('goes straight to live when the check is answered after all', async () => {
+    expect((await claudeAdapter.refresh(ctx())).connection).toBe('checking');
+    process.env.FAKE_CLAUDE_USAGE = 'ok';
+    clearClaudeUsageCache({ keepLastLive: true });
+    expect((await claudeAdapter.refresh(ctx())).connection).toBe('connected');
   });
 
   it('waits for the first reading, then reports verified 5-hour and weekly usage', async () => {
@@ -374,5 +393,95 @@ describe('data folder layout', () => {
     const out = spawnSync(process.execPath, [BRIDGE_SCRIPT, '--data', fresh], { input: JSON.stringify(payload(1, 2)), encoding: 'utf8' });
     expect(out.status).toBe(0);
     expect(existsSync(path.join(fresh, 'claude', 'rate-limits.json'))).toBe(true);
+  });
+});
+
+describe.runIf(process.platform === 'win32')('finding Claude Code', () => {
+  const saved = { PATH: process.env.PATH, USERPROFILE: process.env.USERPROFILE };
+  let installed: string;
+
+  beforeEach(() => {
+    const home = tempDir('abm-home-');
+    installed = path.join(home, '.local', 'bin', 'claude.exe');
+    mkdirSync(path.dirname(installed), { recursive: true });
+    writeFileSync(installed, '');
+    delete process.env.ABM_CLAUDE_PATH;
+    process.env.USERPROFILE = home;
+    process.env.PATH = '';
+    clearResolveCache();
+  });
+  afterEach(() => {
+    process.env.PATH = saved.PATH;
+    process.env.USERPROFILE = saved.USERPROFILE;
+  });
+
+  it("uses the native installer's folder when that folder is not on PATH", async () => {
+    expect((await resolveClaudeCli())?.file).toBe(installed);
+  });
+
+  it('prefers PATH', async () => {
+    const folder = tempDir('abm-path-');
+    const onPath = path.join(folder, 'claude.exe');
+    writeFileSync(onPath, '');
+    process.env.PATH = folder;
+    expect((await resolveClaudeCli())?.file.toLowerCase()).toBe(onPath.toLowerCase());
+  });
+
+  it('never falls back from ABM_CLAUDE_PATH', async () => {
+    process.env.ABM_CLAUDE_PATH = path.join(FIXTURES_DIR, 'missing.exe');
+    expect(await resolveClaudeCli()).toBeNull();
+  });
+});
+
+describe('Disconnect removes what Connect added', () => {
+  const claudeDir = () => path.dirname(settingsFile);
+  const settings = () => JSON.parse(readFileSync(settingsFile, 'utf8')) as Record<string, unknown>;
+  const json = (name: string) => JSON.parse(readFileSync(path.join(claudeDir(), 'plugins', name), 'utf8')) as Record<string, Record<string, unknown>>;
+
+  beforeEach(() => {
+    process.env.FAKE_CLAUDE_DIR = claudeDir();
+  });
+  afterEach(() => {
+    delete process.env.FAKE_CLAUDE_DIR;
+  });
+
+  it("removes the plugin and its marketplace, and keeps the user's own", async () => {
+    const own = { model: 'opus', enabledPlugins: { 'other@market': true }, extraKnownMarketplaces: { market: { source: { source: 'github' } } } };
+    writeFileSync(settingsFile, JSON.stringify(own));
+    expect(await installPlugin()).toBeNull();
+    expect(getBridgeState(config).pluginInstalled).toBe(true);
+    expect(registeredMarketplaceDir(config)).not.toBeNull();
+
+    expect(await removePlugin(config, { runCli: true })).toBeNull();
+    expect(settings()).toEqual(own);
+    expect(registeredMarketplaceDir(config)).toBeNull();
+  });
+
+  it('leaves no empty keys behind', async () => {
+    expect(await installPlugin()).toBeNull();
+    expect(await removePlugin(config, { runCli: true })).toBeNull();
+    expect(settings()).toEqual({});
+  });
+
+  it("still works when Claude Code's CLI has gone", async () => {
+    expect(await installPlugin()).toBeNull();
+    process.env.ABM_CLAUDE_PATH = path.join(FIXTURES_DIR, 'missing.mjs');
+    clearResolveCache();
+    const saved = process.env.PATH;
+    process.env.PATH = '';
+    try {
+      expect(await removePlugin(config, { runCli: true })).toBeNull();
+    } finally {
+      process.env.PATH = saved;
+    }
+    expect(settings()).toEqual({});
+    expect(json('known_marketplaces.json')).toEqual({});
+    expect(json('installed_plugins.json').plugins).toEqual({});
+  });
+
+  it('copes with a second Disconnect, and leaves a key that was never its own', async () => {
+    writeFileSync(settingsFile, JSON.stringify({ enabledPlugins: {} }));
+    expect(await removePlugin(config, { runCli: true })).toBeNull();
+    expect(settings()).toEqual({ enabledPlugins: {} });
   });
 });

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { Allowance, DataSource, InfoItem } from '../../shared/types.ts';
 import { DISPLAY_TIMEZONE } from '../config.ts';
 import { resolveCli } from '../lib/exec.ts';
@@ -224,11 +225,17 @@ export const openaiAdapter: ProviderAdapter = {
       return base;
     }
 
-    const cli = await resolveCli('codex', { envOverride: 'ABM_CODEX_PATH', npmEntry: '@openai/codex/bin/codex.js' });
-    base.sourceDetails.push({ label: 'Codex CLI', value: cli ? cli.display : 'not found on PATH' });
+    const cli = await resolveCli('codex', {
+      envOverride: 'ABM_CODEX_PATH',
+      npmEntry: '@openai/codex/bin/codex.js',
+      // Where OpenAI's Windows installer puts it. That folder reaches PATH only for programs started afterwards.
+      fallbacks: process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')] : [],
+    });
+    base.sourceDetails.push({ label: 'Codex CLI', value: cli ? cli.display : 'not found' });
     if (!cli) {
       base.connection = 'not_installed';
-      base.connectionDetail = 'Codex CLI is not installed. Install it and sign in with ChatGPT to read live Codex limits.';
+      base.connectionDetail =
+        "The Codex CLI isn't installed on this PC. It is a separate install from the Codex app in the Microsoft Store, and this app needs it: install it and sign in with ChatGPT to read live Codex limits.";
       base.links.unshift({ label: 'Install Codex CLI', url: 'https://developers.openai.com/codex/cli' });
       return base;
     }

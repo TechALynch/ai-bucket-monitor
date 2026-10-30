@@ -216,7 +216,7 @@ export class Monitor {
     return {
       provider: id,
       displayName: rt.adapter.displayName,
-      connection: !enabled ? 'disabled' : last?.connection ?? 'waiting',
+      connection: !enabled ? 'disabled' : last?.connection ?? 'checking',
       connectionDetail: !enabled
         ? 'Monitoring is turned off for this provider.'
         : last?.connectionDetail ?? 'Checking connection…',

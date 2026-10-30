@@ -195,15 +195,16 @@ describe('sessions are bound to how they were made', () => {
     expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers })).status).toBe(200);
   });
 
-  it('the cookie alone never signs anyone in; reads need the token too, and the CSV link may carry it', async () => {
+  it('the cookie alone never signs anyone in; reads need the token too, and only in a header', async () => {
     const c = await setupAndLogin(s, PASSWORD);
     const cookieOnly = { cookie: c.cookie };
     expect((await rawRequest(s.url, 'GET', '/api/session', { headers: cookieOnly })).json()).toMatchObject({ authenticated: false, csrfToken: null });
     expect((await rawRequest(s.url, 'GET', '/api/dashboard', { headers: cookieOnly })).status).toBe(401);
     expect((await rawRequest(s.url, 'GET', '/api/export.csv', { headers: cookieOnly })).status).toBe(401);
-    expect((await rawRequest(s.url, 'GET', `/api/export.csv?csrf=${encodeURIComponent(c.csrf)}`, { headers: cookieOnly })).status).toBe(200);
-    // The query-string form is accepted only for the download, never for other reads or for writes.
+    // A token in an address ends up in the browser's history, so none is accepted there, not even for the download.
+    expect((await rawRequest(s.url, 'GET', `/api/export.csv?csrf=${encodeURIComponent(c.csrf)}`, { headers: cookieOnly })).status).toBe(401);
     expect((await rawRequest(s.url, 'GET', `/api/dashboard?csrf=${encodeURIComponent(c.csrf)}`, { headers: cookieOnly })).status).toBe(401);
+    expect((await rawRequest(s.url, 'GET', '/api/export.csv', { headers: { cookie: c.cookie, 'x-csrf-token': c.csrf } })).status).toBe(200);
     expect((await rawRequest(s.url, 'GET', '/api/session', { headers: { cookie: c.cookie, 'x-csrf-token': c.csrf } })).json()).toMatchObject({ authenticated: true, csrfToken: null });
   });
 });

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadConfig, type AppConfig } from '../../server/config.ts';
 import { openDb } from '../../server/db.ts';
@@ -424,7 +424,10 @@ describe.runIf(process.platform === 'win32')('finding Claude Code', () => {
     const onPath = path.join(folder, 'claude.exe');
     writeFileSync(onPath, '');
     process.env.PATH = folder;
-    expect((await resolveClaudeCli())?.file.toLowerCase()).toBe(onPath.toLowerCase());
+    // Real paths: where.exe gives the long form, and the temporary folder may be a short one (CI: RUNNER~1).
+    const found = await resolveClaudeCli();
+    expect(found).not.toBeNull();
+    expect(realpathSync.native(found!.file)).toBe(realpathSync.native(onPath));
   });
 
   it('never falls back from ABM_CLAUDE_PATH', async () => {

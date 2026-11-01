@@ -445,6 +445,8 @@ test('a view-only device sees why nothing can be changed', async ({ page }) => {
 });
 
 test('accessibility: no serious problems in the dark or light theme, and the sheet works from the keyboard', async ({ page }) => {
+  // Fourteen scans and a walk through the sheet: about 30 s on CI's two processors, over a minute when they are busy.
+  test.slow();
   await login(page, s);
   await waitForCards(page);
   const sheet = await openSettings(page);

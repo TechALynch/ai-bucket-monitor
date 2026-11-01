@@ -899,7 +899,10 @@ namespace AIBucketMonitor
                     }
                     finally
                     {
-                        lock (CurrentGate) current = null;
+                        lock (CurrentGate)
+                        {
+                            if (current == p) current = null; // a newer launcher may hold the slot by now
+                        }
                     }
                 }
             }

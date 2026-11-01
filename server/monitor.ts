@@ -213,13 +213,18 @@ export class Monitor {
     const manual = listManualEntries(this.db, id).map((e) => manualToAllowance(e, now));
     const allowances = enabled && last ? last.allowances.map((a) => applyTimeStatus(a, now, failing)) : [];
     const next = this.nextRefreshAt(rt);
+    // Nothing runs while monitoring is paused, so a card must not say a check is under way.
+    const connection = last?.connection ?? 'checking';
+    const paused = !settings.monitoringEnabled && connection === 'checking';
     return {
       provider: id,
       displayName: rt.adapter.displayName,
-      connection: !enabled ? 'disabled' : last?.connection ?? 'checking',
+      connection: !enabled ? 'disabled' : paused ? 'waiting' : connection,
       connectionDetail: !enabled
         ? 'Monitoring is turned off for this provider.'
-        : last?.connectionDetail ?? 'Checking connection…',
+        : paused
+          ? 'Monitoring is paused, so nothing is being checked.'
+          : last?.connectionDetail ?? 'Checking connection…',
       plan: last?.plan ?? null,
       accountLabel: last?.accountLabel ?? null,
       liveCapable: last?.liveCapable ?? true,

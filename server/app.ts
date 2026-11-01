@@ -802,6 +802,8 @@ export function createApp(deps: AppDeps) {
     const body = await readBody(c);
     const provider = body.provider as ProviderId | undefined;
     if (provider && !PROVIDER_IDS.includes(provider)) return c.json({ error: 'Unknown provider.' }, 400);
+    // A tool installed since the last look is found now, not when the remembered answer runs out.
+    clearResolveCache();
     // Another device may refresh, but can't make the laptop start provider tools more than once a minute.
     const cooldown = isDirectLocalRequest(c, config.port) ? undefined : REMOTE_REFRESH_COOLDOWN_MS;
     await (provider ? monitor.refresh(provider, true, cooldown) : monitor.refreshAll(true, cooldown));
@@ -1049,8 +1051,7 @@ export function createApp(deps: AppDeps) {
     if (id === 'claude' && !config.fixtureScenario) {
       try {
         const r = uninstallBridge(config);
-        const pluginError = await removePlugin(config, { runCli: !config.disableProviderProcesses });
-        if (pluginError) return c.json({ error: pluginError }, 400);
+        await removePlugin(config, { runCli: !config.disableProviderProcesses });
         message = r.restored
           ? 'Claude Code disconnected and your previous status line restored. Cached readings cleared.'
           : 'Claude Code disconnected (plugin and status line removed). Cached readings cleared.';

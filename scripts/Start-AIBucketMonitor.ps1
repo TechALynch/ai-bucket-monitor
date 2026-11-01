@@ -47,7 +47,7 @@ $installedCopy = -not (Test-Path -LiteralPath (Join-Path $AppRoot 'vite.config.t
 Set-Location -LiteralPath $(if ($installedCopy) { $HOME } else { $AppRoot })
 try { $Host.UI.RawUI.WindowTitle = 'AI Bucket Monitor' } catch { }
 
-$DataDir = if ($env:ABM_DATA_DIR) { $env:ABM_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'AIBucketMonitor' }
+$DataDir = Get-DataFolder
 $RuntimeDir = Join-Path $DataDir 'runtime'
 $LogDir = Join-Path $DataDir 'logs'
 $Url = "http://127.0.0.1:$Port"

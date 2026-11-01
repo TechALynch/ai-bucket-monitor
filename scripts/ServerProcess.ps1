@@ -3,7 +3,15 @@
   server process, so the scripts never end anything else.
 #>
 
-$script:ServerScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'server\index.ts'
+$script:AppFolder = Split-Path -Parent $PSScriptRoot
+$script:ServerScript = Join-Path $script:AppFolder 'server\index.ts'
+
+# The data folder as the tray and the server work it out: a relative ABM_DATA_DIR is in the program
+# folder, wherever a script happens to be running from.
+function Get-DataFolder {
+  if (-not $env:ABM_DATA_DIR) { return Join-Path $env:LOCALAPPDATA 'AIBucketMonitor' }
+  return [IO.Path]::GetFullPath([IO.Path]::Combine($script:AppFolder, $env:ABM_DATA_DIR))
+}
 
 # node.exe, owned by this Windows account, running this app folder's server: started with the full
 # path to server\index.ts (current launcher), or exactly as older launchers started it.

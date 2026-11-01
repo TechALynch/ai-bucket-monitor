@@ -32,7 +32,7 @@ npm ci
 npm run dev:fixtures
 ```
 
-`npm run dev:fixtures` starts the API with labeled demo data and the Vite dev server with hot reload, at <http://127.0.0.1:5173>. It does not need any provider tool. The first time, create the admin password with the setup code printed in the log or saved as `setup-code.txt` in the demo data folder.
+`npm run dev:fixtures` starts the API with labeled demo data and the Vite dev server with hot reload, at <http://127.0.0.1:5173>. It does not need any provider tool. The first time, create the admin password with the setup code saved as `setup-code.txt` in the demo data folder.
 
 Useful commands:
 

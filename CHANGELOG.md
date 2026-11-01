@@ -13,14 +13,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **Claude Code is found when its folder isn't on PATH.** The app now also looks in `%USERPROFILE%\.local\bin`, where Claude Code's native installer puts `claude.exe`, for every check and for Connect and Disconnect. It never changes PATH, and `ABM_CLAUDE_PATH` still means that file or nothing.
+- **Claude Code installed with npm is found.** npm puts only shims on PATH, so the card said Not installed.
+- **Refresh looks for a newly installed tool straight away.** It could take up to 5 minutes to notice one.
 - **The sign-in button runs the exact program it found,** so it no longer ends in a red PowerShell error when the folder isn't on PATH. If the tool isn't installed, the window says so plainly with the install link, for Claude Code and for Codex.
 - **Codex is found in the folder OpenAI's Windows installer uses** (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`), which reaches PATH only for programs started afterwards.
 - **Setup and the uninstaller refuse to run inside a packaged app,** such as a terminal in the Claude desktop app's Code tab, and say what to do instead. Windows keeps their registry changes in that app's private copy: an install never showed in Settings → Apps, and an uninstall deleted the files but left the Apps entry, pointing at an uninstaller that was gone.
 - **Uninstalling no longer leaves an empty program folder.** One could stay when a running program had it as its working folder, or when Setup hadn't created it, for example after an earlier uninstall left it behind. In both cases the uninstaller still reported success. The launcher, and the browser it starts, no longer work from the program folder.
 - **Answering No at the uninstaller's "Are you sure" leaves the app running.** It used to stop the app before asking.
 - **The launcher can't hang.** The one thing it waits on forever is a message box in a hidden window, so it now gives up after 150 seconds whatever it is waiting on, says why in `tray.log`, and Exit and `--exit` end it at once, even one left by a tray that crashed. The tray ends one that runs over 3 minutes instead of leaving it.
-- **Disconnect removes everything Connect added to Claude Code,** the `ai-bucket-monitor` marketplace and the keys it leaves in `settings.json` included, and it works when Claude Code's CLI has been removed. Before, a Disconnect without the CLI failed, and one with it left an entry pointing at the app's folder, which is gone after an uninstall.
-- **The Claude card says Checking… until Claude Code answers,** for up to 5 minutes. After a reinstall it showed Needs setup and Connect Claude Code for a few minutes when nothing needed setting up.
+- **Disconnect removes everything Connect added to Claude Code,** the `ai-bucket-monitor` marketplace and the keys it leaves in `settings.json` included, and it works when Claude Code's CLI is missing, failing or hung. Before, a Disconnect without a working CLI failed, and one with it left an entry pointing at the app's folder, which is gone after an uninstall.
+- **The Claude card says Checking… until Claude Code answers,** for up to 5 minutes. After a reinstall it showed Needs setup and Connect Claude Code for a few minutes when nothing needed setting up. While monitoring is paused it doesn't say Checking, since nothing is running.
 - **Settings → Data gives backup steps that work for an installed copy.** It told everyone to run `npm run backup`.
 
 ### Changed

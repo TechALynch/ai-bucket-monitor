@@ -7,7 +7,7 @@
 param([switch]$NoPause)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ServerProcess.ps1')
-$DataDir = if ($env:ABM_DATA_DIR) { $env:ABM_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'AIBucketMonitor' }
+$DataDir = Get-DataFolder
 $RuntimeDir = Join-Path $DataDir 'runtime'
 $pidFile = Join-Path $RuntimeDir 'server.pid'
 $tokenFile = Join-Path $RuntimeDir 'shutdown.token'

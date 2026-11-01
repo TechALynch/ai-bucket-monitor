@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadConfig, type AppConfig } from '../../server/config.ts';
 import { openDb } from '../../server/db.ts';
@@ -9,7 +9,7 @@ import { invalidateTailscaleStatus } from '../../server/access.ts';
 import { CLAUDE_USAGE_LATCH_KEY, claudeAdapter, clearClaudeAuthCache, clearClaudeUsageCache } from '../../server/providers/claude.ts';
 import { kvGet, kvSet } from '../../server/db.ts';
 import { BRIDGE_SCRIPT, getBridgeState, installBridge, installPlugin, registeredMarketplaceDir, removePlugin, uninstallBridge } from '../../server/providers/claudeBridge.ts';
-import { FIXTURES_DIR, tempDir } from '../helpers.ts';
+import { FIXTURES_DIR, setupAndLogin, startTestServer, tempDir } from '../helpers.ts';
 
 let config: AppConfig;
 let settingsFile: string;
@@ -434,6 +434,47 @@ describe.runIf(process.platform === 'win32')('finding Claude Code', () => {
     process.env.ABM_CLAUDE_PATH = path.join(FIXTURES_DIR, 'missing.exe');
     expect(await resolveClaudeCli()).toBeNull();
   });
+
+  describe('installed with npm, which puts only shims on PATH', () => {
+    const npmFolder = (entry: string) => {
+      const folder = tempDir('abm-npm-');
+      for (const shim of ['claude', 'claude.cmd', 'claude.ps1']) writeFileSync(path.join(folder, shim), '');
+      const file = path.join(folder, 'node_modules', '@anthropic-ai', 'claude-code', entry);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, '');
+      process.env.PATH = folder;
+      rmSync(installed);
+      return file;
+    };
+
+    it('runs the native program of the current package', async () => {
+      const file = npmFolder('bin/claude.exe');
+      const found = await resolveClaudeCli();
+      expect(found?.prefixArgs).toEqual([]);
+      expect(realpathSync.native(found!.file)).toBe(realpathSync.native(file));
+    });
+
+    it('runs cli.js with Node for an older package', async () => {
+      const file = npmFolder('cli.js');
+      const found = await resolveClaudeCli();
+      expect(found?.file).toBe(process.execPath);
+      expect(realpathSync.native(found!.prefixArgs[0]!)).toBe(realpathSync.native(file));
+    });
+  });
+
+  it('looks again when Refresh is pressed, without waiting for the remembered answer to run out', async () => {
+    rmSync(installed);
+    expect(await resolveClaudeCli()).toBeNull();
+    writeFileSync(installed, '');
+    expect(await resolveClaudeCli()).toBeNull();
+    const s = await startTestServer();
+    try {
+      await (await setupAndLogin(s)).post('/api/refresh');
+      expect((await resolveClaudeCli())?.file).toBe(installed);
+    } finally {
+      await s.close();
+    }
+  });
 });
 
 describe('Disconnect removes what Connect added', () => {
@@ -446,6 +487,7 @@ describe('Disconnect removes what Connect added', () => {
   });
   afterEach(() => {
     delete process.env.FAKE_CLAUDE_DIR;
+    delete process.env.FAKE_CLAUDE_PLUGIN;
   });
 
   it("removes the plugin and its marketplace, and keeps the user's own", async () => {
@@ -455,15 +497,24 @@ describe('Disconnect removes what Connect added', () => {
     expect(getBridgeState(config).pluginInstalled).toBe(true);
     expect(registeredMarketplaceDir(config)).not.toBeNull();
 
-    expect(await removePlugin(config, { runCli: true })).toBeNull();
+    await removePlugin(config, { runCli: true });
     expect(settings()).toEqual(own);
     expect(registeredMarketplaceDir(config)).toBeNull();
   });
 
   it('leaves no empty keys behind', async () => {
     expect(await installPlugin()).toBeNull();
-    expect(await removePlugin(config, { runCli: true })).toBeNull();
+    await removePlugin(config, { runCli: true });
     expect(settings()).toEqual({});
+  });
+
+  it("still removes everything when Claude Code's CLI fails", async () => {
+    expect(await installPlugin()).toBeNull();
+    process.env.FAKE_CLAUDE_PLUGIN = 'fail';
+    await removePlugin(config, { runCli: true });
+    expect(settings()).toEqual({});
+    expect(json('known_marketplaces.json')).toEqual({});
+    expect(json('installed_plugins.json').plugins).toEqual({});
   });
 
   it("still works when Claude Code's CLI has gone", async () => {
@@ -473,7 +524,7 @@ describe('Disconnect removes what Connect added', () => {
     const saved = process.env.PATH;
     process.env.PATH = '';
     try {
-      expect(await removePlugin(config, { runCli: true })).toBeNull();
+      await removePlugin(config, { runCli: true });
     } finally {
       process.env.PATH = saved;
     }
@@ -484,7 +535,7 @@ describe('Disconnect removes what Connect added', () => {
 
   it('copes with a second Disconnect, and leaves a key that was never its own', async () => {
     writeFileSync(settingsFile, JSON.stringify({ enabledPlugins: {} }));
-    expect(await removePlugin(config, { runCli: true })).toBeNull();
+    await removePlugin(config, { runCli: true });
     expect(settings()).toEqual({ enabledPlugins: {} });
   });
 });

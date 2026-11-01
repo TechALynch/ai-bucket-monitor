@@ -56,11 +56,12 @@ function which(name: string): Promise<string[]> {
 
 /**
  * Finds a CLI on PATH without using a shell. npm-installed CLIs on Windows are `.cmd`
- * shims; for those we run the package's JS entry point with this Node binary instead.
+ * shims; for those we run what the shim points at: the package's own .exe, or its JS entry
+ * point with this Node binary.
  */
 export async function resolveCli(
   name: string,
-  opts: { envOverride?: string; npmEntry?: string; fallbacks?: string[] } = {},
+  opts: { envOverride?: string; npmEntry?: string | string[]; fallbacks?: string[] } = {},
 ): Promise<ResolvedCommand | null> {
   const key = `${name}|${opts.envOverride ? process.env[opts.envOverride] ?? '' : ''}`;
   const hit = cache.get(key);
@@ -84,9 +85,12 @@ export async function resolveCli(
         break;
       }
       if (lower.endsWith('.cmd') && opts.npmEntry) {
-        const entry = path.join(path.dirname(c), 'node_modules', ...opts.npmEntry.split('/'));
-        if (existsSync(entry)) {
-          value = { file: process.execPath, prefixArgs: [entry], display: c };
+        const entry = [opts.npmEntry]
+          .flat()
+          .map((e) => path.join(path.dirname(c), 'node_modules', ...e.split('/')))
+          .find((e) => existsSync(e));
+        if (entry) {
+          value = entry.endsWith('.exe') ? { file: entry, prefixArgs: [], display: c } : { file: process.execPath, prefixArgs: [entry], display: c };
           break;
         }
       }
@@ -101,10 +105,14 @@ export async function resolveCli(
   return value;
 }
 
-/** Claude Code: on PATH, or in the folder its native installer uses, which is not always on PATH. */
+/**
+ * Claude Code: on PATH, or in the folder its native installer uses, which is not always on PATH.
+ * The npm package runs a native claude.exe now, and cli.js in older versions.
+ */
 export function resolveClaudeCli(): Promise<ResolvedCommand | null> {
   return resolveCli('claude', {
     envOverride: 'ABM_CLAUDE_PATH',
+    npmEntry: ['@anthropic-ai/claude-code/bin/claude.exe', '@anthropic-ai/claude-code/cli.js'],
     fallbacks: isWindows ? [path.join(process.env.USERPROFILE ?? homedir(), '.local', 'bin', 'claude.exe')] : [],
   });
 }

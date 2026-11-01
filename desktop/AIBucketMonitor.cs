@@ -835,6 +835,7 @@ namespace AIBucketMonitor
 
         private static readonly object CurrentGate = new object();
         private static Process current;
+        private static bool stopping;
 
         /// <summary>
         /// Starts one of the app's scripts with Windows PowerShell, from the home folder: a working folder in
@@ -875,10 +876,16 @@ namespace AIBucketMonitor
             if (noBrowser || AppEnv.NoBrowserRequested()) args += " -NoBrowser";
             try
             {
-                using (Process p = StartPowerShell(AppEnv.StartScript, args, false))
+                Process started;
+                lock (CurrentGate)
+                {
+                    if (stopping) return -1;
+                    started = StartPowerShell(AppEnv.StartScript, args, false);
+                    current = started;
+                }
+                using (Process p = started)
                 {
                     if (p == null) return -1;
-                    lock (CurrentGate) current = p;
                     try
                     {
                         if (!p.WaitForExit(LauncherLimitMs))
@@ -905,7 +912,8 @@ namespace AIBucketMonitor
 
         /// <summary>
         /// Ends every launcher of this program folder, the one this copy waits on and any left by a copy that
-        /// is gone: each watches this event. Used on Exit and by --exit, so none outlives the app.
+        /// is gone: each watches this event. Used on Exit and by --exit, so none outlives the app, and this
+        /// copy starts no more of them: a click on Open Dashboard may still be waiting for the server.
         /// </summary>
         public static void StopRunning()
         {
@@ -923,6 +931,7 @@ namespace AIBucketMonitor
             }
             lock (CurrentGate)
             {
+                stopping = true;
                 if (current != null) End(current);
             }
         }

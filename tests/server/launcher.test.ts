@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { POWERSHELL, windowsPowerShellEnv } from '../../server/lib/exec.ts';
@@ -25,4 +25,24 @@ describe.runIf(process.platform === 'win32')('the launcher', () => {
     expect(r.status).toBe(1);
     expect(Date.now() - started).toBeLessThan(60000);
   }, 100000);
+
+  // The launcher and the stop script run from the home folder on an installed copy, but the tray and
+  // the server read a relative ABM_DATA_DIR from the program folder. A mismatch makes the launcher
+  // take the running server for a stranger and end it.
+  it('reads a relative data folder from the program folder, as the tray and the server do', () => {
+    const folder = (value: string) => {
+      const r = spawnSync(POWERSHELL, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `. '${path.join(SCRIPTS, 'ServerProcess.ps1')}'; Get-DataFolder`], {
+        cwd: tempDir('abm-cwd-'),
+        encoding: 'utf8',
+        timeout: 30000,
+        windowsHide: true,
+        env: windowsPowerShellEnv({ ABM_DATA_DIR: value }),
+      });
+      return r.stdout.trim();
+    };
+    const absolute = tempDir('abm-data-');
+    expect(folder('mydata')).toBe(path.join(path.dirname(SCRIPTS), 'mydata'));
+    // Real paths: Windows PowerShell gives the long form, and a temporary folder may be a short one (CI).
+    expect(realpathSync.native(folder(absolute))).toBe(realpathSync.native(absolute));
+  }, 40000);
 });

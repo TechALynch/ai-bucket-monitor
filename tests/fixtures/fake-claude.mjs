@@ -7,7 +7,8 @@
 //                               FAKE_CLAUDE_PLAN: the reply's subscription_type (default pro)
 //   `plugin ...`                changes FAKE_CLAUDE_DIR's files the way Claude Code 2.1 does: `plugin uninstall`
 //                               leaves an empty enabledPlugins, `plugin marketplace remove` an empty
-//                               extraKnownMarketplaces, and both fail when there is nothing to remove
+//                               extraKnownMarketplaces, and both fail when there is nothing to remove.
+//                               FAKE_CLAUDE_PLUGIN=fail exits with an error and no message, changing nothing
 // Every stdin message's type/subtype, and whether CLAUDE_CODE_SIMPLE was set, are appended to
 // FAKE_CLAUDE_LOG when that is set.
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -27,6 +28,7 @@ if (args.startsWith('auth status')) {
 }
 
 if (argv[0] === 'plugin') {
+  if (process.env.FAKE_CLAUDE_PLUGIN === 'fail') process.exit(1);
   const file = (name) => path.join(process.env.FAKE_CLAUDE_DIR, name);
   const read = (name) => {
     try {

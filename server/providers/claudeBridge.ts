@@ -198,11 +198,11 @@ function deleteJsonEntry(file: string, name: string, inKey?: string): void {
 /**
  * Removes the plugin and its marketplace with Claude Code's own CLI, then what that leaves behind:
  * `plugin uninstall` keeps an empty `enabledPlugins` and the marketplace, and `marketplace remove`
- * keeps an empty `extraKnownMarketplaces`. Without the CLI (or with `runCli` off) the entries are
- * removed from the files directly, so nothing keeps pointing at this app's folder after an
- * uninstall. Returns an error message, or null on success.
+ * keeps an empty `extraKnownMarketplaces`. The entries are removed from the files directly either
+ * way, so a CLI that is missing, failing or hung (or `runCli` off) doesn't leave anything pointing
+ * at this app's folder after an uninstall.
  */
-export async function removePlugin(config: AppConfig, opts: { runCli: boolean }): Promise<string | null> {
+export async function removePlugin(config: AppConfig, opts: { runCli: boolean }): Promise<void> {
   const file = claudeSettingsPath(config);
   const before = readSettings(file);
   // Empty keys are removed only when this app's entries were there, so a user's own are left alone.
@@ -211,13 +211,7 @@ export async function removePlugin(config: AppConfig, opts: { runCli: boolean })
   const cli = opts.runCli ? await resolveClaudeCli() : null;
   if (cli) {
     const rm = await runCommand(cli, ['plugin', 'uninstall', PLUGIN_ID, '--json'], 60000);
-    if (rm.code !== 0 && !/not installed|not found/i.test(rm.stdout + rm.stderr)) {
-      return `Could not remove the Claude Code plugin: ${(rm.stderr || rm.stdout).trim().slice(0, 300)}`;
-    }
-    const market = await runCommand(cli, ['plugin', 'marketplace', 'remove', MARKETPLACE_NAME], 60000);
-    if (market.code !== 0 && !/not found/i.test(market.stdout + market.stderr)) {
-      return `Could not remove the plugin folder's registration: ${(market.stderr || market.stdout).trim().slice(0, 300)}`;
-    }
+    if (!rm.timedOut) await runCommand(cli, ['plugin', 'marketplace', 'remove', MARKETPLACE_NAME], 60000);
   }
 
   if (ours) {
@@ -243,7 +237,6 @@ export async function removePlugin(config: AppConfig, opts: { runCli: boolean })
   const pluginsDir = path.join(config.claudeConfigDir, 'plugins');
   deleteJsonEntry(path.join(pluginsDir, 'known_marketplaces.json'), MARKETPLACE_NAME);
   deleteJsonEntry(path.join(pluginsDir, 'installed_plugins.json'), PLUGIN_ID, 'plugins');
-  return null;
 }
 
 /** Where Claude Code thinks this app's plugin folder is, or null when it is not registered. */

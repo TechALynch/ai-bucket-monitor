@@ -1,5 +1,5 @@
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync } from 'node:fs';
+import { chmodSync, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -36,13 +36,42 @@ export interface ResolvedCommand {
 const cache = new Map<string, { at: number; value: ResolvedCommand | null }>();
 const CACHE_MS = 5 * 60 * 1000;
 
+/**
+ * Every program called `name` in a PATH folder, in PATH order (Windows). The folders are read from
+ * this process's own environment, which is Unicode: where.exe prints in the console's code page,
+ * so a folder such as C:\Users\José Müller came back garbled and the tool could not be started.
+ * Only absolute folders are searched: an empty or relative entry means the working folder, where a
+ * file dropped by something else would win.
+ */
+function onWindowsPath(name: string): string[] {
+  const extensions = (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => e.startsWith('.'));
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of (process.env.PATH ?? '').split(path.delimiter)) {
+    const folder = entry.trim().replace(/^"(.*)"$/, '$1');
+    if (!folder || !path.isAbsolute(folder)) continue;
+    for (const ext of extensions) {
+      const file = path.join(folder, name + ext);
+      const key = file.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      try {
+        if (statSync(file).isFile()) found.push(file);
+      } catch {
+        /* not in this folder */
+      }
+    }
+  }
+  return found;
+}
+
 function which(name: string): Promise<string[]> {
+  if (isWindows) return Promise.resolve(onWindowsPath(name));
   return new Promise((resolve) => {
-    const cmd = isWindows ? sys('where.exe') : 'which';
-    // "$PATH:" makes where.exe search the PATH folders only. Plain `where name` looks in its working
-    // folder first, so a file dropped there would win.
-    const args = isWindows ? [`$PATH:${name}`] : ['-a', name];
-    execFile(cmd, args, { windowsHide: true, timeout: 5000, cwd: homedir() }, (err, stdout) => {
+    execFile('which', ['-a', name], { windowsHide: true, timeout: 5000, cwd: homedir() }, (err, stdout) => {
       if (err) return resolve([]);
       resolve(
         stdout

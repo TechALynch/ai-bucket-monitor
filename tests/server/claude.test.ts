@@ -424,10 +424,43 @@ describe.runIf(process.platform === 'win32')('finding Claude Code', () => {
     const onPath = path.join(folder, 'claude.exe');
     writeFileSync(onPath, '');
     process.env.PATH = folder;
-    // Real paths: where.exe gives the long form, and the temporary folder may be a short one (CI: RUNNER~1).
+    // Real paths: the temporary folder may be named in its short form (CI: RUNNER~1).
     const found = await resolveClaudeCli();
     expect(found).not.toBeNull();
     expect(realpathSync.native(found!.file)).toBe(realpathSync.native(onPath));
+  });
+
+  // A Windows user folder is named after the person: C:\Users\José Müller. Tools install under it.
+  const PERSON_FOLDERS = ['José Müller', 'Łukasz', 'Иван', '田中'];
+
+  it.each(PERSON_FOLDERS)('finds it on PATH in a folder named %s', async (name) => {
+    rmSync(installed);
+    const folder = path.join(tempDir('abm-path-'), name, '.local', 'bin');
+    mkdirSync(folder, { recursive: true });
+    const onPath = path.join(folder, 'claude.exe');
+    writeFileSync(onPath, '');
+    process.env.PATH = folder;
+    const found = await resolveClaudeCli();
+    expect(found).not.toBeNull();
+    expect(existsSync(found!.file)).toBe(true);
+    expect(realpathSync.native(found!.file)).toBe(realpathSync.native(onPath));
+  });
+
+  it('searches the absolute folders on PATH only, never the working folder', async () => {
+    rmSync(installed);
+    const folder = tempDir('abm-path-');
+    writeFileSync(path.join(folder, 'claude.exe'), '');
+    const cwd = process.cwd();
+    process.chdir(folder);
+    try {
+      for (const value of ['', '.', ';;', `.${path.delimiter}`, path.relative(path.dirname(folder), folder)]) {
+        process.env.PATH = value;
+        clearResolveCache();
+        expect(await resolveClaudeCli(), `PATH=${JSON.stringify(value)}`).toBeNull();
+      }
+    } finally {
+      process.chdir(cwd);
+    }
   });
 
   it('never falls back from ABM_CLAUDE_PATH', async () => {
@@ -459,6 +492,19 @@ describe.runIf(process.platform === 'win32')('finding Claude Code', () => {
       const found = await resolveClaudeCli();
       expect(found?.file).toBe(process.execPath);
       expect(realpathSync.native(found!.prefixArgs[0]!)).toBe(realpathSync.native(file));
+    });
+
+    it.each(PERSON_FOLDERS)("finds the shims in npm's folder under a user folder named %s", async (name) => {
+      rmSync(installed);
+      const folder = path.join(tempDir('abm-npm-'), name, 'AppData', 'Roaming', 'npm');
+      const file = path.join(folder, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+      mkdirSync(path.dirname(file), { recursive: true });
+      for (const shim of ['claude', 'claude.cmd', 'claude.ps1']) writeFileSync(path.join(folder, shim), '');
+      writeFileSync(file, '');
+      process.env.PATH = folder;
+      const found = await resolveClaudeCli();
+      expect(found?.prefixArgs).toEqual([]);
+      expect(realpathSync.native(found!.file)).toBe(realpathSync.native(file));
     });
   });
 

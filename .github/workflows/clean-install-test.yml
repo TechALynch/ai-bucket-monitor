@@ -1,0 +1,118 @@
+# Installs, runs and uninstalls the installer on a clean GitHub-hosted Windows machine, the way a
+# user would. Copyright (c) 2026 AJACE Holdings LLC. MIT License (see LICENSE).
+#
+# The machine has never had the app, Claude Code or Codex on it. The test clicks through Setup's
+# pages and the uninstaller's questions, sets the dashboard up in a browser, installs Claude Code
+# while the app runs, updates the app, and checks what each step left behind
+# (tests/installer/clean-install.ps1). It uses no secrets and reads the repository only, plus one
+# release run's artifact when asked to test that run's installer.
+
+name: Clean-machine install test
+
+on:
+  # A change to the installer, the tray program, the scripts or the Claude Code parts is installed
+  # and removed on a clean machine before it reaches main. The installer is built from the change.
+  pull_request:
+    branches: [main]
+    paths:
+      - installer/**
+      - desktop/**
+      - scripts/**
+      - bridge/**
+      - claude-plugin/**
+      - server/lib/exec.ts
+      - server/providers/claude*.ts
+      - tests/installer/**
+      - .github/workflows/clean-install-test.yml
+  # By hand, before a release is published: for the installer a release run built (the file the
+  # draft release carries), or for an installer built from the chosen branch or tag.
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Release run whose installer to test (its "release-installer" artifact). Empty: build one from this commit.'
+        required: false
+        type: string
+      sha256:
+        description: 'SHA-256 that installer must have (from SHA256SUMS.txt). Empty: not checked.'
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: clean-install-${{ github.event.pull_request.number || github.ref }}-${{ inputs.run_id || 'build' }}
+  cancel-in-progress: true
+
+env:
+  NO_UPDATE_NOTIFIER: '1'
+  npm_config_fund: 'false'
+
+jobs:
+  clean-install:
+    name: Clean install on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # For building the installer and for the browser check. The test takes Node.js off the PATH
+      # before it starts the app, which has to run on the runtime it brought.
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Download the installer the release run built
+        if: ${{ inputs.run_id != '' }}
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if ($env:RELEASE_RUN_ID -notmatch '^\d+$') { throw 'run_id must be a run number.' }
+          gh run download $env:RELEASE_RUN_ID --repo $env:GITHUB_REPOSITORY --name release-installer --dir "$env:RUNNER_TEMP\installer"
+
+      # Unsigned, with the Node.js this job set up. scripts/build-installer.ps1 stages the program
+      # folder and compiles it with the Inno Setup that the runner image carries. Windows PowerShell,
+      # not PowerShell 7: the build scripts are Windows PowerShell scripts, and one started from
+      # PowerShell 7 inherits its module folders and can't load its own commands.
+      - name: Build an installer from this commit
+        if: ${{ inputs.run_id == '' }}
+        shell: powershell
+        run: |
+          $env:ABM_RELEASE_DIR = "$env:RUNNER_TEMP\installer"
+          npm run package
+          if ($LASTEXITCODE -ne 0) { throw "The installer build failed (exit code $LASTEXITCODE)." }
+
+      - name: Install, run and uninstall as a user would
+        shell: powershell
+        env:
+          EXPECTED_SHA256: ${{ inputs.sha256 }}
+        run: |
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\installer" -Filter 'AIBucketMonitor-Setup-*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'No installer to test.' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./tests/installer/clean-install.ps1 -Installer $exe.FullName -ExpectedSha256 "$env:EXPECTED_SHA256" -ExpectedVersion $version -Evidence "$env:RUNNER_TEMP\evidence"
+
+      - name: Upload the evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clean-install-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn

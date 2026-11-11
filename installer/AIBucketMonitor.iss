@@ -111,9 +111,8 @@ Name: "{group}\Reset admin password"; Filename: "{app}\{#MyAppExeName}"; Paramet
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"; Check: WantStartMenuIcons
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
-[Registry]
-; Only when the "Start with Windows" task is ticked; the tray menu's checkbox writes the same value.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyRunValueName}"; ValueData: """{app}\{#MyAppExeName}"" --no-browser"; Flags: uninsdeletevalue; Tasks: startwithwindows
+; "Start with Windows" has no [Registry] entry: the tray menu's switch writes and removes the same
+; value, so what Setup does with it on an update depends on what it is now (ApplyStartWithWindows).
 
 [Run]
 ; Silent updates bring the tray back up if it was running before (without opening a browser tab).
@@ -143,10 +142,17 @@ const
 var
   // A running copy was stopped for this update.
   WasRunning: Boolean;
+  // The program was in the chosen folder before Setup changed anything: this is an update.
+  IsUpdate: Boolean;
+  // The Tasks page has been given its starting state.
+  TasksPageSeen: Boolean;
 
 // "AIBucketMonitor.exe --exit" asks the running copy (if any) to stop its server and exit, then
 // makes sure no node.exe from this program folder is left. Exit code 0: nothing was running.
 // 10: a running copy was stopped. Anything else: something could not be stopped.
+// When Windows can't start the program at all (the file is damaged, or security software blocks
+// it), no copy of it is known to run, and refusing would leave no way to repair or remove the app:
+// Setup and the uninstaller carry on. A copy that does run then shows up as files in use.
 function StopRunningCopy(const AppDir: String; var Stopped: Boolean): Boolean;
 var
   Exe: String;
@@ -159,7 +165,7 @@ begin
     Exit;
   if not Exec(Exe, '--exit', AppDir, SW_HIDE, ewWaitUntilTerminated, Code) then
   begin
-    Result := False;
+    Log(Format('Could not start %s to stop a running copy (%s); carrying on.', [Exe, SysErrorMessage(Code)]));
     Exit;
   end;
   if Code = ExitStoppedRunningCopy then
@@ -290,6 +296,64 @@ begin
   end;
 end;
 
+// True when "Start with Windows" is on for the copy in this folder.
+function RunValuePointsAt(const AppDir: String): Boolean;
+var
+  Data: String;
+begin
+  Result := RegQueryStringValue(HKCU, RunKey, RunValue, Data) and (Pos(Lowercase(AppDir), Lowercase(Data)) > 0);
+end;
+
+// On an update the Tasks page starts from what "Start with Windows" is now, which the tray menu's
+// switch may have changed since, and not from what was ticked at the last install.
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectTasks) and not TasksPageSeen then
+  begin
+    TasksPageSeen := True;
+    if FileExists(AddBackslash(WizardDirValue) + '{#MyAppExeName}') then
+    begin
+      if RunValuePointsAt(WizardDirValue) then
+        WizardSelectTasks('startwithwindows')
+      else
+        WizardSelectTasks('!startwithwindows');
+    end;
+  end;
+end;
+
+function TasksOnCommandLine(): Boolean;
+begin
+  Result := (ExpandConstant('{param:TASKS|*}') <> '*') or (ExpandConstant('{param:MERGETASKS|*}') <> '*');
+end;
+
+// "Start with Windows", after the files are in place.
+//   A first install turns it on when the task is ticked.
+//   An update with the wizard does what the Tasks page ends with (it started from the current state).
+//   A silent update leaves it as it is, unless /TASKS or /MERGETASKS asks for it: it never turns it
+//   off, and never turns it back on because it was ticked at an earlier install.
+procedure ApplyStartWithWindows();
+var
+  App: String;
+  Want, Have: Boolean;
+begin
+  App := ExpandConstant('{app}');
+  Have := RunValuePointsAt(App);
+  Want := WizardIsTaskSelected('startwithwindows');
+  Log(Format('Start with Windows: wanted %d, is %d, update %d, silent %d', [Ord(Want), Ord(Have), Ord(IsUpdate), Ord(WizardSilent)]));
+  if IsUpdate and WizardSilent and not (Want and TasksOnCommandLine()) then
+    Exit;
+  if Want and not Have then
+    RegWriteStringValue(HKCU, RunKey, RunValue, '"' + App + '\{#MyAppExeName}" --no-browser')
+  else if Have and not Want then
+    RegDeleteValue(HKCU, RunKey, RunValue);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    ApplyStartWithWindows();
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Stopped: Boolean;
@@ -298,6 +362,7 @@ begin
   Result := FolderProblem(WizardDirValue);
   if Result <> '' then
     Exit;
+  IsUpdate := FileExists(AddBackslash(WizardDirValue) + '{#MyAppExeName}');
   if not StopRunningCopy(WizardDirValue, Stopped) then
     Result := '{#MyAppName} is still running and could not be stopped.' + #13#10#13#10 +
       'Right-click its icon in the notification area (near the clock), choose Exit, and run Setup again.';
@@ -376,6 +441,7 @@ begin
   DeleteSubfolder(Dir, 'backups');
   DeleteSubfolder(Dir, 'claude');
   DeleteSubfolder(Dir, 'gemini');
+  DeleteSubfolder(Dir, 'grok');
   DeleteSubfolder(Dir, 'wifi');
   DeleteSubfolder(Dir, 'demo');
   DeleteSubfolder(Dir, 'dev');
@@ -384,12 +450,9 @@ end;
 
 // The Run entry is removed only if it points into this program folder.
 procedure RemoveStartWithWindows();
-var
-  Data: String;
 begin
-  if RegQueryStringValue(HKCU, RunKey, RunValue, Data) then
-    if Pos(Lowercase(ExpandConstant('{app}')), Lowercase(Data)) > 0 then
-      RegDeleteValue(HKCU, RunKey, RunValue);
+  if RunValuePointsAt(ExpandConstant('{app}')) then
+    RegDeleteValue(HKCU, RunKey, RunValue);
 end;
 
 // The uninstaller leaves the program folder behind, and still reports success, when Setup didn't

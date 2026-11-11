@@ -8,7 +8,17 @@ import { clearResolveCache, resolveClaudeCli } from '../../server/lib/exec.ts';
 import { invalidateTailscaleStatus } from '../../server/access.ts';
 import { CLAUDE_USAGE_LATCH_KEY, claudeAdapter, clearClaudeAuthCache, clearClaudeUsageCache } from '../../server/providers/claude.ts';
 import { kvGet, kvSet } from '../../server/db.ts';
-import { BRIDGE_SCRIPT, getBridgeState, installBridge, installPlugin, registeredMarketplaceDir, removePlugin, uninstallBridge } from '../../server/providers/claudeBridge.ts';
+import {
+  BRIDGE_SCRIPT,
+  connectClaude,
+  getBridgeState,
+  installBridge,
+  installPlugin,
+  registeredMarketplaceDir,
+  removePlugin,
+  statusLineCanRun,
+  uninstallBridge,
+} from '../../server/providers/claudeBridge.ts';
 import { FIXTURES_DIR, setupAndLogin, startTestServer, tempDir } from '../helpers.ts';
 
 let config: AppConfig;
@@ -123,6 +133,92 @@ describe('status-line bridge installation', () => {
     writeFileSync(settingsFile, '{ "model": "opus", // comment\n}');
     expect(() => installBridge(config)).toThrow(/not valid JSON/);
     expect(readFileSync(settingsFile, 'utf8')).toBe('{ "model": "opus", // comment\n}');
+  });
+
+  it('reads settings saved with a byte-order mark, as Windows PowerShell and some editors save them', () => {
+    const original = { model: 'opus', statusLine: { type: 'command', command: 'echo my-own-line' } };
+    writeFileSync(settingsFile, '﻿' + JSON.stringify(original, null, 2));
+    expect(getBridgeState(config)).toMatchObject({ installed: false, otherStatusLine: true, settingsError: null });
+    expect(installBridge(config).chained).toBe(true);
+    expect(getBridgeState(config).installed).toBe(true);
+    uninstallBridge(config);
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8'))).toEqual(original);
+  });
+});
+
+describe('Connect', () => {
+  const saved = process.env.PATH;
+  const settings = () => (existsSync(settingsFile) ? (JSON.parse(readFileSync(settingsFile, 'utf8')) as Record<string, unknown>) : null);
+  const ours = (s: Record<string, unknown> | null) => /bridge\/claude-statusline\.mjs/.test(String((s?.statusLine as { command?: string } | undefined)?.command ?? ''));
+
+  beforeEach(() => {
+    process.env.FAKE_CLAUDE_DIR = path.dirname(settingsFile);
+  });
+  afterEach(() => {
+    process.env.PATH = saved;
+    delete process.env.FAKE_CLAUDE_DIR;
+    delete process.env.FAKE_CLAUDE_PLUGIN;
+  });
+
+  it('adds the plugin and, with Node.js on PATH, the status line', async () => {
+    expect(await connectClaude(config, { runCli: true })).toEqual({ statusLine: true, chained: false });
+    expect(getBridgeState(config)).toMatchObject({ installed: true, pluginInstalled: true });
+  });
+
+  it("leaves the status line out where its command can't run, so the person's own keeps showing", async () => {
+    const own = { type: 'command', command: 'echo my-own-line' };
+    writeFileSync(settingsFile, JSON.stringify({ statusLine: own }));
+    process.env.PATH = '';
+    expect(await connectClaude(config, { runCli: true })).toEqual({ statusLine: false, chained: false });
+    expect(settings()?.statusLine).toEqual(own);
+    expect(getBridgeState(config)).toMatchObject({ installed: false, pluginInstalled: true, otherStatusLine: true });
+  });
+
+  it('takes back a status line from an earlier Connect that can no longer run, and restores the one before it', async () => {
+    const own = { type: 'command', command: 'echo my-own-line' };
+    writeFileSync(settingsFile, JSON.stringify({ statusLine: own }));
+    expect(await connectClaude(config, { runCli: true })).toEqual({ statusLine: true, chained: true });
+    expect(ours(settings())).toBe(true);
+    process.env.PATH = '';
+    expect(await connectClaude(config, { runCli: true })).toEqual({ statusLine: false, chained: false });
+    expect(settings()?.statusLine).toEqual(own);
+  });
+
+  it.runIf(process.platform === 'win32')('does not count the Node.js the app brought, which is never on a shell\'s PATH', async () => {
+    const appRoot = tempDir('abm-app-');
+    const bundled = path.join(appRoot, 'node');
+    mkdirSync(bundled, { recursive: true });
+    writeFileSync(path.join(bundled, 'node.exe'), '');
+    process.env.PATH = bundled;
+    expect(await statusLineCanRun(appRoot)).toBe(false);
+    const elsewhere = tempDir('abm-nodejs-');
+    writeFileSync(path.join(elsewhere, 'node.exe'), '');
+    process.env.PATH = [bundled, elsewhere].join(path.delimiter);
+    expect(await statusLineCanRun(appRoot)).toBe(true);
+  });
+
+  it('changes nothing when the plugin cannot be installed', async () => {
+    process.env.FAKE_CLAUDE_PLUGIN = 'fail';
+    expect(await connectClaude(config, { runCli: true })).toMatchObject({ error: expect.stringContaining('Could not register the plugin folder') });
+    expect(settings()).toBeNull();
+    const own = { model: 'opus', statusLine: { type: 'command', command: 'echo my-own-line' } };
+    writeFileSync(settingsFile, JSON.stringify(own));
+    expect(await connectClaude(config, { runCli: true })).toHaveProperty('error');
+    expect(settings()).toEqual(own);
+  });
+
+  it('changes nothing when Claude Code is not installed', async () => {
+    process.env.ABM_CLAUDE_PATH = path.join(FIXTURES_DIR, 'missing.mjs');
+    clearResolveCache();
+    expect(await connectClaude(config, { runCli: true })).toEqual({ error: 'Claude Code is not installed.' });
+    expect(settings()).toBeNull();
+  });
+
+  it('stops at a settings file it cannot read, before the plugin step', async () => {
+    writeFileSync(settingsFile, '{ "model": "opus", // comment\n}');
+    await expect(connectClaude(config, { runCli: true })).rejects.toThrow(/not valid JSON/);
+    expect(readFileSync(settingsFile, 'utf8')).toBe('{ "model": "opus", // comment\n}');
+    expect(existsSync(path.join(path.dirname(settingsFile), 'plugins'))).toBe(false);
   });
 });
 

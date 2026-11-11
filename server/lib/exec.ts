@@ -68,6 +68,11 @@ function onWindowsPath(name: string): string[] {
   return found;
 }
 
+/** Every program called `name` that PATH leads to, in PATH order. */
+export function findOnPath(name: string): Promise<string[]> {
+  return which(name);
+}
+
 function which(name: string): Promise<string[]> {
   if (isWindows) return Promise.resolve(onWindowsPath(name));
   return new Promise((resolve) => {

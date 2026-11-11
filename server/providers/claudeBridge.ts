@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { APP_ROOT, dataPaths, ensureDir, type AppConfig } from '../config.ts';
-import { resolveClaudeCli, runCommand } from '../lib/exec.ts';
+import { findOnPath, resolveClaudeCli, runCommand } from '../lib/exec.ts';
 
 // Installs / removes the Claude Code status-line bridge. Claude Code passes a documented JSON
 // payload (including `rate_limits`) to the configured `statusLine` command on stdin; the bridge
@@ -40,9 +40,17 @@ interface StatusLineConfig {
   [key: string]: unknown;
 }
 
+/**
+ * A JSON file's text without the byte-order mark some editors and Windows PowerShell's
+ * `Set-Content -Encoding UTF8` put in front: JSON.parse refuses it, and the file looks fine to its owner.
+ */
+function readJsonText(file: string): string {
+  return readFileSync(file, 'utf8').replace(/^﻿/, '');
+}
+
 function readSettings(file: string): Record<string, unknown> {
   if (!existsSync(file)) return {};
-  const raw = readFileSync(file, 'utf8');
+  const raw = readJsonText(file);
   if (!raw.trim()) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -94,7 +102,7 @@ function backupSettings(config: AppConfig, file: string): string | null {
   // Claude Code may hold credentials in (`env`, the key and credential helpers): those are replaced.
   // A file that isn't valid JSON is copied as it is, so it can still be restored.
   try {
-    const settings = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const settings = JSON.parse(readJsonText(file)) as Record<string, unknown>;
     writeFileSync(dest, `${JSON.stringify(redactSettings(settings), null, 2)}\n`);
   } catch {
     copyFileSync(file, dest);
@@ -185,7 +193,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typ
 function deleteJsonEntry(file: string, name: string, inKey?: string): void {
   if (!existsSync(file)) return;
   try {
-    const json = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const json = JSON.parse(readJsonText(file)) as Record<string, unknown>;
     const holder = inKey ? json[inKey] : json;
     if (!isRecord(holder) || !(name in holder)) return;
     delete holder[name];
@@ -244,7 +252,7 @@ export function registeredMarketplaceDir(config: AppConfig): string | null {
   const file = path.join(config.claudeConfigDir, 'plugins', 'known_marketplaces.json');
   if (!existsSync(file)) return null;
   try {
-    const all = JSON.parse(readFileSync(file, 'utf8')) as Record<string, { installLocation?: string; source?: { path?: string } }>;
+    const all = JSON.parse(readJsonText(file)) as Record<string, { installLocation?: string; source?: { path?: string } }>;
     const entry = all[MARKETPLACE_NAME];
     return entry?.source?.path ?? entry?.installLocation ?? null;
   } catch {
@@ -350,6 +358,45 @@ export function uninstallBridge(config: AppConfig): { backup: string | null; res
     /* ignore */
   }
   return { backup, restored };
+}
+
+/**
+ * Whether the shell that runs a status line will find `node`: some Node.js on PATH other than the
+ * runtime this app brought. An installed copy keeps its own Node.js in its program folder and never
+ * puts it on PATH, so on a PC without Node.js the status-line command cannot start.
+ */
+export async function statusLineCanRun(appRoot: string = APP_ROOT): Promise<boolean> {
+  const own = (path.join(appRoot, 'node') + path.sep).toLowerCase();
+  return (await findOnPath('node')).some((file) => !file.toLowerCase().startsWith(own));
+}
+
+/**
+ * Connect. The plugin comes first: it reads usage in the desktop app and in terminal sessions, and
+ * when it cannot be installed nothing is changed. The status line is an extra for terminal
+ * sessions. Where its command could not run, or the folder paths can't be written into it safely,
+ * it is left out (and one from an earlier Connect is taken back, which restores the status line the
+ * person had before): a command that fails would hide their own status line, which the bridge runs.
+ */
+export async function connectClaude(config: AppConfig, opts: { runCli: boolean }): Promise<{ error: string } | { statusLine: boolean; chained: boolean }> {
+  // An unreadable settings file stops everything here, before anything is changed.
+  readSettings(claudeSettingsPath(config));
+  if (opts.runCli) {
+    const pluginError = await installPlugin();
+    if (pluginError) return { error: pluginError };
+  }
+  let usable = await statusLineCanRun();
+  if (usable) {
+    try {
+      bridgeCommand(config);
+    } catch {
+      usable = false;
+    }
+  }
+  if (!usable) {
+    uninstallBridge(config);
+    return { statusLine: false, chained: false };
+  }
+  return { statusLine: true, chained: installBridge(config).chained };
 }
 
 export interface BridgeWindow {

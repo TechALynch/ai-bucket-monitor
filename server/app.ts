@@ -62,7 +62,7 @@ import { clearResolveCache, openLoginTerminal } from './lib/exec.ts';
 import type { Monitor } from './monitor.ts';
 import { PhoneWatch } from './phoneWatch.ts';
 import type { WifiController } from './wifi.ts';
-import { installBridge, installPlugin, removePlugin, uninstallBridge } from './providers/claudeBridge.ts';
+import { connectClaude, removePlugin, uninstallBridge } from './providers/claudeBridge.ts';
 import { CLAUDE_USAGE_LATCH_KEY, clearClaudeAuthCache, clearClaudeUsageCache } from './providers/claude.ts';
 import { NO_ANSWER_KEY, TURN_LATCH_KEY } from './providers/gemini.ts';
 import { clearGrokCache } from './providers/grok.ts';
@@ -1024,10 +1024,10 @@ export function createApp(deps: AppDeps) {
     let message = 'Monitoring turned on.';
     if (id === 'claude' && !config.fixtureScenario) {
       try {
-        // Status line for terminal sessions, plus the plugin, which also runs in the desktop app.
-        const r = installBridge(config);
-        const pluginError = config.disableProviderProcesses ? null : await installPlugin();
-        if (pluginError) return c.json({ error: pluginError }, 400);
+        // The plugin, which runs in the desktop app and the terminal, plus a status line for terminal
+        // sessions where its command can run.
+        const r = await connectClaude(config, { runCli: !config.disableProviderProcesses });
+        if ('error' in r) return c.json({ error: r.error }, 400);
         message =
           'Claude Code connected (desktop app and terminal). Usage appears after your next Claude Code reply in a newly started session.' +
           (r.chained ? ' Your existing status line still shows.' : '');

@@ -66,16 +66,22 @@ try {
 }
 `;
 
-function runPowerShell(script: string, env: Record<string, string>): Promise<string> {
+// Windows PowerShell writes to a pipe in the console's code page, which has no letters for an
+// adapter called "Беспроводная сеть" or "イーサネット". Its answer is read as UTF-8, so it is asked to write that.
+const UTF8_OUTPUT = 'try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }\n';
+
+/** Runs a Windows PowerShell script and returns the last line it printed. Exported for tests. */
+export function runPowerShell(script: string, env: Record<string, string>): Promise<string> {
   return new Promise((resolve) => {
-    const child = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    const child = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(UTF8_OUTPUT + script, 'utf16le').toString('base64')], {
       cwd: homedir(),
       env: windowsPowerShellEnv(env),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
-    child.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d: string) => (out += d));
     const timer = setTimeout(() => child.kill(), 60000);
     child.on('close', () => {
       clearTimeout(timer);

@@ -62,7 +62,7 @@ import { clearResolveCache, openLoginTerminal } from './lib/exec.ts';
 import type { Monitor } from './monitor.ts';
 import { PhoneWatch } from './phoneWatch.ts';
 import type { WifiController } from './wifi.ts';
-import { getBridgeState, installBridge, installPlugin, removePlugin, uninstallBridge } from './providers/claudeBridge.ts';
+import { installBridge, installPlugin, removePlugin, uninstallBridge } from './providers/claudeBridge.ts';
 import { CLAUDE_USAGE_LATCH_KEY, clearClaudeAuthCache, clearClaudeUsageCache } from './providers/claude.ts';
 import { NO_ANSWER_KEY, TURN_LATCH_KEY } from './providers/gemini.ts';
 import { clearGrokCache } from './providers/grok.ts';
@@ -83,7 +83,9 @@ export const SESSION_COOKIE = 'abm_session';
 export const REMOTE_REFRESH_COOLDOWN_MS = 60 * 1000;
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-const LOCAL_PATH = /\b[A-Za-z]:\\[^\r\n"]*/g;
+// A drive path written with either kind of slash (C:\Users\…, C:/Users/…, and so file:///C:/…),
+// or a network path (\\server\share\…), up to the end of its line.
+const LOCAL_PATH = /\b[A-Za-z]:[\\/][^\r\n"]*|\\\\[^\\/\s"]+\\[^\r\n"]*/g;
 
 /**
  * What other devices see of the provider accounts and this PC's folders: e-mail addresses only
@@ -975,7 +977,11 @@ export function createApp(deps: AppDeps) {
     const before = getSettings(db);
     const result = updateSettings(db, body);
     if (typeof result === 'string') return c.json({ error: result }, 400);
-    if (!before.monitoringEnabled && result.monitoringEnabled) void monitor.refreshAll(false);
+    if (!before.monitoringEnabled && result.monitoringEnabled) {
+      // From another device, switching monitoring back on is one more way to start provider checks,
+      // so it keeps the limit that device's Refresh has.
+      void (isDirectLocalRequest(c, config.port) ? monitor.refreshAll(false) : monitor.refreshAll(true, REMOTE_REFRESH_COOLDOWN_MS));
+    }
     for (const id of PROVIDER_IDS) {
       if (before.providers[id].enabled !== result.providers[id].enabled) {
         log.info(`${id} monitoring turned ${result.providers[id].enabled ? 'on' : 'off'} (a switch in the dashboard on this PC)`);
@@ -1099,8 +1105,6 @@ export function createApp(deps: AppDeps) {
             : `A terminal window opened running "${command}". Finish signing in with your browser, then press Refresh.`,
     });
   });
-
-  app.get('/api/providers/claude/bridge', (c) => c.json(getBridgeState(config)));
 
   // Manual entries (clearly labeled values the user types in).
   app.get('/api/manual', (c) => c.json({ entries: listManualEntries(db) }));

@@ -130,7 +130,13 @@ describe('what other devices see and can start', () => {
         unsupported: [],
         links: [],
         error: null,
-        sourceDetails: [{ label: 'Codex CLI', value: CLI_PATH }],
+        sourceDetails: [
+          { label: 'Codex CLI', value: CLI_PATH },
+          // The same folder as other programs write it: with forward slashes, as a file address, on a network share.
+          { label: 'Config', value: 'C:/Users/someone/.codex/config.toml' },
+          { label: 'Last error', value: 'Error: boom\n    at file:///C:/Users/someone/AppData/Roaming/npm/x.js:1:1' },
+          { label: 'Share', value: '\\\\nas\\someone\\codex' },
+        ],
       };
     },
   };
@@ -161,6 +167,27 @@ describe('what other devices see and can start', () => {
     expect(theirs).not.toContain('someone\\\\AppData');
     expect(theirs).not.toContain(JSON.stringify(p.config.dataDir).slice(1, -1));
     expect(theirs).toContain('(a folder on the laptop)');
+    // Whichever way a path is written, the account's folder name does not leave the PC.
+    expect(mine).toContain('C:/Users/someone/.codex');
+    expect(mine).toContain('nas\\\\someone');
+    expect(theirs).not.toContain('someone');
+    // Links are not paths.
+    expect(theirs).toContain('https://');
+  });
+
+  it('gives another device no local path from any page it can read', async () => {
+    const { laptop, call } = await phone(p);
+    await laptop.post('/api/refresh', {});
+    const pages = ['/api/dashboard', '/api/sources', '/api/settings', '/api/access', '/api/sessions', '/api/alerts', '/api/history', '/api/activity', '/api/summary/weekly', '/api/manual', '/api/session'];
+    for (const page of pages) {
+      const res = await call('GET', page);
+      expect(res.status, page).toBe(200);
+      expect(res.body, page).not.toMatch(/[A-Za-z]:[\\/]{1,2}Users|\\\\AppData|\.claude/);
+      expect(res.body, page).not.toContain(JSON.stringify(p.config.dataDir).slice(1, -1));
+    }
+    // The address that used to answer with the path of Claude Code's settings file is gone, for everyone.
+    expect((await call('GET', '/api/providers/claude/bridge')).status).toBe(404);
+    expect((await laptop.get('/api/providers/claude/bridge')).status).toBe(404);
   });
 
   it('can press Refresh, but starts a provider check at most once a minute', async () => {
@@ -176,6 +203,28 @@ describe('what other devices see and can start', () => {
     vi.setSystemTime(Date.now() + 61_000);
     await call('POST', '/api/refresh');
     expect(checks).toBe(3);
+  });
+
+  it('keeps that limit when a device that may make changes switches monitoring off and on', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { laptop, call } = await phone(p);
+    expect((await laptop.post('/api/access/remote-edits', { enabled: true, currentPassword: PASSWORD })).status).toBe(200);
+    const offAndOn = async (put: (body: unknown) => Promise<{ status: number }>) => {
+      expect((await put({ monitoringEnabled: false })).status).toBe(200);
+      expect((await put({ monitoringEnabled: true })).status).toBe(200);
+      // The check it may have started runs after the answer is sent.
+      await new Promise((r) => setTimeout(r, 50));
+    };
+    const fromPhone = (body: unknown) => call('PUT', '/api/settings', body);
+    for (let i = 0; i < 5; i += 1) await offAndOn(fromPhone);
+    expect(checks).toBe(1);
+    vi.setSystemTime(Date.now() + 61_000);
+    await offAndOn(fromPhone);
+    expect(checks).toBe(2);
+    // On the laptop itself the switch starts a check every time, as before.
+    await offAndOn((body) => laptop.put('/api/settings', body));
+    await offAndOn((body) => laptop.put('/api/settings', body));
+    expect(checks).toBe(4);
   });
 });
 

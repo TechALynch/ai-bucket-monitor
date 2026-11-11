@@ -103,7 +103,7 @@ None is required. The app never reads a `.env` file by itself; set variables in 
 - The UI talks only to `/api/*` on its own origin (`src/lib/api.ts`). Types shared with the server are in `shared/types.ts`; the UI imports them with `import type`, and a few formatting helpers (`src/lib/format.ts`) are used by the command-line tool as well.
 - Provider adapters are pure-ish: they take an `AdapterContext`, run the official tool, and return an `AdapterResult`. Scheduling, staleness and history are the monitor's job. See "Adding a provider adapter" in [../CONTRIBUTING.md](../CONTRIBUTING.md).
 - The database layer opens `monitor.db` with a journal safety check and runs the migrations in `server/db.ts` in order. To change the schema, append a migration; never edit one that has shipped.
-- Writes to the Claude Code `settings.json` always back it up first, write atomically, and refuse to touch a file that is not valid JSON.
+- Writes to the Claude Code `settings.json` always back it up first, write atomically, and refuse to touch a file that is not valid JSON (a byte-order mark at its start is ignored).
 
 ## Debugging
 

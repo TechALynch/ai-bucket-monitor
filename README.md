@@ -8,7 +8,7 @@ Developed by **AJACE Holdings LLC**. Not affiliated with, endorsed by or sponsor
 
 *Every screenshot in this file is a real capture of the running app in demo mode, which shows labeled test data instead of anyone's account. See [Dashboard screenshots](#dashboard-screenshots).*
 
-> **Status: 1.0.0-beta.8 is being prepared, not published yet.** The first release will be a beta (a pre-release for testing). There is no public release, and the installer is not code-signed, so Windows SmartScreen or Smart App Control may warn about it or block it, especially after it has been downloaded. See [Releases](#releases).
+> **Status: beta.** 1.0.0-beta.9 is the first public release, a pre-release for testing: expect rough edges, and please report them. The installer is not code-signed, so Windows SmartScreen or Smart App Control may warn about it or block it, especially after it has been downloaded. See [Releases](#releases).
 
 **Contents:** [Overview](#overview) · [Features](#features) · [Providers](#supported-ai-providers) · [Automatic vs manual](#automatic-versus-manual-tracking) · [Screenshots](#dashboard-screenshots) · [Install](#installation) · [Setup](#initial-setup) · [Connect providers](#provider-authentication) · [Monitoring](#usage-monitoring) · [History](#historical-activity) · [Credits](#credits-tracking) · [Notifications](#notifications) · [Phone](#mobile-access) · [Tailscale](#tailscale-remote-access) · [Security](#security-and-privacy) · [Troubleshooting](#troubleshooting) · [FAQ](#frequently-asked-questions) · [Build](#build-from-source) · [Help and feedback](#help-bug-reports-and-feature-requests) · [Contributing](#contributing) · [License](#licensing) · [Releases](#releases) · [Report a vulnerability](#security-reporting)
 
@@ -140,13 +140,13 @@ Windows 11 (64-bit) is the supported and tested platform. The installer also acc
 
 ### Windows installer
 
-The installer is built by the repository's release pipeline (see [Releases](#releases)). No installer has been published yet, and it will not be code-signed unless a publisher certificate is configured, so **Windows SmartScreen will show an "unrecognized app" warning for a downloaded copy** (and Smart App Control, if it is on, may block it). Until a release exists, [build the installer yourself](#build-the-installer) or [run from source](#run-from-source). Once one is published, [Troubleshooting](#troubleshooting) explains how to check the download and get past the SmartScreen warning.
+The installer is built by the repository's release pipeline and published on the [Releases page](https://github.com/TechALynch/ai-bucket-monitor/releases) (see [Releases](#releases)). It is not code-signed unless a publisher certificate was configured for that release, and its release notes say which, so **Windows SmartScreen will show an "unrecognized app" warning for a downloaded copy** (and Smart App Control, if it is on, may block it). [Troubleshooting](#troubleshooting) explains how to check the download and get past the SmartScreen warning. You can also [build the installer yourself](#build-the-installer) or [run from source](#run-from-source).
 
 The installer:
 
 - installs for your account only, with no administrator rights, into `%LOCALAPPDATA%\Programs\AI Bucket Monitor`;
 - includes its own Node.js runtime, so you install nothing else;
-- offers a desktop shortcut and, off by default, **Start with Windows** (starts the app when you sign in to Windows);
+- offers a desktop shortcut and, off by default, **Start with Windows** (starts the app when you sign in to Windows; an update keeps it as you last set it, in Setup or in the tray menu);
 - keeps your settings and history when you update (they live in `%LOCALAPPDATA%\AIBucketMonitor`, outside the program folder);
 - stops a running copy before an update or uninstall, and restarts it after a silent update;
 - on uninstall, **keeps your data by default**. It asks before deleting it, and a silent uninstall deletes it only with `/DELETEDATA=1`. A data folder you chose yourself with `ABM_DATA_DIR` is always kept;
@@ -154,7 +154,7 @@ The installer:
 
 To update: press **Settings → About → Check for updates**. It contacts GitHub only when you press it, and only to compare version numbers. Then run the newer installer over the old one.
 
-To remove the app, use Windows **Settings → Apps**. The uninstaller does not undo changes made outside its own folders, so first open the dashboard on the PC, turn off **phone access** (otherwise Tailscale keeps forwarding to the dashboard's port) and press **Disconnect** on the Claude card (otherwise the status line and plugin added to Claude Code stay behind and point at the removed folder). If you turned on Wi-Fi access and allowed Node.js through Windows Firewall, Windows keeps those rules (named **Node.js JavaScript Runtime**, for the app's `node\node.exe`); removing them needs administrator rights: **Windows Security → Firewall & network protection → Advanced settings → Inbound Rules**.
+To remove the app, use Windows **Settings → Apps**. The uninstaller does not undo changes made outside its own folders, so first open the dashboard on the PC, turn off **phone access** (otherwise Tailscale keeps forwarding to the dashboard's port) and press **Disconnect** on the Claude card (otherwise the plugin and any status line added to Claude Code stay behind and point at the removed folder). If you turned on Wi-Fi access and allowed Node.js through Windows Firewall, Windows keeps those rules (named **Node.js JavaScript Runtime**, for the app's `node\node.exe`); removing them needs administrator rights: **Windows Security → Firewall & network protection → Advanced settings → Inbound Rules**.
 
 Silent install for scripts: `AIBucketMonitor-Setup-<version>.exe /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /TASKS=""`
 
@@ -201,7 +201,7 @@ No provider has reviewed or approved this app, and some providers' terms restric
 ### Claude
 
 1. Install [Claude Code](https://claude.com/claude-code) and sign in with your Claude plan.
-2. Press **Connect Claude Code** on the Claude card. It installs a small Claude Code plugin and a status-line command that record only your usage percentages, their reset times and the Claude Code version number.
+2. Press **Connect Claude Code** on the Claude card. It installs a small Claude Code plugin and, when Node.js is on your PATH, a status-line command for terminal sessions (the copy bundled with this app doesn't count: it is never on PATH). They record only your usage percentages, their reset times and the Claude Code version number. The plugin works in the desktop app and the terminal either way.
 3. For live numbers at any time, and per-model weekly limits and usage credits, make sure the `claude` command itself is signed in. The card offers **Sign in to Claude Code**, which runs `claude auth login`.
 
 The Claude desktop app keeps its own sign-in, so the `claude` command can be signed out while the app works. That is what the sign-in button fixes. The live check sends only control requests and never a prompt, so it uses none of your limits. It pauses itself if a check ever shows model use.
@@ -312,7 +312,7 @@ There are two ways to open the dashboard on a phone or tablet. Both are **off un
 
 **Add it to your home screen:** on the phone, choose **Add to Home Screen** (Safari's Share menu on iPhone, Chrome's menu on Android). It opens full screen with its own icon. It still needs the PC to be reachable, and it does not cache your usage offline.
 
-**Other devices are view-only by default.** A phone can view usage, refresh and dismiss alerts. View-only is not "no information": a signed-in phone can still read all your usage data, the account email and plan the provider tools report, the data-source details (which include file paths such as your Windows user folder), and download the CSV export. It cannot change settings or manual values, unless you turn on **Other devices can change things** on the PC, with your password. Changing the password, signing out devices, deleting history, connecting providers and everything that runs a program stay PC-only whatever you choose. The list of signed-in devices, with a **Sign out** button for each, is under **Settings → Access → Devices**.
+**Other devices are view-only by default.** A phone can view usage, refresh and dismiss alerts. View-only is not "no information": a signed-in phone can still read all your usage data and plan names, the provider account e-mail in part (first letter and domain), the data-source details (file paths on the PC are replaced), and download the CSV export. It cannot change settings or manual values, unless you turn on **Other devices can change things** on the PC, with your password. Changing the password, signing out devices, deleting history, connecting providers and everything that runs a program stay PC-only whatever you choose. The list of signed-in devices, with a **Sign out** button for each, is under **Settings → Access → Devices**.
 
 **Home Wi-Fi setup:** **Settings → Access → Turn on Wi-Fi access**, confirm with your password, and scan the QR code on a phone on the same Wi-Fi. If Windows asks, allow Node.js on **Private networks**. The phone warns that the certificate is not trusted, because the PC made it itself instead of getting it from a certificate authority. That warning is expected here, but don't just click through it: continue only if the certificate's SHA-256 fingerprint matches the one shown in Settings on the PC, and stop if it doesn't. The browser keeps marking the address as not fully trusted; for a normal padlock, use Tailscale. It uses HTTPS port 4843. **Wi-Fi access stays on, and starts again whenever the app starts, until you turn it off**, on whatever private network the PC is connected to at the time (Wi-Fi or Ethernet). Turning it off closes the port and signs out the devices. Turn it off before you take the PC onto public or shared Wi-Fi; some shared networks also isolate devices from each other. Details: [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md).
 
@@ -395,7 +395,7 @@ Cloudflare Tunnel was evaluated and is not offered ([docs/REMOTE-ACCESS.md](docs
 - Sessions use `HttpOnly`, `SameSite=Strict` cookies (and `Secure` over HTTPS), plus a CSRF token and Origin checks on every change. They are stored hashed and end when the password changes.
 - A strict Content-Security-Policy, no framing, no referrer.
 - A session works only on the kind of connection it was made on, and the browser must show a second token, kept per site, with every request. A session cookie that leaks to another program on your PC is useless on its own.
-- Other devices are view-only by default. Connecting providers, signing in, turning access on or off and every other action that starts a program are refused from them.
+- Other devices are view-only by default. Connecting providers, signing in, turning access on or off and every other action that starts a program are refused from them, apart from the read-only checks that Refresh and Settings already trigger.
 - The launcher and tray check that the server on the port really is the one your account started, with a challenge only that server can answer, before they send it a token or open a setup link.
 - Read-only provider checks run without a shell, with fixed arguments. Actions that change something run only when you press the button on the PC itself. [SECURITY.md](SECURITY.md) lists the programs the server and the tray app run.
 
@@ -410,7 +410,7 @@ Cloudflare Tunnel was evaluated and is not offered ([docs/REMOTE-ACCESS.md](docs
 | `gemini\` | The last Antigravity CLI output (email addresses removed), and an empty working folder for its checks |
 | `grok\` | An empty working folder for Grok CLI checks (nothing from the CLI is saved there) |
 | `wifi\` | The home Wi-Fi certificate, its private key and that key's passphrase; created the first time you turn Wi-Fi access on and kept until you delete the folder |
-| `backups\` | Copies of your Claude Code `settings.json` made before each change (these hold whatever else is in that file), and database backups |
+| `backups\` | Copies of your Claude Code `settings.json` made before each change (these hold whatever else is in that file, with the values of `env` and the credential helpers replaced), and database backups |
 | `logs\` | Server and tray logs |
 | `runtime\` | Per-start tokens: they prove the server's identity to the launcher, let the tray and scripts stop it, and let the launcher sign you in without a password when that mode is on |
 | `setup-code.txt` | The first-run setup code, until you create your password |
@@ -518,14 +518,14 @@ Claude, ChatGPT, Codex, Gemini, Antigravity, Grok, xAI and Tailscale are tradema
 
 ## Releases
 
-**No release has been published yet.** The first one is planned as **1.0.0-beta.8**, a pre-release: expect rough edges, and please report them (see [Help, bug reports and feature requests](#help-bug-reports-and-feature-requests)). (1.0.0-beta.1 to beta.7 were prepared but never published; beta.8 replaces them.) The changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the draft notes are in [docs/releases/v1.0.0-beta.8.md](docs/releases/v1.0.0-beta.8.md).
+**1.0.0-beta.9 is the first public release**, a pre-release: expect rough edges, and please report them (see [Help, bug reports and feature requests](#help-bug-reports-and-feature-requests)). Download it from the [Releases page](https://github.com/TechALynch/ai-bucket-monitor/releases). (1.0.0-beta.1 to beta.8 were prepared but never published; beta.9 replaces them.) The changes are recorded in [CHANGELOG.md](CHANGELOG.md), and the release notes are in [docs/releases/v1.0.0-beta.9.md](docs/releases/v1.0.0-beta.9.md).
 
-Releases are built by a GitHub Actions workflow from a version tag, and only ever as a **draft** that a person reads and publishes by hand. Each release is intended to contain:
+Releases are built by a GitHub Actions workflow from a version tag, and only ever as a **draft** that a person reads and publishes by hand. Each release contains:
 
 - `AIBucketMonitor-Setup-<version>.exe`, the Windows installer;
 - `SHA256SUMS.txt`, to check the download;
 - an SPDX software bill of materials for the dependency tree;
-- build-provenance attestations, once the repository is public. Verify them with `gh attestation verify <file> --repo TechALynch/ai-bucket-monitor`.
+- build-provenance attestations. Verify them with `gh attestation verify <file> --repo TechALynch/ai-bucket-monitor`.
 
 The installer is **unsigned** unless a code-signing certificate is configured for the release. The maintainer states in the release notes which it is ([docs/RELEASING.md](docs/RELEASING.md)), and the build run's summary records it. Do not treat an unsigned installer as verified: compare its SHA-256 with `SHA256SUMS.txt`. The full procedure is in [docs/RELEASING.md](docs/RELEASING.md).
 

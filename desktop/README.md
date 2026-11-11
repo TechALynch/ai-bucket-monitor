@@ -110,4 +110,9 @@ other programs. Settings and history live in `%LOCALAPPDATA%\AIBucketMonitor`, o
 so updates keep them; the uninstaller keeps them unless asked (the prompt defaults to No; a silent
 uninstall keeps them unless `/DELETEDATA=1` is passed).
 
+On an update the Start with Windows box starts from what the tray menu's switch is now, and a silent update
+leaves the switch as it is unless `/TASKS` or `/MERGETASKS` asks for it. When `AIBucketMonitor.exe` is there
+but Windows cannot start it (a damaged file, or one blocked by security software), Setup and the uninstaller
+carry on instead of refusing, so the app can be repaired or removed.
+
 Silent install, for scripts: `AIBucketMonitor-Setup-<version>.exe /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /TASKS=""`

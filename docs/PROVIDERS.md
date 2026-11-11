@@ -37,7 +37,7 @@ Unsupported methods are deliberately not used: this app never calls a provider's
 2. **Plugin (Experimental).** `claude-plugin/ai-bucket-monitor-usage` listens for Claude Code's `session.measure` event and records the usage figures Claude Code has already computed. It runs in the Claude desktop app as well as terminals. It depends on Claude Code's plugin hook modules, which Claude Code's own `claude plugin test` command describes as early access.
 3. **Status line (Supported).** `bridge/claude-statusline.mjs` is run by Claude Code as its status line, receives Claude Code's documented status-line JSON, and keeps only `rate_limits`. It works in terminal sessions only; the desktop app does not run status lines.
 
-Connect (on the Claude card, from this PC) installs the plugin and the status line. The live check needs only the `claude` command signed in; the card offers **Sign in to Claude Code** (`claude auth login`) when it is not.
+Connect (on the Claude card, from this PC) installs the plugin and, when a Node.js other than the app's own is on PATH, the status line: its command runs `node`, and the installed app never puts its own Node.js on PATH. If Claude Code is missing, Connect changes nothing. The live check needs only the `claude` command signed in; the card offers **Sign in to Claude Code** (`claude auth login`) when it is not.
 
 ### Buckets
 
@@ -74,7 +74,7 @@ Not shown, on purpose: the Opus-only and third-party-app weekly rows, which Clau
 
 ## OpenAI (Codex and ChatGPT Work)
 
-**What is read:** your ChatGPT plan's Codex limits, through the Codex CLI's official `app-server` protocol (JSON-RPC over stdio), using Codex's own ChatGPT sign-in. **Status: Experimental**: OpenAI documents the `account/read` and `account/rateLimits/read` methods and the default stdio transport, but describes the `app-server` command itself as experimental and not supported for production workloads.
+**What is read:** your ChatGPT plan's Codex limits, through the Codex CLI's official `app-server` protocol (JSON-RPC over stdio), using Codex's own ChatGPT sign-in. **Status: Experimental**: OpenAI documents the `account/read` and `account/rateLimits/read` methods and the default stdio transport, but labels the `app-server` command itself Experimental, which it defines as unstable and something it may remove or change.
 
 ### Methods used
 

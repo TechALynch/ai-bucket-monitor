@@ -20,7 +20,7 @@ Related pages: [ARCHITECTURE.md](ARCHITECTURE.md), [PROVIDERS.md](PROVIDERS.md),
 | Codex usage check | `codex app-server`, the official tool, reads your Codex limits from OpenAI with its own ChatGPT sign-in. Codex tells OpenAI that the client is AI Bucket Monitor (its name and version) | At your refresh interval (default 5 minutes, at least 2) | The app's timer, or Refresh | Turn OpenAI monitoring off in Settings |
 | Antigravity usage check (optional, off by default) | `agy`, the official tool, reads quotas and credits from Google with its own sign-in | Only once you turn Gemini on: at your refresh interval, but never more often than every 10 minutes (Refresh can run it sooner) | The app's timer, or Refresh | Leave Gemini off (the default), or turn it off again in Settings |
 | Grok usage check (optional, off by default) | `grok agent stdio`, xAI's official CLI, reads your subscription's usage pool from xAI (`cli-chat-proxy.grok.com`) with its own grok.com sign-in. This app sends it only `initialize` and the `x.ai/billing` request, never a prompt. The CLI tells xAI its own version; the app runs it with `GROK_TELEMETRY_ENABLED=0`, and what else the CLI contacts on start (such as its own update check) is the CLI's behaviour | At your refresh interval, but never more often than every 5 minutes, and only after you turn Grok on | The app's timer, or Refresh | Turn Grok monitoring off in Settings |
-| Provider sign-in | A visible terminal runs the provider's own `claude auth login` or `codex login`. For Gemini, it runs Google's official installer script (`install.ps1` from `antigravity.google`, downloaded by your own PowerShell, in a terminal you can read) and then `agy`. For Grok, it runs xAI's official installer script (`install.ps1` from `x.ai`) if `grok` is not found, and then `grok login`. | Only when you press the sign-in or setup button on the PC | You | Do not press it |
+| Provider sign-in | A visible terminal runs the provider's own `claude auth login` or `codex login`. For Gemini, it runs Google's official installer script (`install.ps1` from `antigravity.google`, downloaded by your own PowerShell, in a terminal you can read) if `agy` is not found, and then `agy`. For Grok, it runs xAI's official installer script (`install.ps1` from `x.ai`) if `grok` is not found, and then `grok login`. | Only when you press the sign-in or setup button on the PC | You | Do not press it |
 | Claude Code connection | The app runs Claude Code's own `claude plugin marketplace add` (with a folder on your PC) and `claude plugin install`. What Claude Code itself contacts while doing that is Claude Code's behaviour, not this app's. | When you press Connect or Disconnect on the PC, and at startup if the app folder has moved and the old one is gone (it then re-registers its own plugin folder) | You, or the startup repair | Do not press it |
 | Phone access over Tailscale | Your browser traffic between your phone and PC travels over your Tailscale network, which Tailscale encrypts. Tailscale's own services take part in connecting your devices and in HTTPS certificates for your tailnet name, as with any Tailscale use; that is governed by Tailscale's terms and privacy policy, not this project's. Turning on HTTPS certificates makes Tailscale publish the PC's machine name and tailnet name in public certificate-transparency logs | Only after you turn phone access on | You | Turn phone access off (see [REMOTE-ACCESS.md](REMOTE-ACCESS.md)) |
 | Home Wi-Fi access | Traffic between a device on your network and your PC, over HTTPS. Does not leave your local network. | Only after you turn Wi-Fi access on | You | Turn Wi-Fi access off |
@@ -40,7 +40,7 @@ A search of `server/`, `src/`, `bridge/`, `claude-plugin/`, `shared/`, `index.ht
 | `chatgpt.com`, `developers.openai.com`, `platform.openai.com` | Links: Codex usage dashboard, Codex install and pricing pages, API usage. |
 | `gemini.google.com`, `support.google.com`, `one.google.com`, `aistudio.google.com`, `antigravity.google` | Links: Gemini app, usage-limit help, Google One AI activity, AI Studio limits, Antigravity docs and plans. `antigravity.google/cli/install.ps1` is also the installer the Gemini setup button runs in your terminal. |
 | `grok.com`, `docs.x.ai`, `console.x.ai`, `x.ai` | Links: Grok's usage settings, the Grok usage FAQ and plan pages, Grok CLI install instructions, xAI API usage in the console (`console.x.ai/team/default/usage`). `x.ai/cli/install.ps1` is also the installer the Grok setup button runs in your terminal. The Grok CLI itself contacts `cli-chat-proxy.grok.com`; that host is not in this app's source. |
-| `tailscale.com`, `login.tailscale.com` | A download link, and Tailscale's own "enable Serve" link, shown only when Tailscale itself returns one. |
+| `tailscale.com`, `login.tailscale.com` | A download link, and a link to your Tailscale DNS settings (`login.tailscale.com/admin/dns`), shown next to Tailscale's own "enable Serve" link, only when Tailscale itself returns one. |
 | `www.w3.org`, `schemas.microsoft.com` | XML namespace names inside `public/favicon.svg` and `desktop/AIBucketMonitor.manifest`. They identify file formats and are never requested. |
 
 No host belongs to AJACE Holdings LLC. The server code contains no HTTP client other than the update check. The dashboard's only network calls are to the server it was loaded from (`connect-src 'self'`).
@@ -48,15 +48,15 @@ No host belongs to AJACE Holdings LLC. The server code contains no HTTP client o
 How to repeat the check:
 
 ```
-git grep -nE "https?://" -- server src bridge claude-plugin shared index.html public desktop
+git grep -nE "https?://" -- server src bridge claude-plugin shared index.html public desktop ":(exclude)desktop/node-LICENSE.txt"
 git grep -nE "\bfetch\b|node:https?|XMLHttpRequest|WebSocket|sendBeacon|WebRequest|HttpClient" -- server src bridge claude-plugin shared desktop
 ```
 
-The second command should find the dashboard's same-origin `fetch` calls in `src/lib/`, the loopback `http` calls in `server/cli/aiusage.ts`, the HTTPS listener in `server/wifi.ts`, the update check in `server/updates.ts`, the tray host's request to `127.0.0.1` in `desktop/AIBucketMonitor.cs`, and a few unrelated matches (`app.fetch` handler names and a `sec-fetch-site` header check).
+The first command leaves out `desktop/node-LICENSE.txt`, the Node.js license text, which names dozens of unrelated addresses. The second command should find the dashboard's same-origin `fetch` calls in `src/lib/`, the loopback `http` calls in `server/cli/aiusage.ts`, the HTTPS listener in `server/wifi.ts`, the update check in `server/updates.ts`, the tray host's request to `127.0.0.1` in `desktop/AIBucketMonitor.cs`, and a few unrelated matches (`app.fetch` handler names and a `sec-fetch-site` header check).
 
 ## What is never sent to the publisher or anyone else
 
-(Your readings, history, settings, account email and plan reach your other devices only if you turn on phone or Wi-Fi access and sign in there, including a CSV export downloaded on that device.)
+(Your readings, history, settings, account e-mail (in part) and plan reach your other devices only if you turn on phone or Wi-Fi access and sign in there, including a CSV export downloaded on that device.)
 
 - Your usage readings, history, settings and manual values.
 - Your dashboard password, its hash, session tokens, the setup code and the local tokens.
@@ -77,15 +77,15 @@ The second command should find the dashboard's same-origin `fetch` calls in `src
 | Manual values | `monitor.db` | Only what you typed. |
 | Claude readings from the plugin and status line | `claude\rate-limits.json` | Usage percentages, reset times and the Claude Code version. Nothing else from Claude Code's payload. |
 | Your previous Claude status line | `claude\previous-statusline.json` | Saved so it can be chained and restored. |
-| Copies of your Claude `settings.json` | `backups\claude-settings-<timestamp>.json` (newest 10) | Made before each change. They can contain whatever else is in that file. |
-| Database backups | `backups\monitor-auto-<date>.db` (newest 7), `monitor-<timestamp>.db` from `npm run backup` | Contain everything in `monitor.db`. |
+| Copies of your Claude `settings.json` | `backups\claude-settings-<timestamp>.json` (newest 10) | Made before each change. They can contain whatever else is in that file, with the values of `env` and the credential helpers replaced. |
+| Database backups | `backups\monitor-auto-<date>.db` (newest 7), `monitor-<timestamp>.db` from `npm run backup` | Contain everything in `monitor.db` except sessions and sign-in lockouts, with home Wi-Fi access, changes from other devices and no-password mode set to off. |
 | Wi-Fi certificate and its key | `wifi\` | Only if you turned Wi-Fi access on. |
 | Last Antigravity CLI output | `gemini\last-agy-output.json` | Email addresses removed. |
 | Runtime tokens and process id | `runtime\` | Removed when the server stops. |
 | First-run setup code | `setup-code.txt` | Removed after the password is created. |
 | Logs | `logs\server.log`, `server.err.log`, `startup-error.log`, `tray.log` (the tray app) | Provider errors and events, with token-shaped strings and e-mail addresses removed from provider errors. Failed sign-ins and lockouts, with where they came from and never what was typed. Never your password or the setup code. When phone access waits for Tailscale's approval, the Tailscale account in part (first letter and domain). |
 | When the status line last ran | `claude\statusline-last-run.json` | Time of the last run, whether rate limits were present, and the Claude Code version. |
-| Claude Code settings changes | `~/.claude/settings.json` (a `statusLine` entry, `enabledPlugins` and `extraKnownMarketplaces`), the plugin registration under `~/.claude/plugins` | Only after you press Connect. Disconnect restores your status line, and removes the plugin, its `ai-bucket-monitor` marketplace and this app's entries in those files. |
+| Claude Code settings changes | `~/.claude/settings.json` (`enabledPlugins` and `extraKnownMarketplaces`, and a `statusLine` entry when Node.js is on PATH), the plugin registration under `~/.claude/plugins` | Only after you press Connect. Disconnect restores your status line, and removes the plugin, its `ai-bucket-monitor` marketplace and this app's entries in those files. |
 | The `/aiusage` skill | `~/.claude/skills/aiusage/SKILL.md` | Only if you run `npm run install-skill`. |
 | Preferences in your browser | Local storage: your theme, whether "keep me signed in" is ticked, the Overview layout you chose (`abm.dashboardLayout`: card order, hidden and collapsed cards, hidden limits and any "show only" choice, as provider names and limit ids, never readings), and `abm.csrf`, the session's second sign-in token (removed when you sign out). Session storage: a single-use sign-in link while a page loads. A session cookie, `abm_session`. | Never leaves your browser except the cookie and `abm.csrf`, which go back to this server with every request. |
 

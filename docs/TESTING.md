@@ -11,8 +11,9 @@ What is tested automatically, how to run it, and what is not automated (with a m
 | Dashboard logic | Vitest | `tests/ui/*.test.ts` | The parts of the dashboard that need no browser: reading and repairing a saved layout, card order, hiding and "show only", packing the cards into columns. |
 | Claude Code plugin | `claude plugin test` | `claude-plugin/ai-bucket-monitor-usage/hooks/register.test.ts` | The plugin records exactly the documented figures in the dashboard's file format. |
 | Browser | Playwright (Edge) with axe-core | `e2e/*.spec.ts` | The real server and the real dashboard together: setup, sign-in, layouts, honest labels, access panels, accessibility scans. |
+| Installer on a clean machine | GitHub Actions workflow | `.github/workflows/clean-install-test.yml`, `tests/installer/` | The installer on Windows Server 2022 and 2025 machines that never had the app: install, first run, update, repair and uninstall, and what each step leaves behind. See [Clean-machine install test](#clean-machine-install-test). |
 | Real-account smoke | Manual script | `scripts/adapter-smoke.ts` | The real provider tools still answer in the shape the adapters expect. |
-| Everything else | You | [Manual checklist](#manual-checklist) | Physical devices, tray menus, real tailnets, installer on a clean PC. |
+| Everything else | You | [Manual checklist](#manual-checklist) | Physical devices, tray menus, real tailnets, real accounts, the installer on Windows 11 itself with its SmartScreen and Smart App Control prompts. |
 
 ## Running
 
@@ -54,9 +55,9 @@ Never run the tests against the folder of a running real app, and never point th
 
 | Fake | Selected with | Modes |
 |---|---|---|
-| `fake-claude.mjs` (`ABM_CLAUDE_PATH`) | `FAKE_CLAUDE_MODE`, `FAKE_CLAUDE_USAGE`, `FAKE_CLAUDE_PLAN`, `FAKE_CLAUDE_LOG` | Sign-in: `ok`, `signed_out`, `api_key`. Live check: `none`, `ok`, `saved`, `unavailable`, `spent`, `assistant`, `late-result` |
+| `fake-claude.mjs` (`ABM_CLAUDE_PATH`) | `FAKE_CLAUDE_MODE`, `FAKE_CLAUDE_USAGE`, `FAKE_CLAUDE_PLAN`, `FAKE_CLAUDE_LOG`, `FAKE_CLAUDE_DIR`, `FAKE_CLAUDE_PLUGIN` | Sign-in: `ok`, `signed_out`, `api_key`. Live check: `none`, `ok`, `saved`, `unavailable`, `spent`, `assistant`, `late-result`. Its `plugin` commands change the files in `FAKE_CLAUDE_DIR` the way Claude Code does, or fail with `FAKE_CLAUDE_PLUGIN=fail` |
 | `fake-codex.mjs` (`ABM_CODEX_PATH`) | `FAKE_CODEX_MODE` | `ok`, `signed_out`, `api_key`, `limits_error`, `hang`, `crash` |
-| `fake-agy.mjs` (`ABM_AGY_PATH`) | `FAKE_AGY_MODE`, `FAKE_AGY_LOG` | `ok`, `turn`, `fail`, `silent`, `json-error`, `credits-turn` |
+| `fake-agy.mjs` (`ABM_AGY_PATH`) | `FAKE_AGY_MODE`, `FAKE_AGY_LOG`, `FAKE_AGY_ENV_LOG` (records whether the updater was switched off) | `ok`, `turn`, `fail`, `abort-trace`, `signed-out`, `silent`, `json-error`, `credits-turn` |
 | `fake-grok.mjs` (`ABM_GROK_PATH`) | `FAKE_GROK_MODE`, `FAKE_GROK_LOG` | `ok`, `legacy`, `zero`, `missing-fields`, `no-config`, `unknown-shape`, `not-unified`, `signed-out`, `api-key`, `expired`, `rate-limited`, `network`, `old-version`, `plain-only`, `bad-reply`, `hang`, `crash` |
 | `fake-tailscale.mjs` (`ABM_TAILSCALE_PATH`) | `FAKE_TS_MODE`, `FAKE_TS_LOG`, `FAKE_TS_PORT` | `ok`, `serve-disabled`, `no-https`, `stopped`, `funnel` |
 
@@ -66,7 +67,7 @@ Never run the tests against the folder of a running real app, and never point th
 |---|---|
 | `access.test.ts` | Keep-me-signed-in cookies, no-password mode, sign-in throttling and parallel guesses, phone access through the fake Tailscale (host allow-list, relayed requests, off-switch, cleanup pending), home Wi-Fi (demo listener), launcher links and health proof, configuration guards |
 | `app.test.ts` | First-time setup, sessions, lockouts, CSRF, Host and Origin rules, security headers, static path traversal, settings, manual entries |
-| `claude.test.ts` | Status-line bridge install and removal, chained status lines, the bridge script, plugin detection, the live `get_usage` check and its pauses, adapter states |
+| `claude.test.ts` | Status-line bridge install and removal, chained status lines, a `settings.json` saved with a byte-order mark, Connect (the plugin first, the status line only with Node.js on PATH, nothing written when the plugin can't be installed), the bridge script, plugin detection, the live `get_usage` check and its pauses, adapter states, finding Claude Code (on PATH, also in folders with letters outside ASCII and never in the working folder, in its installer's folder, behind npm's shims), what Disconnect removes |
 | `providers.test.ts` | Codex mapping and adapter, Antigravity parsing and adapter, safety latches, time-based status, manual entries, a partly failed check |
 | `monitor-auth.test.ts` | Argon2id, session lifetimes, lockout escalation, one in-flight refresh, stale-not-zero on failure, history recording |
 | `db.test.ts` | Journal checks on copies, setting a damaged journal aside, refusing a damaged database, refusing a mixed view before touching a file, checkpoint, daily backups |
@@ -74,7 +75,17 @@ Never run the tests against the folder of a running real app, and never point th
 | `skill.test.ts` | The `/aiusage` skill file, never overwriting someone else's skill, following a moved app folder, the local summary and its honest text |
 | `monitor-scrub.test.ts` | Provider error text (bearer tokens, API keys, e-mail addresses) is scrubbed before it is logged, stored or shown |
 | `insights.test.ts` | Local days, daily history and backfill, pace, alerts, recommendation, weekly summary, CSV export |
-| `remote-policy.test.ts` | View-only remote devices and the opt-in, what they see of accounts and paths, their refresh limit, device list and revoke, Funnel detection, tray endpoints, export and alert endpoints, the update check |
+| `remote-policy.test.ts` | View-only remote devices and the opt-in, what they see of accounts and paths (however a path is written, on every page they can read), their refresh limit and the same limit on the monitoring switch, device list and revoke, Funnel detection, tray endpoints, export and alert endpoints, the update check |
+| `grok.test.ts` | Mapping Grok's billing reply (shared pool, reset, credits, on-demand spend, plan, the older shape, missing values left unknown), its error kinds, credentials and e-mail addresses removed from CLI text, API keys kept out of the CLI's environment, the adapter against the fake CLI (only `initialize` and the billing request, signed out, API-key sign-in, rate-limit back-off, not installed, stale after a failed refresh) |
+| `gemini-opt-in.test.ts` | Gemini off on a new install, kept as it was in a database already in use, on in demo mode |
+| `monitor-paused.test.ts` | While monitoring is paused, no card says a check is under way |
+| `phone-watch.test.ts` | The phone access watch: one alert after the grace period, Tailscale stopped on this PC, quiet until a phone has been connected and while phone access is off, a phone counted only when it answers a ping, a desktop notification only when those are on |
+| `activity-log.test.ts` | What `server.log` records: how a provider was turned on or off, how Wi-Fi access was turned on, manual values without the value or its name, failed sign-ins and lockouts without what was typed, what stopped the server |
+| `setup-code-log.test.ts` | A real server start keeps the setup code out of its log, which only says where to find it |
+| `sign-in-scripts.test.ts` | The sign-in window's scripts, run in Windows PowerShell: Claude Code and Codex started from their installers' folders when those are not on PATH, the copy on PATH preferred, a plain message with the install link when the tool is missing |
+| `launcher.test.ts` | The launcher exits as soon as it is done, with its exit code, and reads a relative `ABM_DATA_DIR` from the program folder as the tray and the server do |
+| `windows-hide.test.ts` | No console windows from background work, checked by reading the source: `windowsHide: true` on every process the server and the status-line script start except the sign-in terminal, no console for what the tray program starts except the password reset, the server started hidden by the launcher |
+| `wifi-powershell.test.ts` | Text read back from Windows PowerShell keeps letters the console code page lacks, as in a network adapter named "Беспроводная сеть" or "イーサネット" |
 | `../ui/layout.test.ts` | The saved Overview layout: damaged, old and newer versions, capped lists, ids from provider tools, order with new and missing providers, hidden providers and limits, a limit seen for the first time, "show only" and undoing it, everything hidden |
 | `../ui/pack.test.ts` | Packing the cards: equal heights on a line, no hole beside a collapsed card, a lone last card widening, no overlaps for random heights |
 
@@ -98,11 +109,26 @@ Grok is off by default in every scenario, as in a real installation: turn it on 
 - `e2e/harness.ts` starts the real server (`node server/index.ts`) on a free port, with a throwaway data folder under the OS temp folder and `ABM_QUIET=1`, and stops it afterwards. It serves `dist/`, so build first.
 - Tests sign in with the test-only passwords in `e2e/test-credentials.ts`. They exist only for these throwaway instances.
 - `axe-core` scans check the WCAG 2.0 A and AA rules and the WCAG 2.1 AA rules (tags `wcag2a`, `wcag2aa`, `wcag21aa`) on key screens; add `wcag21a` to the tag lists to cover the WCAG 2.1 A rules too. Screenshots go to `test-results/screens/` (ignored by git).
-- Specs: `auth.spec.ts` (setup with the setup code, sign-out, wrong password, password change, the reset command), `access.spec.ts` (keep-me-signed-in, no-password mode from the launcher link, phone and Wi-Fi panels, home-screen manifest), `dashboard.spec.ts` (desktop, phone and light layouts, honest labels, settings, manual values, history, stale and failed states, onboarding, limits reached), `customize.spec.ts` (Customize: reordering by keyboard, buttons and a pointer drag, Escape during a drag, a held drag that doesn't flip back and forth, auto-scroll that stops at the end of the page, collapsed summaries including stale and expired readings and 320 px phones, hiding providers and limits with focus kept in place, everything hidden, "show only" for a provider and a limit and for a limit that is no longer reported, restoring the default layout with Undo while settings and connections stay unchanged, damaged, unknown and newer-version saved layouts, a new limit, a view-only phone, with axe scans and screenshots), `live-mode.spec.ts` (real mode shows no demo banner and no invented numbers), `activity.spec.ts` (activity calendar, day table, export, with axe scans), `credits.spec.ts` (credits view, with axe scans), `settings.spec.ts` (the settings sheet: alerts, signed-in devices, changes from other devices, Funnel warning, update check, export and history deletion, with axe scans) and `shell.spec.ts` (navigation, recommendation and pace, alerts, view-only devices, first-run checklist, time zones, layout, with axe scans).
+- Specs: `auth.spec.ts` (setup with the setup code, sign-out, wrong password, password change, the reset command), `access.spec.ts` (keep-me-signed-in, no-password mode from the launcher link, phone and Wi-Fi panels, home-screen manifest), `dashboard.spec.ts` (desktop, phone and light layouts, honest labels, settings, manual values, history, stale and failed states, onboarding, limits reached), `customize.spec.ts` (Customize: reordering by keyboard, buttons and a pointer drag, Escape during a drag, a held drag that doesn't flip back and forth, auto-scroll that stops at the end of the page, collapsed summaries including stale and expired readings and 320 px phones, hiding providers and limits with focus kept in place, everything hidden, "show only" for a provider and a limit and for a limit that is no longer reported, restoring the default layout with Undo while settings and connections stay unchanged, damaged, unknown and newer-version saved layouts, a new limit, a view-only phone, with axe scans and screenshots), `live-mode.spec.ts` (real mode shows no demo banner and no invented numbers), `activity.spec.ts` (activity calendar, day table, export, with axe scans), `credits.spec.ts` (credits view, with axe scans), `grok.spec.ts` (Grok off by default, then one shared pool with its reset, plan and credits on desktop and phone widths, its Credits entry and Settings section, the card moved first, hidden without being turned off and shown again, signed out with a sign-in button and no numbers, a failed refresh that keeps the last reading as stale, with axe scans), `settings.spec.ts` (the settings sheet: alerts, signed-in devices, changes from other devices, Funnel warning, update check, export and history deletion, with axe scans) and `shell.spec.ts` (navigation, recommendation and pace, alerts, view-only devices, first-run checklist, time zones, layout, with axe scans).
 
 ## Plugin tests
 
 `register.test.ts` is run by `claude plugin test`. It checks that 5-hour and weekly figures are written in the dashboard's file format with the source marked as the plugin, that a window missing from the latest reading keeps its previous value, that `ABM_DATA_DIR` is honoured, and that nothing is written when no data folder can be found.
+
+## Clean-machine install test
+
+`.github/workflows/clean-install-test.yml` installs, runs, updates and uninstalls the installer on clean GitHub-hosted Windows Server 2022 and 2025 machines, the way a user would. `tests/installer/clean-install.ps1` clicks through Setup's pages and the uninstaller's questions, and `tests/installer/dashboard-check.mjs` does the browser steps in Edge. It covers first-run setup, installing Claude Code while the app runs, a tool in a folder named `José Müller`, Connect and Disconnect as far as they go without an account, Start with Windows across updates, a program file that Windows can't start, and what is left after each uninstall.
+
+- **Pull requests** that touch the installer, the tray program, the scripts or the Claude Code parts start it, with an installer built from the change.
+- **A release run's installer**, which is the file the draft release carries, is tested by hand:
+
+  ```
+  gh workflow run clean-install-test.yml -f run_id=<release run> -f sha256=<installer hash>
+  ```
+
+  `run_id` is the number of the release workflow's run, and `sha256` is the installer's hash from `SHA256SUMS.txt`: the test stops if the file it downloads has another one. Without `run_id` it builds an installer from the branch or tag it is started on.
+
+The results table is in the run's summary, and the screenshots, logs and the dashboard's answers are in its `clean-install-evidence-<os>` artifacts. It only runs on a GitHub-hosted runner: the script installs and removes the app and Claude Code for the current account and ends browser and terminal windows, so it refuses to start outside GitHub Actions. Don't run it on your own PC.
 
 ## What is not automated
 
@@ -111,10 +137,10 @@ Grok is off by default in every scenario, as in a real installation: turn it on 
 | Physical phones (iPhone Safari, Android Chrome): certificate warning flow, Add to Home Screen, QR scanning | Needs real devices | The access panels and manifest are checked in a desktop browser. |
 | Tailscale on a real tailnet: Serve not enabled, HTTPS certificates off, first-time approval, phone reaching the PC, forward removal | Needs a real account and devices | A fake `tailscale` reproduces its outputs and the app's handling. |
 | Home Wi-Fi: real certificate creation with `New-SelfSignedCertificate`, Windows Firewall prompt, router isolation | Needs Windows policy and a real network | Demo mode simulates the listener. |
-| Real provider tools and accounts | Needs your accounts and could change as providers update | Fakes replay shapes captured from real tools. `scripts/adapter-smoke.ts` is the manual check. |
+| Real provider tools and accounts | Needs your accounts and could change as providers update | Fakes replay shapes captured from real tools. `scripts/adapter-smoke.ts` is the manual check. The clean-machine install test installs the real Claude Code but signs in to no account. |
 | Folder permissions against another Windows account | Needs a second account | The server's behaviour when the folder cannot be made private is tested with a flag. |
-| Tray icon and menus | Native Windows UI | The server endpoints the tray uses are tested. |
-| The installer on a clean machine | Needs a clean machine | Nothing. |
+| Tray icon and menus | Native Windows UI | The server endpoints the tray uses are tested. The clean-machine install test starts and stops the tray program and checks that it restarts a server that was ended, but never opens its menu. |
+| The installer on Windows 11 itself, and the SmartScreen and Smart App Control prompts | GitHub's hosted machines run Windows Server, and the installer there is not a copy downloaded in a browser | The [clean-machine install test](#clean-machine-install-test) installs, runs, updates and uninstalls the installer on Windows Server 2022 and 2025. |
 | Desktop notifications appearing on screen | Windows decides (Focus assist and per-app settings) | The server's queue and fallback are tested; display is not. |
 | Visual design and screen readers | Human judgement | axe scans catch rule violations only. |
 
@@ -157,7 +183,7 @@ Run this before publishing a build, on a Windows 11 PC. Use a throwaway data fol
 - [ ] Turn on Wi-Fi access with the password. Accept the Windows Firewall prompt for Private networks.
 - [ ] On an iPhone and an Android phone, open the address, compare the fingerprint, continue, sign in.
 - [ ] Add to Home Screen on both. It opens full screen and signs in.
-- [ ] Reconnect the PC to a different network (or change its address). The address and fingerprint change, and the page says so.
+- [ ] Reconnect the PC to a different network (or change its address), then turn Wi-Fi access off and on, or restart the app. Settings shows the new address and a new fingerprint, and the old address stops answering.
 - [ ] Turn it off. Phones are signed out, and the port stops answering.
 - [ ] A guest network with client isolation: confirm the failure is understandable.
 

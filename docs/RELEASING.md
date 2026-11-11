@@ -14,6 +14,7 @@ Two rules run through all of it:
 | Version bump, changelog, docs | Your PC, in a pull request | You |
 | CI (`ci.yml`): typecheck, unit tests, build, browser tests, packaging smoke test | GitHub, on every push to `main` and every pull request into `main` | Automatic |
 | CodeQL and dependency review | GitHub, on pull requests (and CodeQL weekly) | Automatic |
+| Clean-machine install test (`clean-install-test.yml`): install, first run, update and uninstall on clean Windows machines | GitHub, on pull requests that touch the installer, the tray program, the scripts or the Claude Code parts, and by hand for a release run's installer | Automatic; you start it for the draft's installer |
 | Local verification and a dress-rehearsal build | Your PC | You |
 | Tag push (`v1.2.3`) | Your PC, to GitHub | You |
 | Release workflow (`release.yml`): checks, build, installer, signing if configured, SBOM, attestations, **draft** release | GitHub | Automatic |
@@ -53,7 +54,7 @@ In a pull request on a branch:
    ```
 
    This edits `package.json` and `package-lock.json` together. Pre-releases look like `1.2.3-rc.1` or `1.2.3-beta.1` (any `-` suffix), and the workflow marks those as pre-releases on GitHub.
-2. **Changelog.** In `CHANGELOG.md`, rename `[Unreleased]` to `[1.2.3] - YYYY-MM-DD`, start a new empty `[Unreleased]`, and add the compare link at the bottom.
+2. **Changelog.** In `CHANGELOG.md`, rename `[Unreleased]` to `[1.2.3] - YYYY-MM-DD` and start a new empty `[Unreleased]`.
 3. **Docs.** README and SECURITY.md describe the behaviour of this version. If the programs the app runs, the network behaviour or the threat model changed, SECURITY.md must change in the same pull request.
 4. **Notices.** `node scripts/license-report.mjs --check` must exit 0. If a dependency was added or changed, read `docs/LICENSING.md` section 5.
 5. **Node.js runtime.** The installer bundles the `node.exe` that is on the build machine's PATH. The release workflow takes the newest Node.js 24.x patch. Check <https://nodejs.org/en/about/previous-releases> for security releases; a bundled runtime is only as patched as the release that carried it.
@@ -89,6 +90,12 @@ Test the installer where it cannot damage anything: Windows Sandbox, a virtual m
 - Install the **previous** release first, then run the new installer over it. Settings and history must survive.
 - Uninstall. The data folder (`%LOCALAPPDATA%\AIBucketMonitor`) should be kept unless you chose to delete it.
 - Run it with Windows Security (Defender) active and note any warning. See section 5 for SmartScreen.
+
+The clean-machine install test runs install, first-run, update and uninstall checks on GitHub-hosted Windows Server 2022 and 2025 machines that never had the app ([TESTING.md](TESTING.md#clean-machine-install-test)). It runs by itself for pull requests that touch the installer, the tray program, the scripts or the Claude Code parts. It does not replace the list above: it runs on Windows Server, and it updates an installer over itself, not over the previous release. Once the release workflow has built the draft, it is the way to run the install tests on the draft's own file (section 7):
+
+```
+gh workflow run clean-install-test.yml -f run_id=<release run> -f sha256=<installer hash>
+```
 
 ## 5. Signing
 
@@ -170,6 +177,7 @@ When the workflow finishes, Releases shows a draft named "AI Bucket Monitor <ver
 - [ ] It carries exactly three files that the workflow uploaded: `AIBucketMonitor-Setup-<version>.exe`, `AIBucketMonitor-<version>.sbom.spdx.json` and `SHA256SUMS.txt`. (GitHub adds its own source-code archives.)
 - [ ] The run summary says "Code-signed: true" (or you accept an unsigned release and the notes say so).
 - [ ] Download the installer **from the draft**, not from your own build, and run the section 4 install tests on that file.
+- [ ] The clean-machine install test passes on the draft's own file: `gh workflow run clean-install-test.yml -f run_id=<release run> -f sha256=<installer hash>`, with the number of this release run and the installer's hash from the draft's `SHA256SUMS.txt`. It downloads the installer that run built and stops if its hash is another one ([TESTING.md](TESTING.md#clean-machine-install-test)).
 - [ ] The SHA-256 of the downloaded file matches `SHA256SUMS.txt` (section 8).
 - [ ] The attestation verifies (section 8). If the run warned that attestations were skipped, stop and read why.
 - [ ] The release notes read right: they come from `docs/releases/<tag>.md` (section 3). Without that file they are GitHub's generated list; then replace it with the `CHANGELOG.md` section, and add the "how to verify" and "how to update" text from sections 8 and 10.
@@ -189,7 +197,7 @@ Put this section's commands in the release notes.
 Get-Content .\SHA256SUMS.txt
 ```
 
-The two hashes must be identical.
+The hash the first command prints must equal the one on the installer's line of `SHA256SUMS.txt` (the file also lists the SBOM).
 
 **Signature** (if the release is signed):
 
@@ -269,7 +277,7 @@ Making the repository public is separate from releasing, and it is the owner's d
 **First release**
 
 - [ ] The release has attestations: either it was tagged after the switch, or the draft was built while private and the publish job was re-run after the switch (section 6).
-- [ ] The draft was reviewed and tested on a clean Windows account (section 7).
+- [ ] The draft was reviewed, and its installer passed the clean-machine install test and was tested on a clean Windows account (section 7).
 - [ ] The release notes say whether the installer is signed.
 
 ## 12. If something goes wrong

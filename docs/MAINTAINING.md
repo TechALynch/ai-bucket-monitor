@@ -112,11 +112,11 @@ at the security policy, which explains the fallback. Switch it on as soon as the
 
 Suggested settings for the repository's main page (Settings → General, and the gear next to **About**):
 
-- **Description:** "Private, local dashboard for your Claude, ChatGPT/Codex and Gemini subscription
-  limits. Runs on your own Windows PC. By AJACE Holdings LLC."
+- **Description:** "Private, local dashboard for your Claude and ChatGPT/Codex subscription limits, plus
+  optional Gemini and Grok. Runs on your own Windows PC. By AJACE Holdings LLC."
 - **Website:** leave empty, or the README link.
-- **Topics:** `ai`, `usage-tracking`, `claude`, `openai`, `codex`, `gemini`, `dashboard`, `windows`,
-  `tailscale`, `privacy`, `local-first`.
+- **Topics:** `ai`, `usage-tracking`, `claude`, `openai`, `codex`, `gemini`, `grok`, `dashboard`,
+  `windows`, `tailscale`, `privacy`, `local-first`.
 - Tick **Releases** and untick **Packages** and **Deployments** in the About box, so the page shows
   what exists.
 - Keep the README's first screen as it is: what it does, a screenshot, and where to download it.

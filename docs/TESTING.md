@@ -117,7 +117,7 @@ Grok is off by default in every scenario, as in a real installation: turn it on 
 
 ## Clean-machine install test
 
-`.github/workflows/clean-install-test.yml` installs, runs, updates and uninstalls the installer on clean GitHub-hosted Windows Server 2022 and 2025 machines, the way a user would. `tests/installer/clean-install.ps1` clicks through Setup's pages and the uninstaller's questions, and `tests/installer/dashboard-check.mjs` does the browser steps in Edge. It covers first-run setup, installing Claude Code while the app runs, a tool in a folder named `José Müller`, Connect and Disconnect as far as they go without an account, Start with Windows across updates, a program file that Windows can't start, and what is left after each uninstall.
+`.github/workflows/clean-install-test.yml` installs, runs, updates and uninstalls the installer on clean GitHub-hosted Windows Server 2022 and 2025 machines, the way a user would. `tests/installer/clean-install.ps1` clicks through Setup's pages and the uninstaller's questions, and `tests/installer/dashboard-check.mjs` does the browser steps in Edge. It covers first-run setup, installing Claude Code while the app runs, a tool in a folder named `José Müller`, Connect and Disconnect as far as they go without an account, Start with Windows across updates, a program file that Windows can't start, and what is left after each uninstall. Given an earlier release, it also updates from that one (below).
 
 - **Pull requests** that touch the installer, the tray program, the scripts or the Claude Code parts start it, with an installer built from the change.
 - **A release run's installer**, which is the file the draft release carries, is tested by hand:
@@ -127,6 +127,7 @@ Grok is off by default in every scenario, as in a real installation: turn it on 
   ```
 
   `run_id` is the number of the release workflow's run, and `sha256` is the installer's hash from `SHA256SUMS.txt`: the test stops if the file it downloads has another one. Without `run_id` it builds an installer from the branch or tag it is started on.
+- **An update from an earlier release** is tested when you add `-f older_run_id=<that release's run>`. After everything else, the test installs that release's installer, sets it up in the browser, changes the theme and the alert levels, types in a value and presses Connect Claude Code as that release does it. Then it runs the installer under test through its pages over the running app, and checks that the new version runs, that the password, the settings, the typed-in value, Start with Windows and the shortcuts are kept in the database the earlier release made, and that Connect and Disconnect still leave Claude Code's settings right. A release run keeps its installer for 30 days. Without `older_run_id` an update is only tested from the installer over itself.
 
 The results table is in the run's summary, and the screenshots, logs and the dashboard's answers are in its `clean-install-evidence-<os>` artifacts. It only runs on a GitHub-hosted runner: the script installs and removes the app and Claude Code for the current account and ends browser and terminal windows, so it refuses to start outside GitHub Actions. Don't run it on your own PC.
 

@@ -11,11 +11,17 @@
 
   -ExpectedSha256 is the released installer's checksum (from SHA256SUMS.txt). Leave it out for an
   installer that was just built from the commit under test.
+
+  -OlderInstaller is the installer of an earlier release. With it, the test ends with one more
+  part: it installs that release, sets it up and changes a few settings, runs this installer over
+  it while the app is running, and checks that the password, the settings and the data are still
+  there. Leave it out and that part is not tested.
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Installer,
   [string]$ExpectedSha256 = '',
   [Parameter(Mandatory = $true)][string]$ExpectedVersion,
+  [string]$OlderInstaller = '',
   [Parameter(Mandatory = $true)][string]$Evidence
 )
 
@@ -324,10 +330,11 @@ function Save-AppLogs([string]$Tag) {
   Copy-Item (Join-Path $logs '*') $dest -Force -ErrorAction SilentlyContinue
 }
 
-function Invoke-SilentSetup([string]$Tag, [string[]]$Extra = @()) {
+function Invoke-SilentSetup([string]$Tag, [string[]]$Extra = @(), [string]$File = '') {
   $log = Join-Path $Evidence "setup-$Tag.log"
   $setupArgs = @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"") + $Extra
-  $p = Start-Process -FilePath $Installer -ArgumentList $setupArgs -PassThru
+  if (-not $File) { $File = $Installer }
+  $p = Start-Process -FilePath $File -ArgumentList $setupArgs -PassThru
   $null = $p.Handle
   if (-not $p.WaitForExit(300000)) { try { $p.Kill() } catch { }; return -1 }
   return $p.ExitCode
@@ -884,8 +891,168 @@ Invoke-Phase 'Silent uninstall' {
   Check 'Silent uninstall' 'With /DELETEDATA=1 nothing is left, also when the program file can no longer be started' ($left.Count -eq 0) "exit code $code; $($left -join '; ')"
 }
 
+# ---------------------------------------------------------------------------------------------
+# 10. An update from an earlier release, over the running app, with someone's settings and data in it
+# ---------------------------------------------------------------------------------------------
+
+Invoke-Phase 'An earlier release' {
+  $phase = 'An earlier release'
+  if (-not $OlderInstaller) { Skip $phase 'Update from an earlier release' 'no earlier installer was given'; return }
+  if ((Test-Path $UninstKey) -or (Test-Path $DataDir)) { Skip $phase 'Update from an earlier release' 'the app or its data is still on the machine at this point'; return }
+  $file = Get-Item $OlderInstaller
+  $State.olderVersion = ([string]$file.VersionInfo.ProductVersion).Trim()
+  Info $phase 'Installer' "$($file.Name), $($file.Length) bytes, version $($State.olderVersion), SHA-256 $((Get-FileHash $OlderInstaller -Algorithm SHA256).Hash.ToLower())"
+  Check $phase 'It is another version than the one under test' ($State.olderVersion -and $State.olderVersion -ne $ExpectedVersion) "$($State.olderVersion), to be updated to $ExpectedVersion"
+  $code = Invoke-SilentSetup 'earlier-release' @('/TASKS="desktopicon,startwithwindows"') $OlderInstaller
+  $u = Get-ItemProperty -Path $UninstKey -ErrorAction SilentlyContinue
+  Check $phase 'It installs' ($code -eq 0 -and $u -and $u.DisplayVersion -eq $State.olderVersion) "exit code $code; Settings > Apps says $($u.DisplayVersion)"
+  if ($code -ne 0 -or -not $u) { return }
+  Start-FromStartMenu
+  $h = Wait-Health 150
+  Close-Browsers
+  Check $phase 'It starts and asks for setup' ($h -and $h.setupRequired -eq $true)
+  if (-not $h) { return }
+  $codeFile = Join-Path $DataDir 'setup-code.txt'
+  if (-not (Test-Path $codeFile)) { Skip $phase 'Setup in the browser' 'no setup code'; return }
+  $setupCode = (Get-Content $codeFile -Raw).Trim()
+  $r = Invoke-Helper 'setup' 'earlier-first-run' $setupCode
+  Check $phase 'Set up with a password, in the browser' ($r.ok -and $r.authenticated -eq $true -and $r.updateCheck.json.currentVersion -eq $State.olderVersion) $(if ($r.ok) { "the app says it is $($r.updateCheck.json.currentVersion)" } else { $r.error })
+  if (-not $r.ok) { return }
+  # What someone has changed by the time an update arrives.
+  $s = Invoke-Helper 'seed' 'earlier-changed'
+  Check $phase 'Changed the theme and the alert levels, and typed in a value' ($s.ok -and $s.theme -eq 'light' -and $s.alertLevels -eq '60,90' -and $s.manualValues -match 'Typed in before the update = 42') $(if ($s.ok) { "theme: $($s.theme); alert levels: $($s.alertLevels); values: $($s.manualValues)" } else { $s.error })
+  if (-not $s.ok) { return }
+  $State.before = $s
+  $State.dbCreated = (Get-Item (Join-Path $DataDir 'monitor.db')).CreationTimeUtc
+
+  # Connected to Claude Code by the earlier release, the way it did that then. Claude Code's installer
+  # puts its folder on PATH for programs started afterwards, so the app is started again with it there,
+  # as on a PC where Claude Code was installed first. Whatever this Connect answers and leaves behind
+  # is recorded: the update has to cope with it.
+  if (Test-Path $ClaudeExe) {
+    [void](Invoke-TrayExit)
+    [void](Wait-Until { @(Get-AppProcesses).Count -eq 0 } 30)
+    $savedPath = $env:PATH
+    $env:PATH = "$(Split-Path $ClaudeExe);$savedPath"
+    try {
+      Start-FromStartMenu
+      [void](Wait-Health 150)
+      Close-Browsers
+    } finally {
+      $env:PATH = $savedPath
+    }
+    $c = Invoke-Helper 'post' 'earlier-connect' '/api/providers/claude/connect'
+    $settings = Join-Path $ClaudeDir 'settings.json'
+    $json = if (Test-Path $settings) { Get-Content $settings -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $State.earlierLine = if ($json -and $json.statusLine) { [string]$json.statusLine.command } else { '' }
+    $earlierPlugin = [bool]($json -and $json.enabledPlugins -and $json.enabledPlugins.'ai-bucket-monitor-usage@ai-bucket-monitor' -eq $true)
+    $State.earlierConnect = "HTTP $($c.response.status)$(if ($c.response.error) { ': ' + $c.response.error }); plugin on: $earlierPlugin; status line: $(if ($State.earlierLine) { 'yes' } else { 'none' })"
+    Info $phase 'Connect Claude Code, as the earlier release does it' "$($State.earlierConnect)$(if ($State.earlierLine) { ' (' + $State.earlierLine + ')' })"
+    if (Test-Path $settings) { Copy-Item $settings (Join-Path $Evidence 'claude-settings-earlier-connect.json') -Force }
+  } else {
+    Info $phase 'Connect Claude Code, as the earlier release does it' 'not done: Claude Code is not on this machine'
+  }
+  Save-AppLogs 'earlier-release'
+  $State.earlierReady = $true
+}
+
+Invoke-Phase 'Update from the earlier release' {
+  $phase = 'Update from the earlier release'
+  if (-not $OlderInstaller) { return }
+  if (-not $State.earlierReady) { Skip $phase 'All steps' 'the earlier release was not installed and set up'; return }
+  $runBefore = Get-RunValue
+  Check $phase 'Before the update the app is running, and Start with Windows is on' ((Get-Health) -and [bool]$runBefore) "entry: $runBefore"
+  Write-AppProcesses 'before the update from the earlier release'
+  $oldTray = @(Get-AppProcesses | Where-Object { $_.Name -eq 'AIBucketMonitor.exe' } | ForEach-Object { $_.ProcessId })
+  Close-Browsers
+
+  # As someone would do it: run the new installer and click through it, with the old version still running.
+  $w = Invoke-SetupWizard @("/LOG=`"$(Join-Path $Evidence 'setup-update-from-earlier.log')`"")
+  Check $phase 'Setup ran from the first page to Finish, over the running earlier release' $w.completed $(if ($w.completed) { "$($w.pages.Count) pages: " + ($w.pages -join ' | ') } else { $w.problem })
+  if (-not $w.completed) {
+    # Go on with a silent update, so the rest of this part still says something.
+    $code = Invoke-SilentSetup 'update-from-earlier-instead'
+    Info $phase 'Silent update instead' "exit code $code"
+  }
+  $h = Wait-Health 150
+  if ($w.completed) { Check $phase 'Finish started the app again' ([bool]$h) $(if ($h) { 'the server answered' } else { 'no answer on 127.0.0.1:4829 after 150 s' }) }
+  if (-not $h) { Start-FromStartMenu; $h = Wait-Health 150 }
+  Close-Browsers
+  Start-Sleep -Seconds 5
+  Write-AppProcesses 'after the update from the earlier release'
+  Save-DesktopShot 'after-update-from-earlier'
+
+  $u = Get-ItemProperty -Path $UninstKey -ErrorAction SilentlyContinue
+  $pkg = ''
+  try { $pkg = [string](Get-Content (Join-Path $AppDir 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version } catch { }
+  Check $phase 'The new version is installed' ($u -and $u.DisplayVersion -eq $ExpectedVersion -and $pkg -eq $ExpectedVersion) "Settings > Apps says $($u.DisplayVersion); the program folder has $pkg"
+  $procs = @(Get-AppProcesses)
+  $tray = @($procs | Where-Object { $_.Name -eq 'AIBucketMonitor.exe' })
+  $node = @($procs | Where-Object { $_.Name -eq 'node.exe' })
+  $nodeExe = Join-Path $AppDir 'node\node.exe'
+  $newTray = @($tray | ForEach-Object { $_.ProcessId })
+  $sameTray = @($newTray | Where-Object { $oldTray -contains $_ })
+  Check $phase 'One tray program runs, a new one, and the server runs on the bundled Node.js' ($tray.Count -eq 1 -and $sameTray.Count -eq 0 -and $node.Count -ge 1 -and @($node | Where-Object { $_.ExecutablePath -ne $nodeExe }).Count -eq 0) "tray before: $($oldTray -join ','); after: $($newTray -join ','); Node.js $(& $nodeExe --version)"
+  $listen = @(Get-Listeners)
+  Check $phase 'It listens on this PC only (127.0.0.1)' ($listen.Count -ge 1 -and @($listen | Where-Object { $_.LocalAddress -ne '127.0.0.1' }).Count -eq 0) (($listen | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }) -join ', ')
+  Check $phase 'It still knows the password: no new setup' ($h -and $h.setupRequired -eq $false)
+  $db = Get-Item (Join-Path $DataDir 'monitor.db') -ErrorAction SilentlyContinue
+  Check $phase 'The database is the file the earlier release made' ($db -and $db.CreationTimeUtc -eq $State.dbCreated) "created $($State.dbCreated.ToString('HH:mm:ss')) UTC, $($db.Length) bytes now"
+  Check $phase 'Start with Windows is as it was' ((Get-RunValue) -eq $runBefore) "$(Get-RunValue)"
+  $shell = New-Object -ComObject WScript.Shell
+  $links = 'AI Bucket Monitor', 'Stop AI Bucket Monitor', 'Reset admin password', 'Uninstall AI Bucket Monitor'
+  $bad = @($links | Where-Object { $l = Join-Path $StartMenu "$_.lnk"; -not (Test-Path $l) -or -not (Test-Path $shell.CreateShortcut($l).TargetPath) })
+  if (-not (Test-Path $DesktopIcon) -or -not (Test-Path $shell.CreateShortcut($DesktopIcon).TargetPath)) { $bad += 'the desktop shortcut' }
+  Check $phase 'The shortcuts point at files that exist' ($bad.Count -eq 0) $(if ($bad.Count) { 'wrong: ' + ($bad -join ', ') } else { '' })
+
+  $r = Invoke-Helper 'login' 'after-update-from-earlier'
+  Check $phase 'The password set in the earlier release signs in' ($r.ok -and $r.authenticated -eq $true) $(if ($r.ok) { '' } else { $r.error })
+  if ($r.ok) {
+    $b = $State.before
+    Check $phase 'The theme, the alert levels and the typed-in value are kept' ($r.theme -eq $b.theme -and $r.alertLevels -eq $b.alertLevels -and $r.manualValues -eq $b.manualValues) "theme: $($r.theme); alert levels: $($r.alertLevels); values: $($r.manualValues)"
+    $monitoringBefore = ($b.monitoring | ConvertTo-Json -Compress)
+    $monitoringAfter = ($r.monitoring | ConvertTo-Json -Compress)
+    Check $phase 'Each provider is on or off as before' ($monitoringBefore -eq $monitoringAfter) "before: $monitoringBefore; after: $monitoringAfter"
+  }
+  $errLog = Join-Path $DataDir 'logs\server.err.log'
+  $errText = if (Test-Path $errLog) { (Get-Content $errLog -Raw) } else { '' }
+  Info $phase 'Server error log' $(if ($errText -and $errText.Trim()) { ($errText.Trim() -split "`n" | Select-Object -Last 3) -join ' / ' } else { 'empty' })
+
+  # The earlier release's Connect wrote a status line whose command needs Node.js on PATH, which this
+  # machine does not have (and left it there even when it could not install the plugin). Connect in
+  # this version takes it back and keeps the plugin; Disconnect removes what either version added.
+  if ($r.ok -and (Test-Path $ClaudeExe)) {
+    $ours = 'ai-bucket-monitor|AIBucketMonitor|AI Bucket Monitor'
+    $settings = Join-Path $ClaudeDir 'settings.json'
+    $c = Invoke-Helper 'post' 'connect-after-update' '/api/providers/claude/connect'
+    $json = if (Test-Path $settings) { Get-Content $settings -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $line = if ($json -and $json.statusLine) { [string]$json.statusLine.command } else { '' }
+    $plugin = [bool]($json -and $json.enabledPlugins -and $json.enabledPlugins.'ai-bucket-monitor-usage@ai-bucket-monitor' -eq $true)
+    if (Test-Path $settings) { Copy-Item $settings (Join-Path $Evidence 'claude-settings-connect-after-update.json') -Force }
+    Check $phase 'Connect in the new version turns the plugin on and leaves no status line that could not start here' ($c.ok -and $c.response.ok -eq $true -and $plugin -and -not $line) "HTTP $($c.response.status)$(if ($c.response.error) { ': ' + $c.response.error }); plugin on: $plugin; status line: $(if ($line) { $line } else { 'none' }). The earlier release's Connect had answered $($State.earlierConnect)"
+    $d = Invoke-Helper 'post' 'disconnect-after-update' '/api/providers/claude/disconnect'
+    $traces = New-Object System.Collections.ArrayList
+    foreach ($f in $settings, (Join-Path $ClaudeDir 'plugins\known_marketplaces.json'), (Join-Path $ClaudeDir 'plugins\installed_plugins.json')) {
+      if ((Test-Path $f) -and @(Select-String -Path $f -Pattern $ours -List).Count -gt 0) { [void]$traces.Add((Split-Path $f -Leaf)) }
+    }
+    Check $phase 'Disconnect in the new version removes what either version added to Claude Code' ($d.ok -and $d.response.ok -eq $true -and $traces.Count -eq 0) $(if ($traces.Count) { 'still mentioned in: ' + ($traces -join ', ') } else { "HTTP $($d.response.status)" })
+  } elseif (Test-Path $ClaudeExe) {
+    Skip $phase 'Connect and Disconnect after the update' 'signing in after the update failed'
+  }
+  Close-Browsers
+  Save-AppLogs 'after-update-from-earlier'
+}
+
+Invoke-Phase 'After the update from the earlier release' {
+  if (-not $OlderInstaller -or -not (Test-Path $UninstKey)) { return }
+  $code = Invoke-SilentUninstall 'after-update-from-earlier' @('/DELETEDATA=1')
+  $left = Get-Leftovers $false
+  Check 'Update from the earlier release' 'A silent uninstall with /DELETEDATA=1 leaves nothing afterwards' ($left.Count -eq 0) "exit code $code; $($left -join '; ')"
+  if (Test-Path $DataDir) { Remove-Item $DataDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 Invoke-Phase 'At the end' {
-  $mentions = @(Get-ChildItem $ClaudeDir -Recurse -File -Include '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 2MB } | Select-String -Pattern 'ai-bucket-monitor|AIBucketMonitor' -List -ErrorAction SilentlyContinue | ForEach-Object { $_.Path.Substring($ClaudeDir.Length) })
+  $mentions =@(Get-ChildItem $ClaudeDir -Recurse -File -Include '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 2MB } | Select-String -Pattern 'ai-bucket-monitor|AIBucketMonitor' -List -ErrorAction SilentlyContinue | ForEach-Object { $_.Path.Substring($ClaudeDir.Length) })
   # Claude Code keeps its own copy of a removed plugin for a while (plugins\cache); that is its to clean up.
   $settingsMentions = @($mentions | Where-Object { $_ -notmatch '^\\plugins\\cache\\' })
   Check 'At the end' 'Claude Code''s settings have no trace of the app' ($settingsMentions.Count -eq 0) ($settingsMentions -join ', ')

@@ -91,10 +91,10 @@ Test the installer where it cannot damage anything: Windows Sandbox, a virtual m
 - Uninstall. The data folder (`%LOCALAPPDATA%\AIBucketMonitor`) should be kept unless you chose to delete it.
 - Run it with Windows Security (Defender) active and note any warning. See section 5 for SmartScreen.
 
-The clean-machine install test runs install, first-run, update and uninstall checks on GitHub-hosted Windows Server 2022 and 2025 machines that never had the app ([TESTING.md](TESTING.md#clean-machine-install-test)). It runs by itself for pull requests that touch the installer, the tray program, the scripts or the Claude Code parts. It does not replace the list above: it runs on Windows Server, and it updates an installer over itself, not over the previous release. Once the release workflow has built the draft, it is the way to run the install tests on the draft's own file (section 7):
+The clean-machine install test runs install, first-run, update and uninstall checks on GitHub-hosted Windows Server 2022 and 2025 machines that never had the app ([TESTING.md](TESTING.md#clean-machine-install-test)). It runs by itself for pull requests that touch the installer, the tray program, the scripts or the Claude Code parts. It does not replace the list above: it runs on Windows Server, and it tests the update from the previous release only when you give it that release's run (`older_run_id`, while that run still has its installer: 30 days). Once the release workflow has built the draft, it is the way to run the install tests on the draft's own file (section 7):
 
 ```
-gh workflow run clean-install-test.yml -f run_id=<release run> -f sha256=<installer hash>
+gh workflow run clean-install-test.yml -f run_id=<release run> -f sha256=<installer hash> -f older_run_id=<previous release's run>
 ```
 
 ## 5. Signing
@@ -177,7 +177,7 @@ When the workflow finishes, Releases shows a draft named "AI Bucket Monitor <ver
 - [ ] It carries exactly three files that the workflow uploaded: `AIBucketMonitor-Setup-<version>.exe`, `AIBucketMonitor-<version>.sbom.spdx.json` and `SHA256SUMS.txt`. (GitHub adds its own source-code archives.)
 - [ ] The run summary says "Code-signed: true" (or you accept an unsigned release and the notes say so).
 - [ ] Download the installer **from the draft**, not from your own build, and run the section 4 install tests on that file.
-- [ ] The clean-machine install test passes on the draft's own file: `gh workflow run clean-install-test.yml -f run_id=<release run> -f sha256=<installer hash>`, with the number of this release run and the installer's hash from the draft's `SHA256SUMS.txt`. It downloads the installer that run built and stops if its hash is another one ([TESTING.md](TESTING.md#clean-machine-install-test)).
+- [ ] The clean-machine install test passes on the draft's own file: `gh workflow run clean-install-test.yml -f run_id=<release run> -f sha256=<installer hash> -f older_run_id=<previous release's run>`, with the number of this release run, the installer's hash from the draft's `SHA256SUMS.txt` and the release run of the version people have now (leave `older_run_id` out when that run no longer has its installer). It downloads the installer that run built and stops if its hash is another one ([TESTING.md](TESTING.md#clean-machine-install-test)).
 - [ ] The SHA-256 of the downloaded file matches `SHA256SUMS.txt` (section 8).
 - [ ] The attestation verifies (section 8). If the run warned that attestations were skipped, stop and read why.
 - [ ] The release notes read right: they come from `docs/releases/<tag>.md` (section 3). Without that file they are GitHub's generated list; then replace it with the `CHANGELOG.md` section, and add the "how to verify" and "how to update" text from sections 8 and 10.

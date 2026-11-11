@@ -29,7 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- **The installer is tested on clean Windows machines.** A new workflow, `.github/workflows/clean-install-test.yml`, installs, runs, updates and uninstalls it on GitHub-hosted Windows Server 2022 and 2025 machines that never had the app. It clicks through Setup's pages and the uninstaller's questions, does first-run setup in Edge, installs Claude Code while the app runs, and checks what each step leaves behind. It runs for pull requests that touch the installer, the tray program, the scripts or the Claude Code parts, and by hand for the installer a release run built. Before, nothing tested the installer on a machine that never had the app. 20 new unit tests cover the fixes above.
+- **The installer is tested on clean Windows machines.** A new workflow, `.github/workflows/clean-install-test.yml`, installs, runs, updates and uninstalls it on GitHub-hosted Windows Server 2022 and 2025 machines that never had the app. It clicks through Setup's pages and the uninstaller's questions, does first-run setup in Edge, installs Claude Code while the app runs, and checks what each step leaves behind. Given an earlier release, it also installs that one, sets it up, updates it to the installer under test and checks that the password, the settings and the data are kept. It runs for pull requests that touch the installer, the tray program, the scripts or the Claude Code parts, and by hand for the installer a release run built. Before, nothing tested the installer on a machine that never had the app. 20 new unit tests cover the fixes above.
 
 ### Documentation
 

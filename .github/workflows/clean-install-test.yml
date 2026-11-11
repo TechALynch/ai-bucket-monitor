@@ -4,8 +4,10 @@
 # The machine has never had the app, Claude Code or Codex on it. The test clicks through Setup's
 # pages and the uninstaller's questions, sets the dashboard up in a browser, installs Claude Code
 # while the app runs, updates the app, and checks what each step left behind
-# (tests/installer/clean-install.ps1). It uses no secrets and reads the repository only, plus one
-# release run's artifact when asked to test that run's installer.
+# (tests/installer/clean-install.ps1). Given the release run of an earlier version, it also installs
+# that version first and updates it to the one under test. It uses no secrets and reads the
+# repository only, plus a release run's artifact when asked to test that run's installer or an
+# update from it.
 
 name: Clean-machine install test
 
@@ -36,11 +38,15 @@ on:
         description: 'SHA-256 that installer must have (from SHA256SUMS.txt). Empty: not checked.'
         required: false
         type: string
+      older_run_id:
+        description: 'Release run of an earlier version: its installer is installed and set up first, then updated to the one under test. Empty: not tested.'
+        required: false
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: clean-install-${{ github.event.pull_request.number || github.ref }}-${{ inputs.run_id || 'build' }}
+  group: clean-install-${{ github.event.pull_request.number || github.ref }}-${{ inputs.run_id || 'build' }}-${{ inputs.older_run_id || 'no-update' }}
   cancel-in-progress: true
 
 env:
@@ -98,6 +104,19 @@ jobs:
           npm run package
           if ($LASTEXITCODE -ne 0) { throw "The installer build failed (exit code $LASTEXITCODE)." }
 
+      # A release run keeps its installer for 30 days. The update is tested from that file, as someone
+      # who installed that release has it.
+      - name: Download the earlier release's installer
+        if: ${{ inputs.older_run_id != '' }}
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLDER_RUN_ID: ${{ inputs.older_run_id }}
+        run: |
+          if ($env:OLDER_RUN_ID -notmatch '^\d+$') { throw 'older_run_id must be a run number.' }
+          gh run download $env:OLDER_RUN_ID --repo $env:GITHUB_REPOSITORY --name release-installer --dir "$env:RUNNER_TEMP\older-installer"
+          if ($LASTEXITCODE -ne 0) { throw "Could not download the installer of run $env:OLDER_RUN_ID (exit code $LASTEXITCODE)." }
+
       - name: Install, run and uninstall as a user would
         shell: powershell
         env:
@@ -105,8 +124,14 @@ jobs:
         run: |
           $exe = Get-ChildItem "$env:RUNNER_TEMP\installer" -Filter 'AIBucketMonitor-Setup-*.exe' | Select-Object -First 1
           if (-not $exe) { throw 'No installer to test.' }
+          $older = ''
+          if (Test-Path "$env:RUNNER_TEMP\older-installer") {
+            $o = Get-ChildItem "$env:RUNNER_TEMP\older-installer" -Filter 'AIBucketMonitor-Setup-*.exe' | Select-Object -First 1
+            if (-not $o) { throw 'The earlier release run has no installer.' }
+            $older = $o.FullName
+          }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          ./tests/installer/clean-install.ps1 -Installer $exe.FullName -ExpectedSha256 "$env:EXPECTED_SHA256" -ExpectedVersion $version -Evidence "$env:RUNNER_TEMP\evidence"
+          ./tests/installer/clean-install.ps1 -Installer $exe.FullName -ExpectedSha256 "$env:EXPECTED_SHA256" -ExpectedVersion $version -OlderInstaller $older -Evidence "$env:RUNNER_TEMP\evidence"
 
       - name: Upload the evidence
         if: ${{ always() }}

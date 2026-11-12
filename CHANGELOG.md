@@ -8,12 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [1.0.0-beta.9] - TO FILL IN
+## [1.0.0-beta.9] - 2026-11-12
 
 ### Security
 
 - **Other devices can no longer read the path of Claude Code's settings file.** The unused address `/api/providers/claude/bridge` gave a signed-in phone that path, with the Windows account name in it, and is gone. Paths written with forward slashes, as `file:///` addresses or on a network share are now replaced for other devices too. Before, only paths like `C:\Users\...` were.
 - **Switching monitoring off and on from another device keeps Refresh's limit.** A device that is allowed to make changes could start provider checks back to back that way. The switch now starts a provider's check at most once a minute from another device.
+- **Node.js 24.22.3 (from 24.22.2),** the Node.js security release of 11 November 2026, is the runtime the installer includes. It fixes problems rated high in Node.js's HTTP, HTTP/2 and TLS code. Among them is a crash of TLS servers that another device can cause (CVE-2026-126051), and the app runs a TLS server while home Wi-Fi access is on.
 - **Dependencies:** `hono` 4.13.16 (from 4.13.13) and `@hono/node-server` 2.1.6 (from 2.1.5), which run in the app. Both releases carry security fixes. None of the problems they fix was found to be reachable in this app.
 
 ### Fixed

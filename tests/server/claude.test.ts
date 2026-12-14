@@ -117,7 +117,9 @@ describe('status-line bridge installation', () => {
 
   // (Windows sets ProgramFiles itself for each process, so "Git Bash not installed" can't be faked
   // here; a status line marked for PowerShell goes through the same PowerShell runner.)
-  it.skipIf(process.platform !== 'win32')('runs a chained PowerShell status line with PowerShell', () => {
+  // Retried: the bridge gives a chained status line 5 seconds, and a cold Windows PowerShell start
+  // on a busy 2-core CI runner has taken longer (the bridge then shows its own line, as designed).
+  it.skipIf(process.platform !== 'win32')('runs a chained PowerShell status line with PowerShell', { retry: 2 }, () => {
     writeFileSync(settingsFile, JSON.stringify({ statusLine: { type: 'command', shell: 'powershell', command: 'Write-Output "ps-$(2+3)"' } }, null, 2));
     installBridge(config);
     expect(runBridge(payload(1, 2)).stdout.trim()).toBe('ps-5');

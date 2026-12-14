@@ -302,6 +302,14 @@ function Wait-Health([int]$Seconds = 120) {
 function Get-AppProcesses {
   Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($AppDir, [System.StringComparison]::OrdinalIgnoreCase) }
 }
+# The app's long-running processes, the tray program and the server (node.exe running server\index.ts),
+# as "name id" sorted by id. Callers wrap this in @() too. Right after a start, the launcher also runs
+# the bundled node.exe for a moment (its Node.js and packaged-app checks), so a check that compares the
+# app's processes before and after a step uses these, not every process from the program folder.
+function Get-AppCoreProcesses {
+  Get-AppProcesses | Where-Object { $_.Name -eq 'AIBucketMonitor.exe' -or ($_.Name -eq 'node.exe' -and $_.CommandLine -match 'server[\\/]index\.ts') } |
+    Sort-Object ProcessId | ForEach-Object { "$($_.Name) $($_.ProcessId)" }
+}
 function Get-Listeners { Get-NetTCPConnection -LocalPort 4829 -State Listen -ErrorAction SilentlyContinue }
 function Write-AppProcesses([string]$When) {
   Write-Host "  The app's processes ($When):"
@@ -795,14 +803,18 @@ Invoke-Phase 'A program file that cannot be started' {
 
 Invoke-Phase 'Uninstall, answer No' {
   if (-not (Get-Health)) { Start-FromStartMenu; [void](Wait-Health 150) }
-  $before = @(Get-AppProcesses | ForEach-Object { $_.ProcessId } | Sort-Object)
+  Write-AppProcesses 'before the uninstaller'
+  $before = @(Get-AppCoreProcesses)
   Start-Process -FilePath (Get-Uninstaller)
   $text = Answer-MessageBox 'uninstall-no' 'Are you sure you want to completely remove' 'No'
   Check 'Uninstall, answer No' 'The uninstaller asks first' ([bool]$text) "$text"
   [void](Wait-UninstallerGone 60)
   Start-Sleep -Seconds 3
-  $after = @(Get-AppProcesses | ForEach-Object { $_.ProcessId } | Sort-Object)
-  Check 'Uninstall, answer No' 'The app keeps running, untouched' ((Get-Health) -and ($before -join ',') -eq ($after -join ',') -and $before.Count -gt 0) "processes before: $($before -join ','); after: $($after -join ',')"
+  Write-AppProcesses 'after answering No'
+  $after = @(Get-AppCoreProcesses)
+  # One tray program and one server before, and the very same two after.
+  $both = @($before -like 'AIBucketMonitor.exe *').Count -eq 1 -and @($before -like 'node.exe *').Count -eq 1
+  Check 'Uninstall, answer No' 'The app keeps running, untouched' ((Get-Health) -and $both -and ($before -join ', ') -eq ($after -join ', ')) "tray program and server before: $($before -join ', '); after: $($after -join ', ')"
   Check 'Uninstall, answer No' 'Nothing was removed' ((Test-Path $UninstKey) -and (Test-Path $TrayExe) -and (Test-Path $StartMenu) -and (Test-Path $DesktopIcon) -and [bool](Get-RunValue))
 }
 

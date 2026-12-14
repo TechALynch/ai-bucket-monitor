@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- The clean-machine install test's "Uninstall, answer No" check compares only the tray program and the server before and after. It used to compare every process from the program folder, so a helper the launcher runs for a moment after a start could fail it, as happened once on Windows Server 2022.
+
 ## [1.0.0-beta.11] - 2026-12-14
 
 ### Fixed

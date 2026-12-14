@@ -5,7 +5,7 @@ import { ensureDir } from '../config.ts';
 import { kvGet, kvSet } from '../db.ts';
 import { resolveCli, runCommand, type RunResult } from '../lib/exec.ts';
 import { log } from '../lib/log.ts';
-import { clampPercent, type AdapterContext, type AdapterResult, type ProviderAdapter } from './types.ts';
+import { clampPercent, isoTimeOrNull, type AdapterContext, type AdapterResult, type ProviderAdapter } from './types.ts';
 
 // Google moved Google AI Pro/Ultra (Google One) users from Gemini CLI to the Antigravity CLI
 // (`agy`) in June 2026. `agy -p "/usage"` and `agy -p "/credits"` print quota without starting
@@ -42,10 +42,10 @@ function pick(o: Record<string, Json>, keys: string[]): Json | undefined {
 }
 
 function toIso(v: Json | undefined): string | null {
-  if (typeof v === 'string') {
-    const t = Date.parse(v);
-    return Number.isFinite(t) ? new Date(t).toISOString() : null;
-  }
+  // Since about December 2026 the CLI sends "1970-01-01T00:00:00Z" as the reset time of a
+  // window that hasn't started (seen on the "Claude and GPT models" group), so placeholder
+  // times are read as "not reported" rather than as a reset long past.
+  if (typeof v === 'string') return isoTimeOrNull(v);
   const n = num(v);
   if (n !== null && n > 1e9) return new Date(n > 1e12 ? n : n * 1000).toISOString();
   return null;

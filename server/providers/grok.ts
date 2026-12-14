@@ -4,7 +4,7 @@ import type { Allowance, DataSource, InfoItem } from '../../shared/types.ts';
 import { DISPLAY_TIMEZONE, ensureDir } from '../config.ts';
 import { resolveCli } from '../lib/exec.ts';
 import { readGrokBilling, type GrokBillingResponse, type GrokCent, type GrokFailureKind } from './grokClient.ts';
-import { clampPercent, type AdapterContext, type AdapterResult, type ProviderAdapter } from './types.ts';
+import { clampPercent, isoTimeOrNull, type AdapterContext, type AdapterResult, type ProviderAdapter } from './types.ts';
 
 const LINKS = {
   faq: 'https://docs.x.ai/grok/faq',
@@ -46,11 +46,9 @@ const cents = (c: GrokCent | undefined): number | null => {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 };
 const usd = (n: number) => Math.round(n) / 100;
-const isoOrNull = (s: unknown): string | null => {
-  if (typeof s !== 'string') return null;
-  const t = Date.parse(s);
-  return Number.isFinite(t) ? new Date(t).toISOString() : null;
-};
+// proto3 JSON writes an unset Timestamp as "1970-01-01T00:00:00Z"; that counts as not reported,
+// so a period end falls back to the billing period's end.
+const isoOrNull = isoTimeOrNull;
 
 const fmtTime = (ms: number) =>
   new Intl.DateTimeFormat('en-US', { timeZone: DISPLAY_TIMEZONE, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));

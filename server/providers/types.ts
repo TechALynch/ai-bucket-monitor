@@ -71,6 +71,19 @@ export function epochToIso(sec: unknown): string | null {
   return new Date(ms).toISOString();
 }
 
+/**
+ * A date-time string as ISO, or null when it is missing or is a placeholder for "not set".
+ * Go and protobuf programs, such as the Antigravity and Grok CLIs, write an unset time as the
+ * Unix epoch ("1970-01-01T00:00:00Z") or as Go's zero time ("0001-01-01T00:00:00Z"). Read as
+ * dates, those look like resets long past, which would turn a fresh reading into "usage
+ * unknown", so any time before 2001 (1e12 ms) counts as not reported.
+ */
+export function isoTimeOrNull(s: unknown): string | null {
+  if (typeof s !== 'string') return null;
+  const t = Date.parse(s);
+  return Number.isFinite(t) && t > 1e12 ? new Date(t).toISOString() : null;
+}
+
 export function windowLabel(minutes: number | null): { label: string; type: Allowance['windowType'] } {
   if (minutes === 300) return { label: '5-hour window', type: 'five_hour' };
   if (minutes === 10080) return { label: 'Weekly', type: 'weekly' };

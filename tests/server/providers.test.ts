@@ -19,7 +19,7 @@ import {
 } from '../../server/providers/gemini.ts';
 import { kvGet, kvSet } from '../../server/db.ts';
 import { copyFileSync, readFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { applyTimeStatus, windowLabel, type ProviderAdapter } from '../../server/providers/types.ts';
+import { applyTimeStatus, isoTimeOrNull, windowLabel, type ProviderAdapter } from '../../server/providers/types.ts';
 import { Monitor } from '../../server/monitor.ts';
 import type { Allowance } from '../../shared/types.ts';
 import { getSettings, manualToAllowance, updateSettings } from '../../server/settings.ts';
@@ -225,6 +225,47 @@ describe('Antigravity CLI print-mode commands (agy 1.3.2 shapes)', () => {
       ['gemini.gemini_weekly', 'Weekly', 'Gemini Flash, Gemini Pro', 0],
       ['gemini.gemini_argon_wtu_weekly', 'Gemini 4 Argon · Weekly', 'Gemini 4 Argon', 25],
     ]);
+  });
+
+  it('reads a placeholder reset time as not reported, so a window that has not started stays readable', () => {
+    // The CLI's reply on 14 December 2026, when the Claude and GPT group's windows hadn't started:
+    // it sent the Unix epoch as both reset times. The 5-hour row here uses Go's zero time instead,
+    // the other placeholder a Go program writes.
+    const rows = parseAgyUsageCommand(
+      {
+        num_turns: 0,
+        command: {
+          name: 'usage',
+          data: {
+            groups: [
+              {
+                name: 'Claude and GPT models',
+                buckets: [
+                  { id: '3p-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+                  { id: '3p-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 1, reset_time: '0001-01-01T00:00:00Z' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      NOW.toISOString(),
+    );
+    expect(rows.map((r) => [r.id, r.resetsAt, r.remainingPercent])).toEqual([
+      ['gemini.3p_weekly', null, 100],
+      ['gemini.3p_5h', null, 100],
+    ]);
+    // Read as a date, 1970 is a reset long past: the card showed "usage unknown" for both rows.
+    for (const r of rows) expect(applyTimeStatus(r, NOW, false)).toMatchObject({ status: 'ok', remainingPercent: 100 });
+  });
+
+  it('accepts only real date-time strings as times', () => {
+    expect(isoTimeOrNull('2026-12-21T17:19:41Z')).toBe('2026-12-21T17:19:41.000Z');
+    expect(isoTimeOrNull('1970-01-01T00:00:00Z')).toBeNull();
+    expect(isoTimeOrNull('0001-01-01T00:00:00Z')).toBeNull();
+    expect(isoTimeOrNull('not a date')).toBeNull();
+    expect(isoTimeOrNull(1797268372)).toBeNull();
+    expect(isoTimeOrNull(undefined)).toBeNull();
   });
 
   it('names model-specific Codex buckets readably', () => {

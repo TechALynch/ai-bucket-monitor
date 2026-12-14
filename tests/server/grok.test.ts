@@ -72,6 +72,15 @@ describe('Grok billing mapping', () => {
     expect(zero.allowances.find((a) => a.id === 'grok.credits')).toMatchObject({ remaining: 0, note: 'No purchased credits' });
   });
 
+  it('reads an unset period end (proto3 writes the Unix epoch) as not reported and uses the billing period end', () => {
+    const m = mapGrokBilling(
+      { config: { creditUsagePercent: 10, currentPeriod: { type: 'USAGE_PERIOD_TYPE_MONTHLY', end: '1970-01-01T00:00:00Z' }, billingPeriodEnd: '2026-11-01T00:00:00Z' } },
+      OBSERVED,
+    )!;
+    expect(m.allowances[0]).toMatchObject({ id: 'grok.pool', usedPercent: 10, resetsAt: '2026-11-01T00:00:00.000Z' });
+    expect(applyTimeStatus(m.allowances[0]!, NOW, false).status).toBe('ok');
+  });
+
   it('falls back to the legacy used/limit pair with its monthly period end', () => {
     const m = mapGrokBilling({ config: { monthlyLimit: { val: 2000 }, used: { val: 1234 }, billingPeriodEnd: '2026-11-01T00:00:00Z' } }, OBSERVED)!;
     expect(m.allowances[0]).toMatchObject({ id: 'grok.pool', usedPercent: 61.7, windowType: 'monthly', resetsAt: '2026-11-01T00:00:00.000Z' });

@@ -2,6 +2,7 @@
 // Fake Antigravity CLI for tests. Replies follow the real agy 1.3.2 print-mode JSON shapes.
 // FAKE_AGY_MODE: ok | turn (answers with a model turn, as a misrouted prompt would) | fail (error on stderr, exit 1) | abort-trace | signed-out
 //   | silent (exit 1, no output) | json-error (an error reply on stdout showing 0 turns, exit 1) | credits-turn
+//   | offline (the error agy 1.4 gave on a PC without internet, exit 1)
 // Each invocation appends its arguments to FAKE_AGY_LOG when set, and AGY_CLI_DISABLE_AUTO_UPDATE to
 // FAKE_AGY_ENV_LOG.
 import { appendFileSync } from 'node:fs';
@@ -25,6 +26,11 @@ if (mode === 'fail') {
   console.error('You are not signed in. Run agy to sign in with Google.');
   process.exit(1);
 } else if (mode === 'silent') {
+  process.exit(1);
+} else if (mode === 'offline') {
+  console.error(
+    '/usage failed: retrieving quota summary: failed to retrieve user quota summary: failed to get load code assist response: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host',
+  );
   process.exit(1);
 } else if (mode === 'json-error') {
   console.log(JSON.stringify({ ...local, status: 'ERROR', error: 'Could not reach the quota service (ETIMEDOUT)' }));

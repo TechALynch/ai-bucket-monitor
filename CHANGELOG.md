@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Gemini checks start again on their own after the internet comes back.** When agy gave no answer three checks in a row, Gemini checks paused until you reconnected Gemini in Settings, and a PC that lost its internet connection for an hour hit that pause: the Gemini card then showed old readings, and Refresh showed only the pause message, for weeks. Failures where agy's own error says it never reached Google no longer count toward the pause, and neither do checks the PC's sleep cut short or replies that themselves show no model turn, since none of them can have used quota. A pause after no answers now runs one check 6 hours after it began and lifts if agy answers. A pause left by an earlier version lifts the same way after the update. A pause for a model turn or an unrecognized reply still waits for you to reconnect Gemini. The app still makes no network connection of its own to tell whether the PC is online: it reads agy's error.
+
 ## [1.0.0-beta.9] - 2026-11-12
 
 ### Security

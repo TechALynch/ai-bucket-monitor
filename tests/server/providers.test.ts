@@ -7,13 +7,15 @@ import { invalidateTailscaleStatus } from '../../server/access.ts';
 import { bucketDisplayName, mapCodexRateLimits, openaiAdapter } from '../../server/providers/openai.ts';
 import {
   geminiAdapter,
+  interruptedBySleep,
+  offlineError,
   parseAgyCredits,
   parseAgyCreditsCommand,
   parseAgyTsv,
   parseAgyUsage,
   parseAgyUsageCommand,
   spentTurn,
-  NO_ANSWER_KEY, TURN_LATCH_KEY,
+  NO_ANSWER_KEY, NO_ANSWER_RETRY_MS, TURN_LATCH_KEY,
 } from '../../server/providers/gemini.ts';
 import { kvGet, kvSet } from '../../server/db.ts';
 import { copyFileSync, readFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
@@ -324,12 +326,114 @@ describe('Gemini adapter against a fake agy', () => {
   it('describes a pause saved by an earlier version by what caused it', async () => {
     const db = openDb(':memory:');
     const at = '2026-10-28T10:00:00.000Z';
+    // An hour after the pause, before a pause after non-answers is tried again.
+    const now = new Date(Date.parse(at) + 60 * 60 * 1000);
     kvSet(db, TURN_LATCH_KEY, { at, detail: '3 checks in a row ended without an answer' });
-    expect((await geminiAdapter.refresh({ config, db, manual: true, now: new Date() })).error).toMatch(/gave no answer/);
+    expect((await geminiAdapter.refresh({ config, db, manual: true, now })).error).toMatch(/gave no answer/);
     kvSet(db, TURN_LATCH_KEY, { at, detail: 'unrecognized reply' });
-    expect((await geminiAdapter.refresh({ config, db, manual: true, now: new Date() })).error).toMatch(/didn't recognize/);
+    expect((await geminiAdapter.refresh({ config, db, manual: true, now })).error).toMatch(/didn't recognize/);
     kvSet(db, TURN_LATCH_KEY, { at, detail: 'num_turns 1' });
+    expect((await geminiAdapter.refresh({ config, db, manual: true, now })).error).toMatch(/started a model turn/);
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it("doesn't count failures where agy couldn't reach Google, so a lost connection never pauses checks", async () => {
+    const db = openDb(':memory:');
+    process.env.FAKE_AGY_MODE = 'offline';
+    for (let i = 1; i <= 4; i++) {
+      const r = await geminiAdapter.refresh({ config, db, manual: false, now: new Date() });
+      expect(r.connection).toBe('error');
+      expect(r.error).toMatch(/couldn't reach Google's servers/);
+      expect(r.error).toMatch(/no such host/);
+    }
+    expect(kvGet(db, TURN_LATCH_KEY)).toBeNull();
+    expect(kvGet(db, NO_ANSWER_KEY)).toBeNull();
+    // Back online, the next check reads quotas as usual.
+    delete process.env.FAKE_AGY_MODE;
+    expect((await geminiAdapter.refresh({ config, db, manual: false, now: new Date() })).connection).toBe('connected');
+  });
+
+  it('still counts a failure that says nothing about the connection', async () => {
+    const db = openDb(':memory:');
+    process.env.FAKE_AGY_MODE = 'offline';
+    await geminiAdapter.refresh({ config, db, manual: false, now: new Date() });
+    process.env.FAKE_AGY_MODE = 'fail';
+    for (let i = 1; i <= 2; i++) await geminiAdapter.refresh({ config, db, manual: false, now: new Date() });
+    expect(kvGet(db, NO_ANSWER_KEY)).toBe(2);
+    expect(kvGet(db, TURN_LATCH_KEY)).toBeNull();
+    await geminiAdapter.refresh({ config, db, manual: false, now: new Date() });
+    expect(kvGet(db, TURN_LATCH_KEY)).not.toBeNull();
+  });
+
+  it('never pauses for error replies that show no model turn, since they spent nothing', async () => {
+    const db = openDb(':memory:');
+    process.env.FAKE_AGY_MODE = 'silent';
+    await geminiAdapter.refresh({ config, db, manual: false, now: new Date() });
+    expect(kvGet(db, NO_ANSWER_KEY)).toBe(1);
+    process.env.FAKE_AGY_MODE = 'json-error';
+    for (let i = 1; i <= 4; i++) {
+      const r = await geminiAdapter.refresh({ config, db, manual: false, now: new Date() });
+      expect(r.error).toMatch(/ETIMEDOUT/);
+    }
+    expect(kvGet(db, TURN_LATCH_KEY)).toBeNull();
+    // An answer, even an error, also ends the run of checks without one.
+    expect(kvGet(db, NO_ANSWER_KEY)).toBeNull();
+  });
+
+  it('tries a pause after non-answers again once it is 6 hours old, and lifts it when agy answers', async () => {
+    const db = openDb(':memory:');
+    const at = '2026-11-23T09:24:39.887Z';
+    kvSet(db, TURN_LATCH_KEY, { at, detail: '3 checks in a row ended without an answer', reason: 'no-answer' });
+    const early = await geminiAdapter.refresh({ config, db, manual: true, now: new Date(Date.parse(at) + NO_ANSWER_RETRY_MS - 60000) });
+    expect(early.error).toMatch(/paused/);
+    expect(early.error).toMatch(/tried again automatically 6 hours after the pause/);
+    expect(existsSync(log)).toBe(false);
+    const due = await geminiAdapter.refresh({ config, db, manual: false, now: new Date(Date.parse(at) + NO_ANSWER_RETRY_MS) });
+    expect(due.connection).toBe('connected');
+    expect(due.error).toBeNull();
+    expect(kvGet(db, TURN_LATCH_KEY)).toBeNull();
+  });
+
+  it('stays paused when that check gets no answer either, counting the next 6 hours from it', async () => {
+    const db = openDb(':memory:');
+    const at = '2026-11-23T09:24:39.887Z';
+    kvSet(db, TURN_LATCH_KEY, { at, detail: '3 checks in a row ended without an answer', reason: 'no-answer' });
+    process.env.FAKE_AGY_MODE = 'silent';
+    const now = new Date();
+    const r = await geminiAdapter.refresh({ config, db, manual: false, now });
+    expect(r.connection).toBe('error');
+    const latch = kvGet<{ at: string; reason: string }>(db, TURN_LATCH_KEY)!;
+    expect(latch.reason).toBe('no-answer');
+    expect(Date.parse(latch.at)).toBeGreaterThan(Date.parse(at));
+    const calls = () => readFileSync(log, 'utf8').trim().split('\n').length;
+    expect(calls()).toBe(1);
+    // Within the next 6 hours the CLI isn't called again.
+    const later = await geminiAdapter.refresh({ config, db, manual: true, now: new Date(now.getTime() + 60 * 60 * 1000) });
+    expect(later.error).toMatch(/the check 6 hours after an earlier pause ended without an answer too/);
+    expect(calls()).toBe(1);
+  });
+
+  it('keeps a paused check paused while offline, and tries again when the connection is back', async () => {
+    const db = openDb(':memory:');
+    const at = '2026-11-23T09:24:39.887Z';
+    const pauseAt = { at, detail: '3 checks in a row ended without an answer', reason: 'no-answer' };
+    kvSet(db, TURN_LATCH_KEY, pauseAt);
+    process.env.FAKE_AGY_MODE = 'offline';
+    const offline = await geminiAdapter.refresh({ config, db, manual: false, now: new Date() });
+    expect(offline.error).toMatch(/couldn't reach Google's servers/);
+    expect(kvGet(db, TURN_LATCH_KEY)).toEqual(pauseAt);
+    delete process.env.FAKE_AGY_MODE;
+    expect((await geminiAdapter.refresh({ config, db, manual: false, now: new Date() })).connection).toBe('connected');
+    expect(kvGet(db, TURN_LATCH_KEY)).toBeNull();
+  });
+
+  it('never tries a model-turn or unrecognized-reply pause again on its own', async () => {
+    const db = openDb(':memory:');
+    const longAgo = '2026-10-01T00:00:00.000Z';
+    kvSet(db, TURN_LATCH_KEY, { at: longAgo, detail: '1 turn, 2299 tokens', reason: 'turn' });
     expect((await geminiAdapter.refresh({ config, db, manual: true, now: new Date() })).error).toMatch(/started a model turn/);
+    kvSet(db, TURN_LATCH_KEY, { at: longAgo, detail: 'unrecognized reply', reason: 'unrecognized' });
+    expect((await geminiAdapter.refresh({ config, db, manual: true, now: new Date() })).error).toMatch(/didn't recognize/);
     expect(existsSync(log)).toBe(false);
   });
 
@@ -348,16 +452,17 @@ describe('Gemini adapter against a fake agy', () => {
     delete process.env.FAKE_AGY_MODE;
   });
 
-  it('retries an error reply that shows no model turn, explains an empty failure, and resets the count when it pauses', async () => {
+  it("retries an error reply that shows no model turn without counting it, explains an empty failure, and resets the count when it pauses", async () => {
     const db = openDb(':memory:');
     process.env.FAKE_AGY_MODE = 'json-error';
     const first = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
     expect(first.error).toMatch(/ETIMEDOUT/);
     expect(kvGet(db, TURN_LATCH_KEY)).toBeNull();
-    expect(kvGet(db, NO_ANSWER_KEY)).toBe(1);
+    expect(kvGet(db, NO_ANSWER_KEY)).toBeNull();
     process.env.FAKE_AGY_MODE = 'silent';
     const second = await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
     expect(second.error).toMatch(/exit code 1/);
+    expect(kvGet(db, NO_ANSWER_KEY)).toBe(1);
     process.env.FAKE_AGY_MODE = 'turn';
     await geminiAdapter.refresh({ config, db, manual: true, now: new Date() });
     expect(kvGet(db, TURN_LATCH_KEY)).not.toBeNull();
@@ -372,6 +477,28 @@ describe('Gemini adapter against a fake agy', () => {
     expect(r.error).toMatch(/model turn for \/credits/);
     expect(r.allowances.map((a) => a.id)).toEqual(['gemini.gemini_weekly', 'gemini.gemini_5h', 'gemini.3p_weekly', 'gemini.3p_5h']);
     expect(kvGet(db, TURN_LATCH_KEY)).not.toBeNull();
+  });
+});
+
+describe('Gemini check helpers', () => {
+  it('recognizes a call that sleep or hibernation cut short', () => {
+    expect(interruptedBySleep(46000)).toBe(false);
+    expect(interruptedBySleep(45000 + 59000)).toBe(false);
+    expect(interruptedBySleep(45000 + 61000)).toBe(true);
+  });
+
+  it("recognizes errors that mean agy never reached Google, and only those", () => {
+    // What agy said on this PC during an outage on 19 November 2026.
+    expect(offlineError('/usage failed: retrieving quota summary: failed to get load code assist response: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host')).toBe(true);
+    expect(offlineError('dial tcp 142.250.72.10:443: connectex: A socket operation was attempted to an unreachable network.')).toBe(true);
+    expect(offlineError('Post "https://example.googleapis.com/": net/http: TLS handshake timeout')).toBe(true);
+    expect(offlineError('getaddrinfo ENOTFOUND daily-cloudcode-pa.googleapis.com')).toBe(true);
+    // A connection was made, or the error doesn't say: these may follow a request.
+    expect(offlineError('read tcp 10.0.0.2:51234->142.250.72.10:443: i/o timeout')).toBe(false);
+    expect(offlineError('context deadline exceeded')).toBe(false);
+    expect(offlineError('Could not reach the quota service (ETIMEDOUT)')).toBe(false);
+    expect(offlineError('network error')).toBe(false);
+    expect(offlineError('')).toBe(false);
   });
 });
 

@@ -4,6 +4,7 @@ import type { Allowance, DataSource } from '../../shared/types.ts';
 import { ensureDir } from '../config.ts';
 import { kvGet, kvSet } from '../db.ts';
 import { resolveCli, runCommand, type RunResult } from '../lib/exec.ts';
+import { log } from '../lib/log.ts';
 import { clampPercent, type AdapterContext, type AdapterResult, type ProviderAdapter } from './types.ts';
 
 // Google moved Google AI Pro/Ultra (Google One) users from Gemini CLI to the Antigravity CLI
@@ -178,9 +179,17 @@ export const TURN_LATCH_KEY = 'gemini.agyTurnLatch';
 /** Checks in a row that ended with no answer at all (timeout, or an error with no output). */
 export const NO_ANSWER_KEY = 'gemini.agyNoAnswerStreak';
 const NO_ANSWER_LIMIT = 3;
+/**
+ * A pause after repeated non-answers is tried again on its own once it is this old, and that one
+ * check decides whether it lifts. A pause for a model turn or an unrecognized reply stays until
+ * the person reconnects Gemini.
+ */
+export const NO_ANSWER_RETRY_MS = 6 * 60 * 60 * 1000;
+/** Time limit for one print-mode call. */
+const AGY_TIMEOUT_MS = 45000;
 
 type PauseReason = 'turn' | 'no-answer' | 'unrecognized';
-interface GeminiPause {
+export interface GeminiPause {
   at: string;
   detail: string;
   reason?: PauseReason;
@@ -199,12 +208,42 @@ export function pauseMessage(p: GeminiPause): string {
   const again = 'Reconnect Gemini in Settings to try again.';
   switch (pauseReason(p)) {
     case 'no-answer':
-      return `Automatic Gemini checks are paused: on ${p.at} the Antigravity CLI gave no answer (${p.detail}), and a missing answer can't prove that no quota was used. Check that agy still runs and is signed in, then reconnect Gemini in Settings to try again.`;
+      return `Automatic Gemini checks are paused: on ${p.at} the Antigravity CLI gave no answer (${p.detail}), and a missing answer can't prove that no quota was used. Gemini is tried again automatically 6 hours after the pause. To try sooner, check that agy still runs and is signed in, then reconnect Gemini in Settings.`;
     case 'unrecognized':
       return `Automatic Gemini checks are paused: on ${p.at} the Antigravity CLI gave a reply this app didn't recognize, which could mean it treated the command as a prompt. ${again}`;
     default:
       return `Automatic Gemini checks are paused: on ${p.at} the Antigravity CLI started a model turn instead of answering locally (${p.detail}). ${again}`;
   }
+}
+
+/** Whether a pause after repeated non-answers is old enough to try one check again. */
+export function pauseRetryDue(p: GeminiPause, now: Date): boolean {
+  if (pauseReason(p) !== 'no-answer') return false;
+  const at = Date.parse(p.at);
+  // A pause with an unreadable time is tried again rather than kept forever.
+  return !Number.isFinite(at) || now.getTime() - at >= NO_ANSWER_RETRY_MS;
+}
+
+/**
+ * Whether a call ran far past its time limit, which means sleep or hibernation cut it short: the
+ * limit ends a running call within seconds, so only a PC that wasn't running overruns it by a minute.
+ */
+export function interruptedBySleep(wallMs: number, limitMs = AGY_TIMEOUT_MS): boolean {
+  return wallMs > limitMs + 60000;
+}
+
+/**
+ * Errors that mean the CLI never got a connection to Google: the server name didn't resolve, or
+ * the connection itself failed ("dial tcp" is Go's wording for opening one, and agy is written in
+ * Go). No request was sent then, so no quota can have been used. A read timeout after connecting
+ * ("read tcp ...: i/o timeout") is deliberately not among them.
+ */
+const OFFLINE_ERROR =
+  /\bdial tcp\b|\bno such host\b|\bTLS handshake timeout\b|\btemporary error during hostname resolution\b|\b(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED)\b/i;
+
+/** Whether the CLI's own error says it couldn't reach Google at all, as when this PC is offline. */
+export function offlineError(text: string): boolean {
+  return OFFLINE_ERROR.test(text);
 }
 
 /**
@@ -487,14 +526,22 @@ export const geminiAdapter: ProviderAdapter = {
     base.liveCapable = true;
 
     // Safety latch: if the CLI ever answered with a model turn, stop calling it until the
-    // person reconnects Gemini. Checking usage must never spend usage.
+    // person reconnects Gemini. Checking usage must never spend usage. A pause after repeated
+    // non-answers is tried again once it is old enough, and that one check decides.
     const latch = kvGet<GeminiPause>(ctx.db, TURN_LATCH_KEY);
-    if (latch) {
+    const retryingPause = latch !== null && pauseRetryDue(latch, ctx.now);
+    if (latch && !retryingPause) {
       base.connection = 'error';
       base.error = pauseMessage(latch);
       base.connectionDetail = base.error;
       return base;
     }
+    // Any answer ends a pause after non-answers; a reply that needs a new pause sets it afterwards.
+    const liftPause = () => {
+      if (!retryingPause) return;
+      kvSet(ctx.db, TURN_LATCH_KEY, null);
+      log.info('Gemini checks resumed: the Antigravity CLI answered again after a pause');
+    };
 
     const observedAt = new Date().toISOString();
     // Arguments go straight to the CLI (no shell), so "/usage" reaches it exactly as written.
@@ -511,7 +558,9 @@ export const geminiAdapter: ProviderAdapter = {
       kvSet(ctx.db, TURN_LATCH_KEY, { at: observedAt, detail, reason } satisfies GeminiPause);
       kvSet(ctx.db, NO_ANSWER_KEY, null);
     };
-    const usageRes = await runCommand(agy, printArgs('/usage'), 45000, { cwd: agyCwd, env: agyEnv });
+    const startedAt = Date.now();
+    const usageRes = await runCommand(agy, printArgs('/usage'), AGY_TIMEOUT_MS, { cwd: agyCwd, env: agyEnv });
+    const usageMs = Date.now() - startedAt;
     const usageJsonRaw = tryJson(usageRes.stdout);
     const usageTurn = spentTurn(usageJsonRaw);
     if (usageTurn) {
@@ -531,7 +580,7 @@ export const geminiAdapter: ProviderAdapter = {
     let credits: Allowance | null = null;
     let creditsTurn: string | null = null;
     if (usage.length) {
-      creditsRes = await runCommand(agy, printArgs('/credits'), 45000, { cwd: agyCwd, env: agyEnv });
+      creditsRes = await runCommand(agy, printArgs('/credits'), AGY_TIMEOUT_MS, { cwd: agyCwd, env: agyEnv });
       const creditsJsonRaw = tryJson(creditsRes.stdout);
       creditsTurn = spentTurn(creditsJsonRaw);
       if (creditsTurn) pause(creditsTurn, 'turn');
@@ -551,13 +600,15 @@ export const geminiAdapter: ProviderAdapter = {
       // Only an explicit sign-in message counts (not words like "AbortSignal" or "OAuth" in a crash),
       // and never a run that was cut off.
       if (usageRes.code !== 0 && !usageRes.timedOut && /\b(?:sign(?:ed)?[ -]?in|log(?:ged)?[ -]?in|unauthenticated|not authenticated|authentication required)\b/i.test(usageRes.stderr)) {
+        liftPause();
         kvSet(ctx.db, NO_ANSWER_KEY, null);
         base.connection = 'signed_out';
         base.connectionDetail = 'Antigravity CLI is not signed in. Run `agy` once and sign in with Google.';
         return base;
       }
       // A failed run, no output, or a reply that itself shows no model turn (0 turns, 0 tokens) is
-      // retried; a run of them still pauses checks, since a missing answer can't prove nothing was spent.
+      // retried. Only missing answers while this PC was online count toward a pause, since such an
+      // answer can't prove nothing was spent.
       if (usageRes.code !== 0 || !usageRes.stdout.trim() || provablyNoTurn(usageJsonRaw)) {
         const replyError = (usageJsonRaw as { error?: unknown } | null)?.error;
         const stderrLine = usageRes.stderr
@@ -574,14 +625,43 @@ export const geminiAdapter: ProviderAdapter = {
               ? "Antigravity CLI answered locally (no model turn), but its usage format wasn't recognized."
               : (stderrLine ?? `Antigravity CLI failed (exit code ${usageRes.code ?? 'unknown'}).`);
         if (cleanButUnrecognized) base.sourceDetails.push({ label: 'Raw output', value: path.join(ctx.config.dataDir, 'gemini', 'last-agy-output.json') });
+        base.connection = 'error';
+        // None of these can have used quota, so none counts toward a pause: a reply that itself
+        // shows no model turn, a call cut short by sleep, and a call that couldn't reach Google
+        // (an hour without internet used to pause checks until Gemini was reconnected).
+        if (provablyNoTurn(usageJsonRaw)) {
+          // It is an answer, so it also ends a run of checks without one.
+          liftPause();
+          kvSet(ctx.db, NO_ANSWER_KEY, null);
+          base.error = msg.slice(0, 300);
+          base.connectionDetail = `Couldn't read Antigravity usage: ${base.error}`;
+          return base;
+        }
+        if (interruptedBySleep(usageMs)) {
+          base.error = 'The Gemini check was cut short when the PC went to sleep. It runs again automatically.';
+          base.connectionDetail = base.error;
+          return base;
+        }
+        if (offlineError([stderrLine ?? '', typeof replyError === 'string' ? replyError : ''].join('\n'))) {
+          // Go puts the underlying cause last ("...: dial tcp: lookup <host>: no such host").
+          const cause = msg.length > 120 ? `…${msg.slice(-120)}` : msg;
+          base.error = `Antigravity CLI couldn't reach Google's servers, so this PC seems to be offline. Gemini is checked again automatically. (${cause})`;
+          base.connectionDetail = base.error;
+          return base;
+        }
+        base.error = msg.slice(0, 300);
+        if (retryingPause) {
+          // The one check after a pause got no answer either: stay paused, counted from now.
+          pause('the check 6 hours after an earlier pause ended without an answer too', 'no-answer');
+          base.connectionDetail = `Couldn't read Antigravity usage (${base.error}) on the check after a pause, so automatic Gemini checks stay paused for another 6 hours. Reconnect Gemini in Settings to try sooner.`;
+          return base;
+        }
         const streak = (kvGet<number>(ctx.db, NO_ANSWER_KEY) ?? 0) + 1;
         if (streak >= NO_ANSWER_LIMIT) pause(`${streak} checks in a row ended without an answer`, 'no-answer');
         else kvSet(ctx.db, NO_ANSWER_KEY, streak);
-        base.connection = 'error';
-        base.error = msg.slice(0, 300);
         base.connectionDetail =
           streak >= NO_ANSWER_LIMIT
-            ? `Couldn't read Antigravity usage (${base.error}) ${streak} times in a row, so automatic Gemini checks are paused. Reconnect Gemini in Settings to try again.`
+            ? `Couldn't read Antigravity usage (${base.error}) ${streak} times in a row, so automatic Gemini checks are paused for 6 hours. Reconnect Gemini in Settings to try sooner.`
             : `Couldn't read Antigravity usage: ${base.error}`;
         return base;
       }
@@ -602,6 +682,7 @@ export const geminiAdapter: ProviderAdapter = {
       base.connectionDetail = base.error;
       return base;
     }
+    liftPause();
     kvSet(ctx.db, NO_ANSWER_KEY, null);
     base.connection = 'connected';
     base.connectionDetail =

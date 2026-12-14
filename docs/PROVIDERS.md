@@ -120,7 +120,7 @@ Only account and rate-limit read methods are called. The client never sends a me
 
 ### Buckets
 
-- Each model group `agy` reports with its own windows, from `remaining_fraction` and `reset_time`. On a Google AI Pro account in October 2026 these were "Gemini Models" and "Claude and GPT models" (5-hour and weekly each) and "Gemini 4 Argon" (a separate weekly quota on paid Pro plans). Only the main "Gemini Models" group is shown with plain window names; every other group carries its own name (for example "Gemini 4 Argon · Weekly"). The model list is the CLI's own description, and new or renamed groups appear automatically.
+- Each model group `agy` reports with its own windows, from `remaining_fraction` and `reset_time`. On a Google AI Pro account in October 2026 these were "Gemini Models" and "Claude and GPT models" (5-hour and weekly each) and "Gemini 4 Argon" (a separate weekly quota on paid Pro plans). Only the main "Gemini Models" group is shown with plain window names; every other group carries its own name (for example "Gemini 4 Argon · Weekly"). The model list is the CLI's own description, and new or renamed groups appear automatically. A window that hasn't started can come without a real reset time: since about December 2026 agy sends the Unix epoch (1 January 1970) for the "Claude and GPT models" windows then. The card shows such a window without a reset time, not as one whose reset has passed.
 - Google AI credits: the balance from `/credits` (`remaining_credits`), including zero.
 - If the structured shape is not recognised, two fallbacks run (generic JSON shapes, and tab-separated text where the percentage is explicitly labeled used or remaining). A value is shown only when its meaning is unambiguous.
 

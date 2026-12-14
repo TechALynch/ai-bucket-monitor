@@ -4,11 +4,21 @@ All notable changes to AI Bucket Monitor are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-**State of the history.** **1.0.0-beta.10** is the first published release, a pre-release for testing (1.0.0-beta.1 to beta.9 were prepared and drafted but never published, so their sections below are part of what beta.10 delivers); 1.0.0 follows once the betas have had real use. `package.json` said `1.0.0` from the first commit until the beta was prepared, so the `Baseline` section at the bottom records what those first three commits contained, reconstructed from the git history (2026-10-10 to 2026-10-15). The `[1.0.0-beta.1]` section is everything added on top of that baseline.
+**State of the history.** **1.0.0-beta.11** is the first published release, a pre-release for testing (1.0.0-beta.1 to beta.10 were prepared and drafted but never published, so their sections below are part of what beta.11 delivers); 1.0.0 follows once the betas have had real use. `package.json` said `1.0.0` from the first commit until the beta was prepared, so the `Baseline` section at the bottom records what those first three commits contained, reconstructed from the git history (2026-10-10 to 2026-10-15). The `[1.0.0-beta.1]` section is everything added on top of that baseline.
 
 ## [Unreleased]
 
-## [1.0.0-beta.10] - 2026-12-14
+## [1.0.0-beta.11] - 2026-12-14
+
+### Fixed
+
+- **The Gemini card's "Claude and GPT" rows show their readings again.** Since about December 2026 the Antigravity CLI sends 1 January 1970 (the Unix epoch) as the reset time of a window that hasn't started yet. The app took that for a reset long past, so both rows said "usage unknown" with a reset on 31 December 1969 (in US time zones), although agy reported them 100% left. A time before 2001 now counts as not reported, and such a window is shown without a reset time. The Grok card reads times the same way, because xAI's replies can write an unset time like that too; an unset period end there falls back to the billing period's end.
+
+### Changed
+
+- New unit tests cover placeholder reset times in Antigravity and Grok replies.
+
+## [1.0.0-beta.10] - drafted, never published (part of 1.0.0-beta.11)
 
 ### Security
 
@@ -23,7 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Build and test tools updated:** Vite 8.4.1, Vitest 5.1.2, Playwright 1.65.2, Tailwind CSS 4.3.5, `@vitejs/plugin-react` 6.3.1, lucide-react 1.88.0, radix-ui 1.8.3, simple-icons 16.40.0 and five smaller updates. Some of them are built into the dashboard. The workflows use `actions/setup-node` 7.2.0, CodeQL 4.39.5 and `actions/dependency-review-action` 5.0.1. New unit tests cover which Gemini failures count toward a pause, and the pause lifting itself; a status-line test that a slow PowerShell start on the CI runner could fail is retried.
 
-## [1.0.0-beta.9] - drafted, never published (part of 1.0.0-beta.10)
+## [1.0.0-beta.9] - drafted, never published (part of 1.0.0-beta.11)
 
 ### Security
 
@@ -51,7 +61,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - README, SECURITY, PRIVACY, PROVIDERS and ARCHITECTURE: what Connect does now. README and PRIVACY: what a view-only device can read, and what the backups leave out. SECURITY and REMOTE-ACCESS: when the Wi-Fi listener opens on a new network, the limit on the monitoring switch, and how provider tools are found. TESTING and RELEASING: the clean-machine install test, and the test files missing from the table. Smaller corrections in PROVIDERS, PRIVACY, ARCHITECTURE and MAINTAINING. Three README screenshots were taken again: the first-run password page, Settings → Data and Settings → Help & feedback.
 
-## [1.0.0-beta.8] - drafted, never published (part of 1.0.0-beta.10)
+## [1.0.0-beta.8] - drafted, never published (part of 1.0.0-beta.11)
 
 ### Fixed
 
@@ -82,7 +92,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - README: the "A card still says Not installed" entry, the folders the app looks in, and how long a normal sign-in lasts. SECURITY and PRIVACY: what Disconnect does now.
 
-## [1.0.0-beta.7] - drafted, never published (part of 1.0.0-beta.10)
+## [1.0.0-beta.7] - drafted, never published (part of 1.0.0-beta.11)
 
 ### Fixed
 
@@ -100,7 +110,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - README: the Windows Firewall rules created for Wi-Fi access stay after uninstalling, and how to remove them.
 
-## [1.0.0-beta.6] - drafted, never published (part of 1.0.0-beta.10)
+## [1.0.0-beta.6] - drafted, never published (part of 1.0.0-beta.11)
 
 ### Changed
 
@@ -111,7 +121,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Grok has been checked with a real subscription**, besides demo data and a simulated CLI. Whether every plan (X Premium in particular) reports its pool is still unconfirmed.
 - The repository description now lists Gemini as optional, like Grok.
 
-## [1.0.0-beta.5] - drafted, never published (part of 1.0.0-beta.10)
+## [1.0.0-beta.5] - drafted, never published (part of 1.0.0-beta.11)
 
 ### Changed
 
@@ -122,7 +132,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **A private e-mail for security reports:** SECURITY.md and the README now list admin@ajaceholdings.com next to GitHub's private "Report a vulnerability" button.
 
-## [1.0.0-beta.4] - drafted, never published (part of 1.0.0-beta.10)
+## [1.0.0-beta.4] - drafted, never published (part of 1.0.0-beta.11)
 
 ### Added
 
@@ -133,7 +143,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **The phone's Tailscale status in Settings → Access is easier to see:** a warning with an icon when no phone is connected, a proper **Check again** button that asks Tailscale again at once (not its status from the last few seconds), and the time of the last check.
 - **A phone counts as connected only when it answers.** Tailscale's device list keeps a phone "online" for a few minutes after its app is switched off, so **Check again**, **Refresh all** and opening Settings → Access now ask each phone to answer a `tailscale ping` and show a waiting bar (instead of the old result) until it has. The timed check pings too when it last found no phone.
 
-## [1.0.0-beta.3] - drafted, never published (part of 1.0.0-beta.10)
+## [1.0.0-beta.3] - drafted, never published (part of 1.0.0-beta.11)
 
 ### Added
 
@@ -157,7 +167,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Codex's `app-server` source is now labelled Experimental (OpenAI calls the command experimental), the Claude `get_usage` request is described as not formally documented, Claude Team plans as untested, and a new "Provider terms" section in `docs/PROVIDERS.md` (linked from the README) points to the providers' terms on automated and third-party access.
 - `.env.example` lists every optional setting (none is required; nothing loads it automatically), and two missing variables are documented.
 
-## [1.0.0-beta.2] - drafted, never published (part of 1.0.0-beta.10)
+## [1.0.0-beta.2] - drafted, never published (part of 1.0.0-beta.11)
 
 ### Added
 
@@ -174,7 +184,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Fixed: console window briefly flashing on Windows while usage refreshes.** The Gemini check (`agy -p "/usage"`) let the Antigravity CLI start its background updater, at most every 15 minutes. The updater runs with no console, so the `agy --version` it starts got a new console window of its own, which Windows Terminal (the default terminal on Windows 11) showed for about half a second. The checks now run agy with `AGY_CLI_DISABLE_AUTO_UPDATE=true`; agy still updates itself when you run it. A test now fails if a process the server, the status line or the tray program starts could open a console window (the provider sign-in terminal is the one intended window).
 
-## [1.0.0-beta.1] - drafted, never published (part of 1.0.0-beta.10)
+## [1.0.0-beta.1] - drafted, never published (part of 1.0.0-beta.11)
 
 The first pre-release. It is everything below plus the baseline. Release notes: [docs/releases/v1.0.0-beta.1.md](docs/releases/v1.0.0-beta.1.md).
 

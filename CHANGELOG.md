@@ -4,9 +4,11 @@ All notable changes to AI Bucket Monitor are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-**State of the history.** **1.0.0-beta.11** was the first published release, a pre-release for testing (1.0.0-beta.1 to beta.10 were prepared and drafted but never published, so their sections below are part of what beta.11 delivers), and **1.0.0-beta.12** is the current one; 1.0.0 follows once the betas have had real use. `package.json` said `1.0.0` from the first commit until the beta was prepared, so the `Baseline` section at the bottom records what those first three commits contained, reconstructed from the git history (2026-10-10 to 2026-10-15). The `[1.0.0-beta.1]` section is everything added on top of that baseline.
+**State of the history.** **1.0.0-beta.11** was the first published release, a pre-release for testing (1.0.0-beta.1 to beta.10 were prepared and drafted but never published, so their sections below are part of what beta.11 delivers), and **1.0.0-beta.13** is the current one; 1.0.0 follows once the betas have had real use. `package.json` said `1.0.0` from the first commit until the beta was prepared, so the `Baseline` section at the bottom records what those first three commits contained, reconstructed from the git history (2026-10-10 to 2026-10-15). The `[1.0.0-beta.1]` section is everything added on top of that baseline.
 
 ## [Unreleased]
+
+## [1.0.0-beta.13] - 2026-12-18
 
 ### Fixed
 

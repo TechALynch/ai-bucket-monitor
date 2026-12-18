@@ -148,10 +148,11 @@ describe('sign-in, sessions and throttling', () => {
 });
 
 describe('request hygiene', () => {
-  it('serves only the built dashboard: no hidden files, no other kinds of file, nothing a junction points to outside it', async () => {
+  it('serves only the built dashboard: no hidden files, no other kinds of file, no folders, nothing a junction points to outside it', async () => {
     const root = tempDir('abm-dist-');
     const dist = path.join(root, 'dist');
     mkdirSync(path.join(dist, 'assets'), { recursive: true });
+    mkdirSync(path.join(dist, 'assets', 'folder.js'));
     writeFileSync(path.join(dist, 'index.html'), '<!doctype html><title>built</title>');
     writeFileSync(path.join(dist, 'assets', 'app.js'), 'console.log(1)');
     writeFileSync(path.join(dist, '.secret.json'), '{}');
@@ -161,10 +162,14 @@ describe('request hygiene', () => {
     symlinkSync(root, link, 'junction');
     const srv = await startTestServer({ distDir: dist });
     try {
-      expect((await rawRequest(srv.url, 'GET', '/assets/app.js')).status).toBe(200);
+      const script = await rawRequest(srv.url, 'GET', '/assets/app.js');
+      expect(script.status).toBe(200);
+      expect(script.body).toBe('console.log(1)');
       expect((await rawRequest(srv.url, 'GET', '/some/page')).body).toContain('<title>built</title>');
       expect((await rawRequest(srv.url, 'GET', '/.secret.json')).status).toBe(404);
       expect((await rawRequest(srv.url, 'GET', '/notes.bak')).status).toBe(404);
+      expect((await rawRequest(srv.url, 'GET', '/assets/folder.js')).status).toBe(404);
+      expect((await rawRequest(srv.url, 'GET', '/assets/missing.js')).status).toBe(404);
       const outside = await rawRequest(srv.url, 'GET', '/outside/outside.txt');
       expect(outside.status).toBe(404);
       expect(outside.body).not.toContain('not for the browser');

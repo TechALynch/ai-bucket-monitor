@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { Hono, type Context } from 'hono';
@@ -1153,23 +1153,40 @@ export function createApp(deps: AppDeps) {
     const ext = path.extname(file).toLowerCase();
     // Only the built dashboard's own kinds of file, never a hidden (dot) file, and never anything a
     // link or junction inside the folder points to outside it.
-    if (!file.startsWith(distRoot + path.sep) || !MIME[ext] || rel.split('/').some((part) => part.startsWith('.')) || !existsSync(file)) {
+    if (!file.startsWith(distRoot + path.sep) || !MIME[ext] || rel.split('/').some((part) => part.startsWith('.'))) {
       return c.text('Not found', 404);
     }
-    try {
-      if (!realpathSync(file).startsWith(realpathSync(distRoot) + path.sep) || !statSync(file).isFile()) return c.text('Not found', 404);
-    } catch {
-      return c.text('Not found', 404);
-    }
+    const body = readDashboardFile(distRoot, file);
+    if (!body) return c.text('Not found', 404);
     c.header('Content-Type', MIME[ext]);
     // Phone access over plain HTTP (a tailnet without HTTPS certificates) never gets long-lived
     // caching: a phone that leaves Tailscale could otherwise keep a spoofed copy under this address.
     const plainHttpPhone = hasForwardingHeaders(c) && getAccess(db).phone.scheme === 'http';
     c.header('Cache-Control', rel.startsWith('/assets/') && !plainHttpPhone ? 'public, max-age=31536000, immutable' : 'no-cache');
-    return c.body(readFileSync(file));
+    return c.body(body);
   });
 
   return app;
+}
+
+/**
+ * A built dashboard file's bytes, or null when the file is missing, is not a regular file, or is
+ * reached through a link or junction that leads outside the dashboard folder. The type check and
+ * the read go through one open handle, so nothing can be swapped in between them.
+ */
+function readDashboardFile(distRoot: string, file: string) {
+  try {
+    const real = realpathSync(file);
+    if (!real.startsWith(realpathSync(distRoot) + path.sep)) return null;
+    const fd = openSync(real, 'r');
+    try {
+      return fstatSync(fd).isFile() ? readFileSync(fd) : null;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
 }
 
 export function removeSetupCodeFile(config: AppConfig): void {

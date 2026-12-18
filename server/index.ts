@@ -85,7 +85,11 @@ if (config.fixtureScenario === 'mixed' && process.env.ABM_DEMO_HISTORY === '1') 
 // launcher window (or this PC's data folder) can complete setup. Reused across restarts.
 let setupCode: string | null = null;
 if (!getAdmin(db)) {
-  setupCode = existsSync(paths.setupCode) ? readFileSync(paths.setupCode, 'utf8').trim() : '';
+  try {
+    setupCode = readFileSync(paths.setupCode, 'utf8').trim();
+  } catch {
+    setupCode = ''; // none saved yet: a new one is written below
+  }
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(setupCode)) {
     setupCode = randomToken(12);
     writeFileSync(paths.setupCode, setupCode + '\n', { mode: 0o600 });

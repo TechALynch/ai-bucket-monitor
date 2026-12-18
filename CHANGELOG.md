@@ -12,6 +12,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - The clean-machine install test's "Uninstall, answer No" check compares only the tray program and the server before and after. It used to compare every process from the program folder, so a helper the launcher runs for a moment after a start could fail it, as happened once on Windows Server 2022.
 
+### Security
+
+- Two places where the server checked a file and then used it in a separate step now leave no gap between the two. GitHub's code scanning (CodeQL) flagged them after the repository went public.
+  - The dashboard's own files are now opened once, and the "is this a regular file" check and the read both go through that open file.
+  - The first-run setup code is now read directly, without first checking that the file exists, before a new one is written over a missing or invalid code.
+  - Either gap could only have been used by someone who can already write to the app's own folders on the PC, that is, the Windows account the app is installed for or an administrator.
+
 ## [1.0.0-beta.11] - 2026-12-14
 
 ### Fixed

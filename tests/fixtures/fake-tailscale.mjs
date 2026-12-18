@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // Fake `tailscale` for tests. FAKE_TS_MODE: ok | serve-disabled | no-https | stopped | funnel (serve status reports Funnel on) | status-broken (serve status fails) | approved-quickly | other-error | phone-offline (the phone joined but has Tailscale off) | phone-stale (the device list still calls the phone online, but it doesn't answer a ping)
+// FAKE_TS_SERVE_TARGET: what serve status says the phone link (laptop.tail1234.ts.net:443) forwards to; `none` for no Serve settings at all (default http://127.0.0.1:FAKE_TS_PORT, port 4829).
+// FAKE_TS_NAME: this PC's tailnet name (default laptop.tail1234.ts.net).
 // Each call is appended to FAKE_TS_LOG when set.
 import { appendFileSync } from 'node:fs';
 
@@ -15,7 +17,7 @@ if (args[0] === 'status') {
       CertDomains: mode === 'serve-disabled' || mode === 'no-https' ? [] : ['laptop.tail1234.ts.net'],
       CurrentTailnet: { Name: 'owner@example.com' },
       User: { 1: { LoginName: 'owner@example.com' } },
-      Self: { DNSName: 'laptop.tail1234.ts.net.', OS: 'windows', UserID: 1 },
+      Self: { DNSName: `${process.env.FAKE_TS_NAME || 'laptop.tail1234.ts.net'}.`, OS: 'windows', UserID: 1 },
       Peer: { a: { OS: 'iOS', Online: mode !== 'phone-offline', TailscaleIPs: ['100.64.0.9'] }, b: { OS: 'windows', Online: true, TailscaleIPs: ['100.64.0.10'] } },
     }),
   );
@@ -37,8 +39,14 @@ if (args[0] === 'serve' && args[1] === 'status') {
     console.error('error: could not read the serve config');
     process.exit(1);
   }
+  if (process.env.FAKE_TS_SERVE_TARGET === 'none') {
+    // Tailscale prints null when there are no Serve settings at all.
+    console.log('null');
+    process.exit(0);
+  }
   const host = 'laptop.tail1234.ts.net:443';
-  const web = { [host]: { Handlers: { '/': { Proxy: `http://127.0.0.1:${process.env.FAKE_TS_PORT || 4829}` } } } };
+  const target = process.env.FAKE_TS_SERVE_TARGET || `http://127.0.0.1:${process.env.FAKE_TS_PORT || 4829}`;
+  const web = { [host]: { Handlers: { '/': { Proxy: target } } } };
   console.log(JSON.stringify({ TCP: { 443: { HTTPS: true } }, Web: web, AllowFunnel: mode === 'funnel' ? { [host]: true } : {} }));
   process.exit(0);
 }

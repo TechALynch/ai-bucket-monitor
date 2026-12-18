@@ -634,7 +634,11 @@ export function createApp(deps: AppDeps) {
     const fresh = onThisPc && c.req.query('fresh') === '1';
     if (fresh) invalidateTailscaleStatus();
     let status = simulateTailscale() ? DEMO_TAILSCALE : await tailscaleStatus(config.port);
-    if (fresh && !simulateTailscale() && getAccess(db).phone.enabled) status = await verifyPhones(status);
+    if (fresh && !simulateTailscale() && getAccess(db).phone.enabled) {
+      // Check again also makes sure Tailscale still sends the phone link to this dashboard.
+      if (status.running) await phoneWatch.checkForward(status.dnsName);
+      status = await verifyPhones(status);
+    }
     phoneWatch.observe(status);
     // The account's name is shown on this PC only; other devices don't need to see it.
     return c.json({ ...access, onThisPc, tailscale: onThisPc ? status : { ...status, account: null } });
@@ -794,8 +798,12 @@ export function createApp(deps: AppDeps) {
   });
 
   const dashboardFor = (c: Context) => {
-    const payload = { ...monitor.dashboard(), phone: phoneWatch.summary() };
-    return isDirectLocalRequest(c, config.port) ? payload : forOtherDevices(payload);
+    const phone = phoneWatch.summary();
+    const payload = { ...monitor.dashboard(), phone };
+    if (isDirectLocalRequest(c, config.port)) return payload;
+    // Where Tailscale's forward points, and what Tailscale said, are for this PC's flag only.
+    const forward = phone?.forward ? { state: phone.forward.state, checkedAt: phone.forward.checkedAt } : (phone?.forward ?? null);
+    return forOtherDevices({ ...payload, phone: phone ? { ...phone, forward } : phone });
   };
 
   app.get('/api/dashboard', (c) => c.json(dashboardFor(c)));

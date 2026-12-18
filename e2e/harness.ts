@@ -63,6 +63,8 @@ export async function startServer(scenario: string | null, opts: StartOptions = 
     // Slow database calls, a blocked event loop and slow requests are logged (server/lib/diagnostics.ts).
     ABM_DIAGNOSTICS: '1',
     ABM_NO_PROVIDER_PROCESSES: scenario ? '0' : '1',
+    // Never this PC's own Tailscale, also in real mode (server/access.ts).
+    ABM_NO_REAL_TAILSCALE: '1',
   };
   delete env.ABM_QUIET;
   if (scenario) env.ABM_FIXTURES = scenario;

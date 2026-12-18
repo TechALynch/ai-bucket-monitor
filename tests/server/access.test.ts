@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { clearResolveCache } from '../../server/lib/exec.ts';
 import { getAccess, invalidateTailscaleStatus, maskAccount } from '../../server/access.ts';
@@ -34,11 +35,16 @@ beforeEach(async () => {
   clearResolveCache();
   invalidateTailscaleStatus();
   s = await startTestServer();
+  // Tailscale's forward for the phone link points at this test server, as turning phone access on
+  // sets it; otherwise the check at Check again would find it pointing elsewhere (at 4829).
+  process.env.FAKE_TS_PORT = String(s.port);
 });
 afterEach(async () => {
   delete process.env.ABM_TAILSCALE_PATH;
   delete process.env.FAKE_TS_LOG;
   delete process.env.FAKE_TS_MODE;
+  delete process.env.FAKE_TS_PORT;
+  delete process.env.FAKE_TS_SERVE_TARGET;
   clearResolveCache();
   invalidateTailscaleStatus();
   await s.close();
@@ -380,6 +386,31 @@ describe('phone access through Tailscale', () => {
     const login = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD }, headers: phone });
     await rawRequest(s.url, 'GET', '/api/access?fresh=1', { headers: { ...phone, cookie: cookieFrom(login), 'x-csrf-token': login.json().csrfToken as string } });
     expect(readFileSync(tsLog, 'utf8').split('\n').filter((l) => l.startsWith('["ping"')).length).toBe(before);
+  });
+
+  it("puts Tailscale's forward for the phone link back at Refresh all, and tells only this PC where it pointed", async () => {
+    const c = await setupAndLogin(s, PASSWORD);
+    await enablePhone(c);
+    // Another program pointed the phone link at itself, then stopped: nothing answers there now.
+    const gone = net.createServer();
+    await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve));
+    const deadPort = (gone.address() as net.AddressInfo).port;
+    await new Promise<void>((resolve) => gone.close(() => resolve()));
+    process.env.FAKE_TS_SERVE_TARGET = `http://127.0.0.1:${deadPort}`;
+    writeFileSync(tsLog, '');
+    expect((await c.post('/api/refresh', {})).json().phone.forward).toMatchObject({ state: 'repaired', target: `http://127.0.0.1:${deadPort}` });
+    const repairs = readFileSync(tsLog, 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as string[])
+      .filter((a) => a[0] === 'serve' && a[1] === '--bg');
+    expect(repairs).toEqual([['serve', '--bg', '--https=443', `http://127.0.0.1:${s.port}`]]);
+    // The phone's dashboard says it was put back, but not where it pointed.
+    const phone = { host: PHONE_HOST, origin: `https://${PHONE_HOST}`, 'x-forwarded-for': '100.64.0.9' };
+    const login = await rawRequest(s.url, 'POST', '/api/login', { body: { username: 'admin', password: PASSWORD }, headers: phone });
+    const remote = await rawRequest(s.url, 'GET', '/api/dashboard', { headers: { ...phone, cookie: cookieFrom(login), 'x-csrf-token': login.json().csrfToken as string } });
+    expect(remote.json().phone.forward).toEqual({ state: 'repaired', checkedAt: expect.any(String) });
   });
 
   it('says whether HTTPS certificates are on for the tailnet, so the dashboard can wait for the approval', async () => {

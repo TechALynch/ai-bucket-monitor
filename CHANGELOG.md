@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **The phone link opens the dashboard again after something changed Tailscale's forward.** Tailscale keeps one forward per address, and any program on the PC can change it. Until now the app never looked at the forward again after turning phone access on. A forward left pointing at a program that had stopped showed "HTTP ERROR 502" on the phone, although the dashboard was running. Now, while phone access is on, the app checks the forward when it starts, every 2 minutes, and at Refresh all and Check again on the PC.
+  - If the forward is gone, or points at a port on this PC where nothing answers, the app puts it back, at most 3 times an hour.
+  - If a running program holds the phone link, or Funnel is on for it, or this PC's name in Tailscale changed, the app leaves the forward alone. It says so in a flag on this PC's dashboard and in one "Phone access" alert.
+  - Turning phone access on and off and these checks take turns, so the app never puts a forward back after phone access was turned off.
+  - Where the forward pointed is shown on this PC only.
+- **The tests can no longer change the real Tailscale on the PC that runs them.** On a busy PC, a test that timed out kept running after its cleanup had removed the fake Tailscale's path. Its leftover requests then ran the PC's own `tailscale serve`, with the port of a test server that closed soon after. On 18 December 2026 this happened twice on the PC where the tests run, and it broke that PC's phone link. The tests now set `ABM_NO_REAL_TAILSCALE=1`; with it only the fake runs, and without a fake, Tailscale counts as not installed.
+
 ### Changed
 
 - The clean-machine install test's "Uninstall, answer No" check compares only the tray program and the server before and after. It used to compare every process from the program folder, so a helper the launcher runs for a moment after a start could fail it, as happened once on Windows Server 2022.

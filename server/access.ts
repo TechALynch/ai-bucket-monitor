@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { existsSync } from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import type { AppConfig } from './config.ts';
 import { kvGet, kvSet, type Db } from './db.ts';
@@ -168,13 +169,18 @@ export interface TailscaleStatus {
 }
 
 async function tailscaleCli(): Promise<ResolvedCommand | null> {
+  // The tests set ABM_NO_REAL_TAILSCALE (vitest.config.ts, e2e/harness.ts): then only the fake
+  // named in ABM_TAILSCALE_PATH may run, never this PC's own Tailscale. A test that timed out keeps
+  // running after its cleanup has removed the fake's path; on a busy PC such leftovers once pointed
+  // the developer's real phone link at test servers that had closed (HTTP 502 on the phone).
+  if (process.env.ABM_NO_REAL_TAILSCALE === '1' && !process.env.ABM_TAILSCALE_PATH) return null;
   const fallbacks = [path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Tailscale', 'tailscale.exe')].filter((p) => existsSync(p));
   return resolveCli('tailscale', { envOverride: 'ABM_TAILSCALE_PATH', fallbacks });
 }
 
 interface ServeConfig {
   AllowFunnel?: Record<string, boolean>;
-  Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }>;
+  Web?: Record<string, { Handlers?: Record<string, { Proxy?: string; Path?: string; Text?: string }> }>;
   TCP?: Record<string, { TCPForward?: string }>;
   Foreground?: Record<string, ServeConfig>;
   Services?: Record<string, ServeConfig>;
@@ -338,12 +344,25 @@ export type EnablePhoneResult =
   | { ok: true; phone: PhoneAccess }
   | { ok: false; error: string; enableUrl?: string | null };
 
+// Turning phone access on or off and checking the phone link's forward all change Tailscale's
+// Serve settings; one at a time, so a check can't put a forward back while it is being removed.
+let serveQueue: Promise<unknown> = Promise.resolve();
+function withServeLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = serveQueue.then(fn, fn);
+  serveQueue = run.catch(() => undefined);
+  return run;
+}
+
 /**
  * Asks the owner's Tailscale to forward its tailnet HTTPS (port 443) to this dashboard on
  * 127.0.0.1. Uses HTTP on the dashboard's port inside the tailnet if the tailnet has no HTTPS
  * certificates (traffic is still WireGuard-encrypted end to end).
  */
-export async function enablePhoneAccess(config: AppConfig): Promise<EnablePhoneResult> {
+export function enablePhoneAccess(config: AppConfig): Promise<EnablePhoneResult> {
+  return withServeLock(() => enablePhoneAccessNow(config));
+}
+
+async function enablePhoneAccessNow(config: AppConfig): Promise<EnablePhoneResult> {
   invalidateTailscaleStatus();
   const status = await tailscaleStatus(config.port);
   if (!status.installed) return { ok: false, error: 'Tailscale is not installed on this PC. Install it from tailscale.com/download and sign in.' };
@@ -399,7 +418,11 @@ export async function enablePhoneAccess(config: AppConfig): Promise<EnablePhoneR
  * Removes only the forwarding this app added; other Serve settings are left alone. Returns a
  * warning when Tailscale could not confirm it (the caller keeps a retry pending).
  */
-export async function disablePhoneAccess(config: AppConfig, scheme: 'https' | 'http' | null): Promise<string | null> {
+export function disablePhoneAccess(config: AppConfig, scheme: 'https' | 'http' | null): Promise<string | null> {
+  return withServeLock(() => disablePhoneAccessNow(config, scheme));
+}
+
+async function disablePhoneAccessNow(config: AppConfig, scheme: 'https' | 'http' | null): Promise<string | null> {
   invalidateTailscaleStatus();
   if (!scheme) return null;
   const cli = await tailscaleCli();
@@ -410,4 +433,169 @@ export async function disablePhoneAccess(config: AppConfig, scheme: 'https' | 'h
     return (res.stderr || res.stdout).trim().slice(0, 300) || 'Tailscale did not confirm the change.';
   }
   return null;
+}
+
+// ---------- the phone link's forward ----------
+
+/**
+ * What Tailscale's Serve settings do with the phone link's address: send it to this dashboard, to
+ * nothing, to something else (another program changed them), or onto the public internet (Funnel).
+ */
+export type PhoneForwardState =
+  | { state: 'ours' }
+  | { state: 'missing' }
+  | { state: 'other'; target: string }
+  | { state: 'funnel'; target: string | null };
+
+/** The address Tailscale serves the phone link on: `name:443` for HTTPS, `name:port` for plain HTTP. */
+export function phoneServeAddress(phone: PhoneAccess): string | null {
+  if (!phone.host || !phone.scheme) return null;
+  return (phone.scheme === 'https' ? `${phone.host}:443` : phone.host).toLowerCase();
+}
+
+/**
+ * A Serve target on this PC (`http://127.0.0.1:3000`, `localhost:3000`, `3000`): the address to
+ * try and the port. Null for anything else, such as another machine. Exported for tests.
+ */
+export function localTarget(target: string): { hosts: string[]; port: number } | null {
+  const t = target.trim();
+  const bare = /^(\d{1,5})$/.exec(t);
+  const m = bare ?? /^(?:[a-z][a-z0-9+.-]*:\/\/)?(127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})(?:\/.*)?$/i.exec(t);
+  if (!m) return null;
+  const port = Number(bare ? m[1] : m[2]);
+  if (!(port > 0 && port < 65536)) return null;
+  const host = bare ? '127.0.0.1' : m[1]!.toLowerCase();
+  return { hosts: host === 'localhost' ? ['127.0.0.1', '::1'] : [host === '[::1]' ? '::1' : host], port };
+}
+
+/** A Serve target that is this dashboard: `http://127.0.0.1:<port>`, as phone access sets it, or the same written another way. */
+export function isDashboardTarget(target: string, port: number): boolean {
+  return localTarget(target)?.port === port && !/^https/i.test(target.trim());
+}
+
+/**
+ * Reads what Tailscale's Serve settings (`tailscale serve status --json`) do with the phone link's
+ * address. A handler there that is anything but this dashboard counts as another program's, in the
+ * main settings or in a `tailscale serve` still running in a terminal, and so does a raw TCP
+ * forward on that port. Exported for tests.
+ */
+export function phoneForwardFromServeConfig(j: ServeConfig | null, address: string, port: number): PhoneForwardState {
+  const addr = address.toLowerCase();
+  const listenPort = addr.split(':').pop() ?? '';
+  const configs: ServeConfig[] = j ? [j, ...Object.values(j.Foreground ?? {})] : [];
+  const targets: string[] = [];
+  let funnel = false;
+  for (const cfg of configs) {
+    for (const [hostPort, web] of Object.entries(cfg?.Web ?? {})) {
+      const root = web?.Handlers?.['/'];
+      if (hostPort.toLowerCase() !== addr || !root) continue;
+      // Files or a fixed text that Tailscale serves itself are another program's too.
+      targets.push(typeof root.Proxy === 'string' ? root.Proxy : 'files or text that Tailscale serves itself');
+    }
+    for (const [hostPort, on] of Object.entries(cfg?.AllowFunnel ?? {})) if (on === true && hostPort.toLowerCase() === addr) funnel = true;
+    const tcp = cfg?.TCP?.[listenPort]?.TCPForward;
+    if (typeof tcp === 'string') targets.push(tcp);
+  }
+  const other = targets.find((t) => !isDashboardTarget(t, port));
+  if (funnel) return { state: 'funnel', target: other ?? targets[0] ?? null };
+  if (other !== undefined) return { state: 'other', target: other };
+  return targets.length > 0 ? { state: 'ours' } : { state: 'missing' };
+}
+
+/** Connection errors that mean nothing takes connections there: refused, or an address this PC doesn't have. */
+const NOTHING_THERE = new Set(['ECONNREFUSED', 'EADDRNOTAVAIL', 'EAFNOSUPPORT', 'ENETUNREACH', 'EHOSTUNREACH']);
+
+/**
+ * Whether something on this PC takes connections on a target: it connects and closes at once,
+ * sending nothing. Only a refused (or impossible) connection counts as nothing there; when it
+ * can't be told in time (a busy PC), the answer is unknown, so a forward that may still be in use
+ * is never taken over and nobody is told a program holds it.
+ */
+async function whoListens(target: { hosts: string[]; port: number }): Promise<'answers' | 'nothing' | 'unknown'> {
+  const tryHost = (host: string) =>
+    new Promise<'answers' | 'nothing' | 'unknown'>((resolve) => {
+      const socket = net.connect({ host, port: target.port });
+      const done = (answer: 'answers' | 'nothing' | 'unknown') => {
+        socket.destroy();
+        resolve(answer);
+      };
+      socket.setTimeout(8000, () => done('unknown'));
+      socket.once('connect', () => done('answers'));
+      socket.once('error', (err: NodeJS.ErrnoException) => done(NOTHING_THERE.has(err.code ?? '') ? 'nothing' : 'unknown'));
+    });
+  const answers = await Promise.all(target.hosts.map(tryHost));
+  if (answers.includes('answers')) return 'answers';
+  return answers.every((a) => a === 'nothing') ? 'nothing' : 'unknown';
+}
+
+export type PhoneForwardCheck =
+  | { result: 'ours' }
+  | { result: 'repaired'; was: string | null }
+  | { result: 'other'; target: string }
+  | { result: 'funnel'; target: string | null }
+  | { result: 'renamed'; name: string }
+  | { result: 'failed'; was: string | null; error: string }
+  | { result: 'unknown' };
+
+/**
+ * While phone access is on, makes sure Tailscale still forwards the phone link to this dashboard.
+ * When the forward is gone, or another program replaced it and nothing answers where it now points
+ * (that program has stopped), it is put back the way turning phone access on set it. A forward to
+ * something that answers is another program's and is left alone, and so is anything Funnel puts on
+ * the internet: the caller tells the owner. When it can't be told in time whether anything answers,
+ * nothing is changed and the result is unknown (the next check tries again). `wanted` is read
+ * again once it is this check's turn, so a forward is never put back after phone access was turned
+ * off meanwhile. With `repair` false, nothing is changed and a forward that would have been put
+ * back is reported as failed.
+ */
+export function checkPhoneForward(
+  port: number,
+  dnsName: string | null,
+  wanted: () => PhoneAccess | null,
+  opts: { repair: boolean } = { repair: true },
+): Promise<PhoneForwardCheck> {
+  return withServeLock(async (): Promise<PhoneForwardCheck> => {
+    const phone = wanted();
+    const address = phone?.enabled ? phoneServeAddress(phone) : null;
+    if (!phone || !address || !dnsName) return { result: 'unknown' };
+    // Tailscale serves only this PC's current name: after a rename, the phone link itself is new.
+    if ((phone.host ?? '').replace(/:\d+$/, '').toLowerCase() !== dnsName.toLowerCase()) return { result: 'renamed', name: dnsName };
+    const cli = await tailscaleCli();
+    if (!cli) return { result: 'unknown' };
+    let serveConfig: ServeConfig | null;
+    try {
+      const res = await runCommand(cli, ['serve', 'status', '--json'], 15000);
+      if (res.timedOut || res.code !== 0) return { result: 'unknown' };
+      const text = res.stdout.trim();
+      const parsed = text === '' || text === 'null' ? null : (JSON.parse(text) as unknown);
+      if (parsed !== null && (typeof parsed !== 'object' || Array.isArray(parsed))) return { result: 'unknown' };
+      serveConfig = parsed as ServeConfig | null;
+    } catch {
+      return { result: 'unknown' };
+    }
+    const found = phoneForwardFromServeConfig(serveConfig, address, port);
+    if (found.state === 'ours') return { result: 'ours' };
+    if (found.state === 'funnel') return { result: 'funnel', target: found.target };
+    let was: string | null = null;
+    if (found.state === 'other') {
+      const target = localTarget(found.target);
+      const there = target ? await whoListens(target) : 'answers';
+      if (there === 'unknown') return { result: 'unknown' };
+      if (there === 'answers') return { result: 'other', target: found.target };
+      was = found.target;
+    }
+    const where = was ? `pointed at ${was}, where nothing answers` : 'was gone';
+    if (!opts.repair) return { result: 'failed', was, error: 'It was put back several times in the last hour, and something on this PC keeps changing it.' };
+    const dashboard = `http://127.0.0.1:${port}`;
+    const args = phone.scheme === 'https' ? ['serve', '--bg', '--https=443', dashboard] : ['serve', '--bg', `--http=${port}`, dashboard];
+    const res = await runCommand(cli, args, 30000);
+    invalidateTailscaleStatus();
+    if (res.code === 0 && !res.timedOut) {
+      log.info(`phone access: Tailscale's forward for the phone link ${where}; it points at the dashboard again`);
+      return { result: 'repaired', was };
+    }
+    const error = (`${res.stdout}\n${res.stderr}`.trim().split(/\r?\n/).filter(Boolean).pop() ?? '').slice(0, 300) || 'Tailscale did not confirm the change.';
+    log.warn(`phone access: Tailscale's forward for the phone link ${where}, and putting it back failed (code ${res.code}${res.timedOut ? ', timed out' : ''}): ${error}`);
+    return { result: 'failed', was, error };
+  });
 }

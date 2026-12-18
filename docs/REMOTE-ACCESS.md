@@ -55,6 +55,18 @@ On a phone, "Add to Home Screen" installs the dashboard as an app icon. It still
 
 **The phone has to be connected to Tailscale.** The address opens only while the phone's Tailscale app is on. Phones switch VPNs off to save battery, and only one VPN app can be on at a time. Settings → Access reads Tailscale's device list (`tailscale status`) and says whether a phone is connected right now, with a **Check again** button; `/aiusage phone` says the same. The app can't switch Tailscale on for the phone; the phone can do it by itself: on an iPhone, turn on **VPN On Demand** in the Tailscale app (profile picture); on Android, set the Tailscale app's battery use to **Unrestricted** and, where the phone offers it, turn on **Always-on VPN** for Tailscale (Settings → Network & internet → VPN). If the phone is connected but the address still doesn't open, check **Use Tailscale DNS** in the Tailscale app and, on Android, that Private DNS is Automatic or Off.
 
+### Keeping the phone link pointed at the dashboard
+
+Tailscale keeps one forward per address, and any program on the PC can change it, for example another app's own `tailscale serve` or a developer tool. If that program then stops, the phone gets "HTTP ERROR 502" (Bad Gateway) although the dashboard is running. While phone access is on, the app reads Tailscale's Serve settings (`tailscale serve status --json`) when it starts, every 2 minutes, and at Refresh all and Check again on the PC. It then looks at what the phone link's address forwards to (`<pc>.<tailnet>.ts.net:443`, or port 4829 over plain HTTP):
+
+- **The dashboard:** nothing to do.
+- **Nothing, or a port on this PC where nothing answers** (the program that changed it has stopped): the app runs the same `tailscale serve --bg ...` command that turning phone access on runs, so the link opens the dashboard again, and writes a line to `logs\server.log`. There is no alert, because there is nothing for you to do.
+- **A program on this PC that answers, or anything that isn't on this PC:** that forward belongs to another program, and the app leaves it alone. On this PC the dashboard shows a flag, and you get one "Phone access" alert (and a desktop notification, if those are on). To take the link back, turn phone access off and on.
+- **Funnel is on for that address:** the app leaves that alone too, and alerts you. It never touches anything Funnel puts on the internet.
+- **This PC's name in Tailscale changed:** the phone link itself is new. The app tells you; turn phone access off and on to get the new link and QR code.
+
+To tell whether a program answers, the app opens a connection to that port on `127.0.0.1` and closes it at once, without sending anything. If the PC is too busy to tell within a few seconds, the app changes nothing and looks again at the next check. It puts the forward back at most 3 times an hour: if something keeps changing it, the app stops and tells you instead of fighting over it. Turning phone access off waits for a check that is under way, and a check that starts after phone access was turned off changes nothing, so the app never puts a forward back once you have removed it. Where the forward pointed, and what Tailscale said, is shown on this PC only. Other devices see only whether the link is fine.
+
 ### Turning it off, and cleanup
 
 Settings, Access, **Turn off phone access**, on the PC. In order, the server:

@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { getAccess, invalidateTailscaleStatus, NO_PHONE, setAccess, type TailscaleStatus } from '../../server/access.ts';
 import { listAlerts } from '../../server/alerts.ts';
 import { openDb } from '../../server/db.ts';
 import { clearResolveCache } from '../../server/lib/exec.ts';
-import { PHONE_GRACE_MS, PhoneWatch } from '../../server/phoneWatch.ts';
+import { MAX_REPAIRS_PER_HOUR, PHONE_GRACE_MS, PhoneWatch } from '../../server/phoneWatch.ts';
 import { getSettings, updateSettings } from '../../server/settings.ts';
-import { FIXTURES_DIR } from '../helpers.ts';
+import { FIXTURES_DIR, tempDir } from '../helpers.ts';
 
 const status = (phonesOnline: number, running = true): TailscaleStatus => ({
   installed: true,
@@ -94,7 +96,8 @@ describe('phone access watch', () => {
     expect(alerts()).toHaveLength(0);
   });
 
-  it('counts a phone only when it answers on a check, and pings before believing the device list again', async () => {
+  // Each check starts the fake Tailscale, a Node.js script, up to four times: slow on a busy PC.
+  it('counts a phone only when it answers on a check, and pings before believing the device list again', { timeout: 90_000 }, async () => {
     process.env.ABM_TAILSCALE_PATH = path.join(FIXTURES_DIR, 'fake-tailscale.mjs');
     clearResolveCache();
     invalidateTailscaleStatus();
@@ -131,5 +134,94 @@ describe('phone access watch', () => {
       expect(alerts()).toHaveLength(1);
       expect(notices).toHaveLength(desktop ? 1 : 0);
     }
+  });
+});
+
+// Each check starts the fake Tailscale, a Node.js script, two or three times: slow on a busy PC.
+describe("the phone link's forward, at each check", { timeout: 90_000 }, () => {
+  let tsLog = '';
+  const useFakeTailscale = () => {
+    tsLog = path.join(tempDir(), 'ts.log');
+    process.env.ABM_TAILSCALE_PATH = path.join(FIXTURES_DIR, 'fake-tailscale.mjs');
+    process.env.FAKE_TS_LOG = tsLog;
+    clearResolveCache();
+    invalidateTailscaleStatus();
+  };
+  afterEach(() => {
+    for (const k of ['ABM_TAILSCALE_PATH', 'FAKE_TS_LOG', 'FAKE_TS_MODE', 'FAKE_TS_SERVE_TARGET']) delete process.env[k];
+    clearResolveCache();
+    invalidateTailscaleStatus();
+  });
+  const repairs = () =>
+    (existsSync(tsLog) ? readFileSync(tsLog, 'utf8').split('\n').filter(Boolean) : [])
+      .map((line) => JSON.parse(line) as string[])
+      .filter((args) => args[0] === 'serve' && args[1] === '--bg');
+  const listen = async () => {
+    const srv = net.createServer((socket) => socket.destroy());
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    return { port: (srv.address() as net.AddressInfo).port, close: () => new Promise<void>((resolve) => srv.close(() => resolve())) };
+  };
+
+  it('puts back a forward left pointing at nothing, quietly, and the dashboard shows it was put back', async () => {
+    useFakeTailscale();
+    const gone = await listen();
+    await gone.close();
+    process.env.FAKE_TS_SERVE_TARGET = `http://127.0.0.1:${gone.port}`;
+    const { watch, alerts } = setup();
+    expect((await watch.check())?.forward).toMatchObject({ state: 'repaired', target: `http://127.0.0.1:${gone.port}` });
+    expect(repairs()).toEqual([['serve', '--bg', '--https=443', 'http://127.0.0.1:4829']]);
+    expect(alerts()).toHaveLength(0);
+    // Fine at the next check.
+    delete process.env.FAKE_TS_SERVE_TARGET;
+    expect((await watch.check())?.forward?.state).toBe('ok');
+    expect(watch.summary()?.forward?.state).toBe('ok');
+  });
+
+  it('tells the owner once when a running program holds the phone link, and again for a new problem', async () => {
+    useFakeTailscale();
+    const other = await listen();
+    try {
+      process.env.FAKE_TS_SERVE_TARGET = `http://127.0.0.1:${other.port}`;
+      const { watch, alerts, notices } = setup({ desktop: true });
+      expect((await watch.check())?.forward).toMatchObject({ state: 'other', target: `http://127.0.0.1:${other.port}` });
+      await watch.check();
+      expect(repairs()).toEqual([]);
+      expect(alerts()).toHaveLength(1);
+      expect(alerts()[0]).toMatchObject({ kind: 'phone', label: 'Phone access', title: 'Your phone link opens another program' });
+      expect(alerts()[0]!.body).toContain(`http://127.0.0.1:${other.port}`);
+      expect(alerts()[0]!.body).toMatch(/turn phone access off and on in Settings → Access/);
+      expect(notices).toHaveLength(1);
+      // Taken back by the owner: fine again, and the same problem later is news again.
+      delete process.env.FAKE_TS_SERVE_TARGET;
+      expect((await watch.check())?.forward?.state).toBe('ok');
+      process.env.FAKE_TS_SERVE_TARGET = `http://127.0.0.1:${other.port}`;
+      await watch.check();
+      expect(alerts()).toHaveLength(2);
+    } finally {
+      await other.close();
+    }
+  });
+
+  it('stops putting the forward back when something keeps changing it, and says so', async () => {
+    useFakeTailscale();
+    // The fake never keeps a change, so every check finds the forward gone again.
+    process.env.FAKE_TS_SERVE_TARGET = 'none';
+    const { watch, alerts } = setup();
+    for (let i = 0; i < MAX_REPAIRS_PER_HOUR; i++) expect((await watch.check())?.forward?.state).toBe('repaired');
+    expect((await watch.check())?.forward).toMatchObject({ state: 'failed', error: expect.stringMatching(/keeps changing it/) });
+    expect(repairs()).toHaveLength(MAX_REPAIRS_PER_HOUR);
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]!.title).toBe("Phone access is down: Tailscale's forward couldn't be put back");
+  });
+
+  it('forgets the forward when phone access is turned off', async () => {
+    useFakeTailscale();
+    process.env.FAKE_TS_SERVE_TARGET = 'none';
+    const { db, watch } = setup();
+    expect((await watch.check())?.forward?.state).toBe('repaired');
+    setAccess(db, { ...getAccess(db), phone: NO_PHONE });
+    expect(await watch.check()).toBeNull();
+    setAccess(db, { ...getAccess(db), phone: { ...NO_PHONE, enabled: true, host: 'laptop.tail1234.ts.net', scheme: 'https', url: 'https://laptop.tail1234.ts.net/', enabledAt: new Date().toISOString() } });
+    expect(watch.observe(status(1))?.forward).toBeNull();
   });
 });

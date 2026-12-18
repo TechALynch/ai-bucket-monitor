@@ -85,6 +85,7 @@ None is required. The app never reads a `.env` file by itself; set variables in 
 | `ABM_CLAUDE_PATH`, `ABM_CODEX_PATH`, `ABM_AGY_PATH`, `ABM_GEMINI_PATH`, `ABM_GROK_PATH`, `ABM_TAILSCALE_PATH` | Use this executable (or `.js` entry point) instead of searching PATH. Used as given or not at all. Tests point these at the fakes in `tests/fixtures/`. |
 | `ABM_DEV` | `1` for development mode. Set by `scripts/dev.mjs`. |
 | `ABM_NO_PROVIDER_PROCESSES` | `1` never starts a provider tool (tests). |
+| `ABM_NO_REAL_TAILSCALE` | `1` never runs this PC's own Tailscale: only a fake named in `ABM_TAILSCALE_PATH`, and without one, Tailscale counts as not installed. The unit and browser tests set it, so a test that times out can't change your real Serve settings. |
 | `ABM_QUIET` | `1` silences info and warning logs (tests). |
 | `ABM_DIAGNOSTICS` | `1` logs slow database calls, a blocked event loop and slow requests (SQL text only, never values). The browser tests set it. |
 | `CLAUDE_CODE_GIT_BASH_PATH` | Claude Code's own setting, read by the status-line script (`bridge/claude-statusline.mjs`) to find Git Bash when it runs a status line you had before. |

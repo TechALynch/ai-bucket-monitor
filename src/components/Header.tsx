@@ -1,4 +1,5 @@
 import { CircleAlert, Eye, EyeOff, FlaskConical, LogOut, OctagonX, Pause, RefreshCw, Settings, Smartphone } from 'lucide-react';
+import { phoneForwardProblem } from '../../shared/phoneForward.ts';
 import type { Allowance, AlertSettings, AlertsPayload, DashboardPayload, PhoneConnection, ProviderSnapshot } from '../../shared/types.ts';
 import {
   connectionLabel,
@@ -200,7 +201,8 @@ export function Header({
 
 /**
  * A flag under the top bar while phone access is on but no phone can reach the dashboard: the
- * phone's Tailscale is switched off, or Tailscale isn't running on this PC. Shown on this PC only.
+ * phone's Tailscale is switched off, Tailscale isn't running on this PC, or Tailscale no longer
+ * sends the phone link here and the app left it alone. Shown on this PC only.
  */
 export function PhoneFlag({
   phone,
@@ -214,7 +216,8 @@ export function PhoneFlag({
   onOpenAccess: () => void;
 }) {
   const pcDown = !phone.tailscaleRunning;
-  if (!pcDown && !(phone.phoneJoined && phone.phonesOnline === 0)) return null;
+  const forwardProblem = pcDown ? null : phoneForwardProblem(phone.forward);
+  if (!pcDown && !forwardProblem && !(phone.phoneJoined && phone.phonesOnline === 0)) return null;
   return (
     <div
       role="status"
@@ -233,16 +236,18 @@ export function PhoneFlag({
             </div>
           ) : (
             <p className="font-semibold">
-              {pcDown ? "Phone access is down: Tailscale isn't running on this PC" : "Your phone isn't connected to Tailscale"}
+              {pcDown ? "Phone access is down: Tailscale isn't running on this PC" : forwardProblem ? forwardProblem.title : "Your phone isn't connected to Tailscale"}
             </p>
           )}
           {!checking && (
             <p className="mt-0.5 text-ink-2">
               {pcDown
                 ? 'Open Tailscale on this PC and sign in, so your phone can reach the dashboard.'
-                : "The dashboard won't open on your phone until you switch Tailscale on in its app."}
-              {phone.offlineSince && <> Since {formatTimeWithZone(phone.offlineSince)}.</>}{' '}
-              <span className="text-ink-3">Checked {formatTimeWithZone(phone.checkedAt)}.</span>
+                : forwardProblem
+                  ? forwardProblem.body
+                  : "The dashboard won't open on your phone until you switch Tailscale on in its app."}
+              {!forwardProblem && phone.offlineSince && <> Since {formatTimeWithZone(phone.offlineSince)}.</>}{' '}
+              <span className="text-ink-3">Checked {formatTimeWithZone(forwardProblem && phone.forward ? phone.forward.checkedAt : phone.checkedAt)}.</span>
             </p>
           )}
         </div>

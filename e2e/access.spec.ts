@@ -242,6 +242,49 @@ test('the dashboard flags a phone that is off Tailscale, and Check again re-chec
   await expect(page.getByTestId('phone-access')).toBeVisible();
 });
 
+test("the dashboard flags a phone link that another program took over, and not one the app put back", async ({ page }) => {
+  await login(page, s);
+  const checkedAt = new Date().toISOString();
+  // The phone is connected, but Tailscale sends the phone link to another program on this PC.
+  let phone: PhoneConnection = {
+    checkedAt,
+    tailscaleRunning: true,
+    phoneJoined: true,
+    phonesOnline: 1,
+    verified: true,
+    offlineSince: null,
+    forward: { state: 'other', checkedAt, target: 'http://127.0.0.1:3000' },
+  };
+  await page.route(
+    (url) => url.pathname === '/api/dashboard' || url.pathname === '/api/refresh',
+    async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      await route.fulfill({ response: res, json: { ...body, phone } });
+    },
+  );
+  await page.reload();
+  await waitForCards(page);
+  const flag = page.getByTestId('phone-flag');
+  await expect(flag).toContainText('Your phone link opens another program');
+  await expect(flag).toContainText('http://127.0.0.1:3000');
+  await expect(flag).toContainText('turn phone access off and on in Settings → Access');
+  await page.screenshot({ path: path.join(SHOTS, 'dashboard-phone-flag-forward.png') });
+  const results = await new AxeBuilder({ page }).include('[data-testid="phone-flag"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+  expect(results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+
+  // This PC's name in Tailscale changed: the phone link itself is new.
+  phone = { ...phone, forward: { state: 'renamed', checkedAt, target: 'newname.tail1234.ts.net' } };
+  await page.getByRole('button', { name: 'Refresh all' }).click();
+  await expect(flag).toContainText("This PC's name in Tailscale changed");
+  await expect(flag).toContainText('newname.tail1234.ts.net');
+
+  // The forward pointed at a program that had stopped, and the app put it back: nothing to do.
+  phone = { ...phone, forward: { state: 'repaired', checkedAt, target: 'http://127.0.0.1:56886' } };
+  await page.getByRole('button', { name: 'Refresh all' }).click();
+  await expect(flag).toHaveCount(0);
+});
+
 test('phone access waits for Tailscale\'s one-time approval and carries on by itself, once', async ({ page }) => {
   await login(page, s);
   const phone = page.getByTestId('phone-access');

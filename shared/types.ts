@@ -173,6 +173,24 @@ export interface PhoneConnection {
   verified: boolean;
   /** Since when no phone has been able to reach the dashboard (null while one can). */
   offlineSince: string | null;
+  /** Whether Tailscale still sends the phone link to this dashboard, from the last check that could tell. */
+  forward?: PhoneForward | null;
+}
+
+/**
+ * Tailscale's forward for the phone link (server/access.ts, checkPhoneForward):
+ * - `ok`: it points at this dashboard;
+ * - `repaired`: it was gone, or pointed at a program on this PC that had stopped, and the app put it back;
+ * - `other`: another program on this PC that is running gets the phone link now (`target`), so the app left it;
+ * - `funnel`: Tailscale Funnel is on for the phone link's address, so the app left it;
+ * - `renamed`: this PC's name in Tailscale changed, so the phone link is a new one;
+ * - `failed`: putting the forward back didn't work (`error`).
+ */
+export interface PhoneForward {
+  state: 'ok' | 'repaired' | 'other' | 'funnel' | 'renamed' | 'failed';
+  checkedAt: string;
+  target?: string | null;
+  error?: string | null;
 }
 
 export interface ManualEntry {

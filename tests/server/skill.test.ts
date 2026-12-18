@@ -207,6 +207,11 @@ describe('local summary for the skill', () => {
     expect(off).not.toContain('No phone has joined');
     const connected = formatPhone({ ...on, tailscale: { ...on.tailscale!, peerOses: ['windows', 'android'], phonesOnline: 1 } }).join('\n');
     expect(connected).not.toMatch(/No phone (is connected|has joined)/);
+    // Tailscale gave no answer (the laptop very busy): no claim that it stopped.
+    const detail = "Tailscale didn't answer within 15 seconds. This PC may be very busy: check again in a minute.";
+    const unknown = formatPhone({ ...on, tailscale: { ...on.tailscale!, running: false, unknown: true, detail } }).join('\n');
+    expect(unknown).toContain(`Note: ${detail}`);
+    expect(unknown).not.toMatch(/isn't connected on the laptop|No phone/);
   });
 });
 

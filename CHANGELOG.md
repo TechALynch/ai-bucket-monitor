@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **"Phone access is down: Tailscale isn't running on this PC" no longer appears when Tailscale is running.** The app asks Tailscale for its status with `tailscale status`, and allows it 15 seconds. When no readable answer came back, the app treated that as "Tailscale isn't running". On 18 December 2026 the PC was very busy for hours, and it raised that alert twice although Tailscale ran throughout and the phone could reach it.
+  - A check that gets no answer now counts as unknown. It neither starts nor ends a disconnection, and the dashboard keeps the last check that could tell.
+  - If Tailscale gives no answer for 15 minutes in a row, one alert says so: "Tailscale on this PC isn't answering".
+  - **Check again** on the PC says when Tailscale didn't answer. Settings → Access and `/aiusage phone` say the same, instead of "isn't running".
+  - The server log notes once when the answers stop, with the reason, and once when they come back.
+
 ## [1.0.0-beta.12] - 2026-12-18
 
 ### Fixed

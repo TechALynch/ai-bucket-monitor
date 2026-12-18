@@ -432,6 +432,8 @@ export interface AccessInfo {
      * Sharing the dashboard over HTTPS needs it, so the dashboard waits for it to become true.
      */
     httpsEnabled: boolean;
+    /** Tailscale gave no answer just now (the PC may be very busy): `running` is false, but whether it runs is unknown. */
+    unknown?: boolean;
     detail: string;
   };
 }

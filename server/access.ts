@@ -5,7 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import type { AppConfig } from './config.ts';
 import { kvGet, kvSet, type Db } from './db.ts';
-import { resolveCli, runCommand, type ResolvedCommand } from './lib/exec.ts';
+import { resolveCli, runCommand, type ResolvedCommand, type RunResult } from './lib/exec.ts';
 import { log } from './lib/log.ts';
 
 // Who may reach the dashboard, and how:
@@ -165,6 +165,12 @@ export interface TailscaleStatus {
   account: string | null;
   /** HTTPS certificates are turned on for the tailnet (a one-time approval by its owner in Tailscale). */
   httpsEnabled: boolean;
+  /**
+   * Tailscale gave no answer that could be read (most often `tailscale status` ran out of time
+   * while the PC was very busy). `running` is false then, but nothing may conclude from it that
+   * Tailscale stopped: whether it runs is unknown.
+   */
+  unknown?: boolean;
   detail: string;
 }
 
@@ -260,10 +266,55 @@ export function tailscaleStatus(ourPort: number | null = null): Promise<Tailscal
   return value;
 }
 
+/** How long `tailscale status` may take. It answers in well under a second unless the PC is very busy. */
+const STATUS_TIMEOUT_MS = 15000;
+
+/**
+ * What a `tailscale status --json` run that gave no readable answer means: nothing certain. Most
+ * often it ran out of time because the PC was very busy (on 18 December 2026, during hours of
+ * that, the app twice said Tailscale wasn't running although it ran throughout); or Tailscale's
+ * service didn't take the call. Either way it is reported as unknown, never as "Tailscale isn't
+ * running". Exported for tests.
+ */
+export function unansweredStatus(res: RunResult): TailscaleStatus {
+  return {
+    installed: true,
+    running: false,
+    unknown: true,
+    dnsName: null,
+    peerOses: [],
+    phonesOnline: 0,
+    funnel: false,
+    funnelUnknown: false,
+    account: null,
+    httpsEnabled: false,
+    detail: res.timedOut
+      ? `Tailscale didn't answer within ${STATUS_TIMEOUT_MS / 1000} seconds. This PC may be very busy: check again in a minute.`
+      : "Tailscale didn't report its status. Check again in a minute; if this lasts, open Tailscale on this PC and sign in.",
+  };
+}
+
+// Since when status reads have gone unanswered: the log says once when that starts and once when it
+// ends, so a busy night leaves a trace without a line every two minutes.
+let unansweredSince: number | null = null;
+
+function noteUnanswered(res: RunResult): void {
+  if (unansweredSince !== null) return;
+  unansweredSince = Date.now();
+  const why = res.timedOut ? `no answer within ${STATUS_TIMEOUT_MS / 1000} s` : `exit code ${res.code ?? 'none'}: ${res.stderr.trim().split('\n')[0]?.slice(0, 200) || 'output not readable'}`;
+  log.warn(`tailscale status gave no answer (${why}); phone access is not judged until it answers`);
+}
+
+function noteAnswered(): void {
+  if (unansweredSince === null) return;
+  log.info(`tailscale status answers again (after ${Math.max(1, Math.round((Date.now() - unansweredSince) / 60000))} min without)`);
+  unansweredSince = null;
+}
+
 async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleStatus> {
   const cli = await tailscaleCli();
   if (!cli) return { installed: false, running: false, dnsName: null, peerOses: [], phonesOnline: 0, funnel: false, funnelUnknown: false, account: null, httpsEnabled: false, detail: 'Tailscale is not installed on this PC.' };
-  const res = await runCommand(cli, ['status', '--json'], 15000);
+  const res = await runCommand(cli, ['status', '--json'], STATUS_TIMEOUT_MS);
   try {
     const j = JSON.parse(res.stdout) as {
       BackendState?: string;
@@ -273,6 +324,8 @@ async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleSta
       Self?: { DNSName?: string; UserID?: number; CapMap?: Record<string, unknown> };
       Peer?: Record<string, { OS?: string; Online?: boolean; TailscaleIPs?: string[] }>;
     };
+    if (typeof j.BackendState !== 'string') throw new Error('no BackendState');
+    noteAnswered();
     const running = j.BackendState === 'Running';
     const onlinePhones = Object.values(j.Peer ?? {}).filter((p) => /^(ios|android)$/i.test(p.OS ?? '') && p.Online === true);
     phoneAddresses = onlinePhones.map((p) => p.TailscaleIPs?.[0]).filter((ip): ip is string => typeof ip === 'string' && /^[0-9a-f.:]+$/i.test(ip));
@@ -295,10 +348,11 @@ async function readTailscaleStatus(ourPort: number | null): Promise<TailscaleSta
       funnelUnknown: funnelState === 'unknown',
       account,
       httpsEnabled,
-      detail: running ? 'Tailscale is running and signed in.' : `Tailscale is ${j.BackendState ?? 'not running'}. Open Tailscale and sign in.`,
+      detail: running ? 'Tailscale is running and signed in.' : `Tailscale is ${j.BackendState}. Open Tailscale and sign in.`,
     };
   } catch {
-    return { installed: true, running: false, dnsName: null, peerOses: [], phonesOnline: 0, funnel: false, funnelUnknown: false, account: null, httpsEnabled: false, detail: 'Tailscale did not report its status. Open Tailscale and sign in.' };
+    noteUnanswered(res);
+    return unansweredStatus(res);
   }
 }
 

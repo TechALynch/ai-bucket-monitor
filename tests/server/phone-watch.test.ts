@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { getAccess, invalidateTailscaleStatus, NO_PHONE, setAccess, type TailscaleStatus } from '../../server/access.ts';
+import { getAccess, invalidateTailscaleStatus, NO_PHONE, setAccess, tailscaleStatus, unansweredStatus, type TailscaleStatus } from '../../server/access.ts';
 import { listAlerts } from '../../server/alerts.ts';
 import { openDb } from '../../server/db.ts';
 import { clearResolveCache } from '../../server/lib/exec.ts';
-import { MAX_REPAIRS_PER_HOUR, PHONE_GRACE_MS, PhoneWatch } from '../../server/phoneWatch.ts';
+import { log } from '../../server/lib/log.ts';
+import { MAX_REPAIRS_PER_HOUR, NO_ANSWER_GRACE_MS, PHONE_GRACE_MS, PhoneWatch } from '../../server/phoneWatch.ts';
 import { getSettings, updateSettings } from '../../server/settings.ts';
 import { FIXTURES_DIR, tempDir } from '../helpers.ts';
 
@@ -22,6 +23,14 @@ const status = (phonesOnline: number, running = true): TailscaleStatus => ({
   httpsEnabled: true,
   detail: '',
 });
+
+/** A check `tailscale status` gave no answer to in time (the PC very busy). */
+const noAnswer = (): TailscaleStatus => unansweredStatus({ code: null, stdout: '', stderr: '', timedOut: true });
+
+/** Checks every 2 minutes, from `fromMs` to `toMs` after `t0`, that all get no answer. */
+const silence = (watch: PhoneWatch, t0: number, fromMs: number, toMs: number) => {
+  for (let ms = fromMs; ms <= toMs; ms += 2 * 60_000) watch.observe(noAnswer(), at(t0, ms));
+};
 
 function setup({ phoneAccess = true, desktop = false } = {}) {
   const db = openDb(':memory:');
@@ -74,6 +83,7 @@ describe('phone access watch', () => {
     const t0 = Date.now();
     fresh.watch.observe(status(0), at(t0, 0));
     fresh.watch.observe(status(0), at(t0, 2 * PHONE_GRACE_MS));
+    silence(fresh.watch, t0, 3 * PHONE_GRACE_MS, 3 * PHONE_GRACE_MS + 2 * NO_ANSWER_GRACE_MS);
     expect(fresh.alerts()).toHaveLength(0);
 
     const off = setup({ phoneAccess: false });
@@ -122,6 +132,111 @@ describe('phone access watch', () => {
       clearResolveCache();
       invalidateTailscaleStatus();
     }
+  });
+
+  // 18 December 2026: during hours when this PC was very busy, `tailscale status` gave no answer in
+  // time for minutes on end, and the app twice said "Tailscale isn't running on this PC" although
+  // Tailscale ran throughout and the phone could reach it.
+  it("doesn't take a check Tailscale gave no answer to as Tailscale stopping", () => {
+    const { watch, alerts } = setup();
+    const t0 = Date.parse('2026-12-18T07:30:00Z');
+    const good = watch.observe(status(1), at(t0, 0));
+    // The dashboard keeps the last check that could tell, with its time.
+    for (let minute = 7; minute <= 20; minute += 2) expect(watch.observe(noAnswer(), at(t0, minute * 60_000))).toBe(good);
+    expect(watch.summary()).toBe(good);
+    expect(alerts()).toHaveLength(0);
+    // Tailscale answers again, the phone still connected: nothing happened.
+    expect(watch.observe(status(1), at(t0, 21 * 60_000))).toMatchObject({ tailscaleRunning: true, offlineSince: null });
+    expect(alerts()).toHaveLength(0);
+  });
+
+  it('tells the owner once when Tailscale has given no answer for a long time, as just that', () => {
+    const { watch, alerts, notices } = setup({ desktop: true });
+    const t0 = Date.now();
+    watch.observe(status(1), at(t0, 0));
+    silence(watch, t0, 60_000, 60_000 + NO_ANSWER_GRACE_MS - 2 * 60_000);
+    expect(alerts()).toHaveLength(0);
+    silence(watch, t0, 60_000 + NO_ANSWER_GRACE_MS, 60_000 + 3 * NO_ANSWER_GRACE_MS);
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({ kind: 'phone', label: 'Phone access', title: "Tailscale on this PC isn't answering" });
+    expect(alerts()[0]!.body).toMatch(/can't tell whether your phone can reach the dashboard/);
+    expect(alerts()[0]!.body).not.toMatch(/isn't running/);
+    expect(notices).toHaveLength(1);
+    // An answer ends the silence; a new long one is news again.
+    watch.observe(status(1), at(t0, 4 * NO_ANSWER_GRACE_MS));
+    silence(watch, t0, 5 * NO_ANSWER_GRACE_MS, 5 * NO_ANSWER_GRACE_MS + 20 * 60_000);
+    expect(alerts()).toHaveLength(2);
+  });
+
+  it('starts counting a silence afresh after a gap (the PC slept) and after a restart', () => {
+    const { db, watch, alerts } = setup();
+    const t0 = Date.now();
+    watch.observe(status(1), at(t0, 0));
+    // One check without an answer, then the PC sleeps for the night: the next one is no news yet.
+    watch.observe(noAnswer(), at(t0, 60_000));
+    watch.observe(noAnswer(), at(t0, 7 * 60 * 60_000));
+    expect(alerts()).toHaveLength(0);
+    silence(watch, t0, 7 * 60 * 60_000 + 2 * 60_000, 7 * 60 * 60_000 + NO_ANSWER_GRACE_MS - 2 * 60_000);
+    expect(alerts()).toHaveLength(0);
+    // The server restarts in the middle of a silence: the new one counts from its own first check.
+    const restarted = new PhoneWatch(db, { port: 4829, simulated: () => null, notify: () => {} });
+    silence(restarted, t0, 8 * 60 * 60_000, 8 * 60 * 60_000 + NO_ANSWER_GRACE_MS - 2 * 60_000);
+    expect(alerts()).toHaveLength(0);
+    restarted.observe(noAnswer(), at(t0, 8 * 60 * 60_000 + NO_ANSWER_GRACE_MS));
+    expect(alerts()).toHaveLength(1);
+  });
+
+  it('keeps a disconnection it saw going while Tailscale gives no answer', () => {
+    const { watch, alerts } = setup();
+    const t0 = Date.now();
+    watch.observe(status(1), at(t0, 0));
+    const since = at(t0, 60_000).toISOString();
+    expect(watch.observe(status(0), at(t0, 60_000))?.offlineSince).toBe(since);
+    expect(watch.observe(noAnswer(), at(t0, 3 * 60_000))?.offlineSince).toBe(since);
+    watch.observe(status(0), at(t0, 60_000 + PHONE_GRACE_MS));
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]!.title).toBe('Your phone is not connected to Tailscale');
+  });
+
+  // The fake Tailscale is a Node.js script: slow on a busy PC.
+  it('reads no answer from the Tailscale command as unknown, and logs it once until it answers again', { timeout: 90_000 }, async () => {
+    process.env.ABM_TAILSCALE_PATH = path.join(FIXTURES_DIR, 'fake-tailscale.mjs');
+    clearResolveCache();
+    invalidateTailscaleStatus();
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(log, 'info').mockImplementation(() => {});
+    try {
+      const { watch, alerts } = setup();
+      const good = await watch.check();
+      expect(good).toMatchObject({ tailscaleRunning: true, phonesOnline: 1 });
+      process.env.FAKE_TS_MODE = 'no-answer';
+      invalidateTailscaleStatus();
+      expect(await tailscaleStatus(4829)).toMatchObject({ installed: true, running: false, unknown: true, detail: expect.stringMatching(/didn't report its status/) });
+      expect(await watch.check(true)).toBe(good);
+      expect(alerts()).toHaveLength(0);
+      const noAnswerLines = warn.mock.calls.map(([line]) => line).filter((line) => line.startsWith('tailscale status'));
+      expect(noAnswerLines).toEqual([expect.stringMatching(/^tailscale status gave no answer \(exit code 1: failed to connect to local tailscaled .*\); phone access is not judged until it answers$/)]);
+      delete process.env.FAKE_TS_MODE;
+      invalidateTailscaleStatus();
+      expect(await watch.check()).toMatchObject({ tailscaleRunning: true, phonesOnline: 1 });
+      expect(info.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/^tailscale status answers again \(after \d+ min without\)$/));
+    } finally {
+      warn.mockRestore();
+      info.mockRestore();
+      delete process.env.ABM_TAILSCALE_PATH;
+      delete process.env.FAKE_TS_MODE;
+      clearResolveCache();
+      invalidateTailscaleStatus();
+    }
+  });
+
+  it('says how long Tailscale had to answer when it ran out of time', () => {
+    expect(unansweredStatus({ code: null, stdout: '{"BackendSta', stderr: '', timedOut: true })).toMatchObject({
+      installed: true,
+      running: false,
+      unknown: true,
+      detail: "Tailscale didn't answer within 15 seconds. This PC may be very busy: check again in a minute.",
+    });
   });
 
   it('shows a desktop notification only when those are on', () => {

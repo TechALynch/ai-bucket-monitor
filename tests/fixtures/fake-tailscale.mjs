@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fake `tailscale` for tests. FAKE_TS_MODE: ok | serve-disabled | no-https | stopped | funnel (serve status reports Funnel on) | status-broken (serve status fails) | approved-quickly | other-error | phone-offline (the phone joined but has Tailscale off) | phone-stale (the device list still calls the phone online, but it doesn't answer a ping)
+// Fake `tailscale` for tests. FAKE_TS_MODE: ok | serve-disabled | no-https | stopped | funnel (serve status reports Funnel on) | status-broken (serve status fails) | approved-quickly | other-error | phone-offline (the phone joined but has Tailscale off) | phone-stale (the device list still calls the phone online, but it doesn't answer a ping) | no-answer (every command fails as when Tailscale's service doesn't take the call)
 // FAKE_TS_SERVE_TARGET: what serve status says the phone link (laptop.tail1234.ts.net:443) forwards to; `none` for no Serve settings at all (default http://127.0.0.1:FAKE_TS_PORT, port 4829).
 // FAKE_TS_NAME: this PC's tailnet name (default laptop.tail1234.ts.net).
 // Each call is appended to FAKE_TS_LOG when set.
@@ -8,6 +8,12 @@ import { appendFileSync } from 'node:fs';
 const mode = process.env.FAKE_TS_MODE || 'ok';
 const args = process.argv.slice(2);
 if (process.env.FAKE_TS_LOG) appendFileSync(process.env.FAKE_TS_LOG, JSON.stringify(args) + '\n');
+
+if (mode === 'no-answer') {
+  // What Tailscale 1.106 prints when its service runs but its pipe doesn't take the call.
+  console.error('failed to connect to local tailscaled (which appears to be running as tailscaled.exe, pid 4242). Got error: Get "http://local-tailscaled.sock/localapi/v0/status": open \\\\.\\pipe\\ProtectedPrefix\\Administrators\\Tailscale\\tailscaled: All pipe instances are busy.');
+  process.exit(1);
+}
 
 if (args[0] === 'status') {
   console.log(

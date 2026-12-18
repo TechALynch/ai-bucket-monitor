@@ -275,7 +275,9 @@ export function Dashboard({
   const checkPhone = async () => {
     setCheckingPhone(true);
     try {
-      await api.access(true);
+      const access = await api.access(true);
+      // No answer from Tailscale tells nothing about the phone: the flag keeps the last check that could.
+      if (access.tailscale.unknown) setToast({ text: access.tailscale.detail, tone: 'info' });
       await load();
     } catch (err) {
       report(err);

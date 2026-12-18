@@ -242,6 +242,37 @@ test('the dashboard flags a phone that is off Tailscale, and Check again re-chec
   await expect(page.getByTestId('phone-access')).toBeVisible();
 });
 
+test("Check again says when Tailscale gave no answer, and keeps the last result instead of calling Tailscale stopped", async ({ page }) => {
+  await login(page, s);
+  const phone: PhoneConnection = { checkedAt: new Date(Date.now() - 3 * 60_000).toISOString(), tailscaleRunning: true, phoneJoined: true, phonesOnline: 0, verified: true, offlineSince: new Date(Date.now() - 9 * 60_000).toISOString() };
+  const detail = "Tailscale didn't answer within 15 seconds. This PC may be very busy: check again in a minute.";
+  await page.route(
+    (url) => url.pathname === '/api/dashboard' || url.pathname === '/api/refresh',
+    async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), phone } });
+    },
+  );
+  // The PC is so busy that `tailscale status` runs out of time.
+  await page.route(
+    (url) => url.pathname === '/api/access' && url.searchParams.get('fresh') === '1',
+    async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      await route.fulfill({ response: res, json: { ...body, tailscale: { ...body.tailscale, running: false, unknown: true, phonesOnline: 0, detail } } });
+    },
+  );
+  await page.reload();
+  await waitForCards(page);
+  const flag = page.getByTestId('phone-flag');
+  await expect(flag).toContainText("Your phone isn't connected to Tailscale");
+  await flag.getByRole('button', { name: 'Check again' }).click();
+  await expect(page.getByText(detail)).toBeVisible();
+  await expect(flag).toContainText("Your phone isn't connected to Tailscale");
+  await expect(flag).not.toContainText("isn't running");
+  await page.screenshot({ path: path.join(SHOTS, 'dashboard-phone-flag-no-answer.png') });
+});
+
 test("the dashboard flags a phone link that another program took over, and not one the app put back", async ({ page }) => {
   await login(page, s);
   const checkedAt = new Date().toISOString();

@@ -15,12 +15,20 @@ import { getSettings } from './settings.ts';
 // Each check also makes sure Tailscale still sends the phone link to the dashboard: another program
 // on the PC can change Tailscale's Serve settings. A forward that is gone, or that points at a
 // program that has stopped, is put back; anything else is left alone, with one alert per problem.
+//
+// A check that gets no answer from Tailscale (it ran out of time while the PC was very busy, say)
+// tells nothing about the phone: it neither starts nor ends a disconnection. Only a long silence is
+// news, and then the alert says just that.
 
 const CHECK_MS = 2 * 60 * 1000;
 /** No phone may reach the dashboard for this long before the alert is raised. */
 export const PHONE_GRACE_MS = 5 * 60 * 1000;
 /** More forward repairs than this in an hour: something keeps changing it, so stop and say so. */
 export const MAX_REPAIRS_PER_HOUR = 3;
+/** Tailscale may give no answer for this long (the PC very busy, say) before the owner is told. */
+export const NO_ANSWER_GRACE_MS = 15 * 60 * 1000;
+/** Checks without an answer further apart than this (the PC slept, say) start the count afresh. */
+const NO_ANSWER_GAP_MS = 3 * CHECK_MS;
 const STATE_KEY = 'phoneWatch';
 
 interface WatchState {
@@ -51,6 +59,12 @@ export class PhoneWatch {
   private forward: PhoneForward | null = null;
   /** When the forward was put back, in the last hour. */
   private repairs: number[] = [];
+  /**
+   * Checks in a row that Tailscale gave no answer to (TailscaleStatus.unknown): since when, the
+   * latest, and whether the owner was told. Kept by this server only: after a restart, a silence
+   * from before it is no news.
+   */
+  private noAnswer: { since: number; latest: number; alerted: boolean } | null = null;
 
   constructor(db: Db, opts: PhoneWatchOptions) {
     this.db = db;
@@ -151,9 +165,23 @@ export class PhoneWatch {
       this.last = null;
       this.forward = null;
       this.repairs = [];
+      this.noAnswer = null;
       return null;
     }
     let state = kvGet<WatchState>(this.db, STATE_KEY) ?? FRESH;
+    if (status.unknown) {
+      // No answer from Tailscale says nothing about the phone: the dashboard keeps the last check
+      // that could tell, and only a long silence raises an alert.
+      const t = now.getTime();
+      if (!this.noAnswer || t - this.noAnswer.latest > NO_ANSWER_GAP_MS) this.noAnswer = { since: t, latest: t, alerted: false };
+      this.noAnswer.latest = t;
+      if (state.seenOnline && !this.noAnswer.alerted && t - this.noAnswer.since >= NO_ANSWER_GRACE_MS) {
+        this.noAnswer.alerted = true;
+        this.raise(noAnswerAlert(new Date(this.noAnswer.since).toISOString()), now);
+      }
+      return this.last;
+    }
+    this.noAnswer = null;
     const reachable = status.running && status.phonesOnline > 0;
     if (reachable) {
       state = { ...state, seenOnline: true, offlineSince: null, alerted: false };
@@ -189,6 +217,14 @@ export class PhoneWatch {
   }
 }
 
+function noAnswerAlert(since: string): { title: string; body: string } {
+  return {
+    title: "Tailscale on this PC isn't answering",
+    body: `Since ${whenText(since)}, so the app can't tell whether your phone can reach the dashboard. This happens while the PC is very busy. If it lasts, open Tailscale on this PC to check that it's connected, or restart the PC.`,
+  };
+}
+
+/** Raised only from an answer Tailscale gave: `running` false then means it really isn't running. */
 function offlineAlert(status: TailscaleStatus, since: string): { title: string; body: string } {
   const at = whenText(since);
   return status.running

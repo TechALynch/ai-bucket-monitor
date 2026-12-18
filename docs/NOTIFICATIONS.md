@@ -30,7 +30,10 @@ what is implemented, how it avoids noise, and what was investigated for phones.
   reach the dashboard for 5 minutes in a row (the phone's Tailscale app is switched off, or
   Tailscale stopped on this PC), one "Phone access" alert is raised, with a desktop notification
   if those are on. It fires once per disconnection: it can fire again only after a phone has been
-  connected again. The dashboard also shows a flag under the top bar while no phone can reach it
+  connected again. A check that gets no answer from Tailscale (on a very busy PC, `tailscale status`
+  can run out of time) says nothing about the phone, so it neither starts nor ends a disconnection,
+  and the dashboard keeps the last check that could tell. Only if Tailscale gives no answer for 15
+  minutes in a row is there an alert, "Tailscale on this PC isn't answering". The dashboard also shows a flag under the top bar while no phone can reach it
   (on this PC only), with **Check again**; **Refresh all** checks again too. Those checks (and
   opening Settings → Access) ask the phone to answer a `tailscale ping` and show a waiting bar until
   it has: Tailscale's device list keeps a phone "online" for a few minutes after it is switched off.
